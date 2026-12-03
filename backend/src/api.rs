@@ -17,6 +17,7 @@ use crate::{
     collector::{
         CollectorStatus, Identity, IdentityResult, LcuStatus, PairScope, PendingRoom, valid_riot_id,
     },
+    draft::{CardAction, DraftError, StartDraft},
     history::{GameKey, HistoryMatch, MatchDetail, Summary, valid_key},
     matches::{MatchReport, ReportReceipt},
     store::{self, PublicUser, ROOM_CODE_CHARS, Room, Store, StoreError, User},
@@ -110,6 +111,18 @@ impl From<StoreError> for ApiError {
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "对局详情里没有当前房主的 LCU PUUID。",
             ),
+            StoreError::Draft(error) => {
+                let (status, message) = match error {
+                    DraftError::OwnerOnly => (StatusCode::FORBIDDEN, "由房主发起选牌。"),
+                    DraftError::NotDealt => (StatusCode::FORBIDDEN, "你将在下一轮收到牌。"),
+                    DraftError::Active => (StatusCode::CONFLICT, "本轮选牌还未结束。"),
+                    DraftError::Stale => (StatusCode::CONFLICT, "牌面已更新，请查看当前牌。"),
+                    DraftError::Closed => (StatusCode::CONFLICT, "本轮选择已经锁定。"),
+                    DraftError::Refreshed => (StatusCode::CONFLICT, "这张牌已经刷新过了。"),
+                    DraftError::InvalidSlot => (StatusCode::BAD_REQUEST, "请选择有效的牌位。"),
+                };
+                Self::new(status, message)
+            }
             StoreError::Database(error) => {
                 eprintln!("SQLite 操作失败: {error}");
                 Self::internal()
@@ -156,6 +169,9 @@ pub fn router(store: Store, secure_cookie: bool) -> Router {
         .route("/rooms", post(create_room))
         .route("/rooms/join", post(join_room))
         .route("/rooms/leave", post(leave_room))
+        .route("/rooms/draft/start", post(start_draft))
+        .route("/rooms/draft/refresh", post(refresh_card))
+        .route("/rooms/draft/pick", post(pick_card))
         .fallback(|| async { ApiError::new(StatusCode::NOT_FOUND, "接口不存在。") })
         .layer(DefaultBodyLimit::max(4096))
         .route(
@@ -458,6 +474,39 @@ async fn leave_room(
     json_body(body)?;
     let user = require_user(&app, &headers).await?;
     app.store.leave_room(user.id).await?;
+    snapshot(&app, Some(user)).await
+}
+
+async fn start_draft(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<StartDraft>, JsonRejection>,
+) -> ApiResult<Json<Snapshot>> {
+    let request = json_body(body)?;
+    let user = require_user(&app, &headers).await?;
+    app.store.start_draft(user.id, request).await?;
+    snapshot(&app, Some(user)).await
+}
+
+async fn refresh_card(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<CardAction>, JsonRejection>,
+) -> ApiResult<Json<Snapshot>> {
+    let request = json_body(body)?;
+    let user = require_user(&app, &headers).await?;
+    app.store.update_draft(user.id, request, false).await?;
+    snapshot(&app, Some(user)).await
+}
+
+async fn pick_card(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<CardAction>, JsonRejection>,
+) -> ApiResult<Json<Snapshot>> {
+    let request = json_body(body)?;
+    let user = require_user(&app, &headers).await?;
+    app.store.update_draft(user.id, request, true).await?;
     snapshot(&app, Some(user)).await
 }
 

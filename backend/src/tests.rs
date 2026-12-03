@@ -69,6 +69,190 @@ impl Api {
 
 const LEGACY_HASH: &str = "00112233445566778899aabbccddeeff:b6758039ef898cc0fc5bb22a9ce9d467afe0cd8ffcc4d07933d0da17e01eff393d4994011b53a8bae7fbb63f09faa38b30fcfead9f227c76697451c3f846d3e6";
 
+#[tokio::test]
+async fn room_draft_refreshes_each_slot_once_and_locks_current_cards() {
+    use std::collections::HashSet;
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("draft.sqlite")).await.unwrap();
+    let mut users = Vec::new();
+    for index in 1..=3 {
+        let user = store
+            .register(&format!("draft_{index}"), "玩家", LEGACY_HASH)
+            .await
+            .unwrap();
+        let secret = format!("{index:064x}");
+        let hash = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&secret));
+        store
+            .add_session(&hash, user.id, now() + 600_000)
+            .await
+            .unwrap();
+        users.push((user.id, format!("tongzhuo_session={secret}")));
+    }
+    let [(host_id, host), (guest_id, guest), (late_id, late)] = users.as_slice() else {
+        unreachable!()
+    };
+    store.create_room(*host_id).await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = Api {
+        client: Client::new(),
+        url: format!("http://{}", listener.local_addr().unwrap()),
+    };
+    let router = api::router(store.clone(), false);
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    let room = api.state(host).await["room"]["code"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    store.join_room(*guest_id, &room).await.unwrap();
+    let start = json!({"roomCode":room, "previousRoundId":null});
+    assert_eq!(
+        api.post("/rooms/draft/start", start.clone(), guest)
+            .await
+            .status(),
+        403
+    );
+    let before = now();
+    let opened: Value = api
+        .post("/rooms/draft/start", start.clone(), host)
+        .await
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let draft = &opened["room"]["draft"];
+    let id = draft["id"].as_i64().unwrap();
+    assert_eq!(draft["participants"], 2);
+    assert!((before + 60_000..=now() + 60_000).contains(&draft["deadlineAt"].as_i64().unwrap()));
+    assert_eq!(
+        api.post("/rooms/draft/start", start, host).await.status(),
+        409
+    );
+
+    store.join_room(*late_id, &room).await.unwrap();
+    assert!(
+        api.state(late).await["room"]["draft"]["options"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    let mut seen = HashSet::new();
+    for option in draft["options"].as_array().unwrap() {
+        assert!(seen.insert(option["card"]["id"].as_str().unwrap().to_owned()));
+    }
+    assert_eq!(seen.len(), 3);
+    let mut current = draft.clone();
+    for slot in 0..3 {
+        let previous_card = current["options"][slot]["card"]["id"].clone();
+        let payload = json!({"roundId":id,"slot":slot,"cardId":previous_card});
+        let refreshed: Value = api
+            .post("/rooms/draft/refresh", payload.clone(), host)
+            .await
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let after = &refreshed["room"]["draft"];
+        assert_eq!(after["deadlineAt"], draft["deadlineAt"]);
+        for other in (0..3).filter(|&other| other != slot) {
+            assert_eq!(after["options"][other], current["options"][other]);
+        }
+        assert!(
+            seen.insert(
+                after["options"][slot]["card"]["id"]
+                    .as_str()
+                    .unwrap()
+                    .to_owned()
+            )
+        );
+        assert_eq!(after["options"][slot]["refreshed"], true);
+        assert_eq!(
+            api.post("/rooms/draft/pick", payload, host).await.status(),
+            409
+        );
+        let replay =
+            json!({"roundId":id,"slot":slot,"cardId":after["options"][slot]["card"]["id"]});
+        assert_eq!(
+            api.post("/rooms/draft/refresh", replay.clone(), host)
+                .await
+                .status(),
+            409
+        );
+        assert_eq!(
+            api.post("/rooms/draft/pick", replay, late).await.status(),
+            403
+        );
+        current = after.clone();
+    }
+    assert_eq!(seen.len(), 6);
+    assert_eq!(
+        api.state(host).await["room"]["draft"]["options"],
+        current["options"]
+    );
+    let payload = json!({"roundId":id,"slot":1,"cardId":current["options"][1]["card"]["id"]});
+    let locked: Value = api
+        .post("/rooms/draft/pick", payload.clone(), host)
+        .await
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(locked["room"]["draft"]["selectedSlot"], 1);
+    assert_eq!(
+        api.post("/rooms/draft/pick", payload, host).await.status(),
+        409
+    );
+    let next = json!({"roomCode":room,"previousRoundId":id});
+    assert_eq!(
+        api.post("/rooms/draft/start", next.clone(), host)
+            .await
+            .status(),
+        409
+    );
+
+    let waiting = api.state(guest).await["room"]["draft"].clone();
+    sqlx::query("UPDATE hex_rounds SET deadline_at = ? WHERE id = ?")
+        .bind(now() - 1)
+        .bind(id)
+        .execute(&store.0)
+        .await
+        .unwrap();
+    let late_pick = json!({"roundId":id,"slot":0,"cardId":waiting["options"][0]["card"]["id"]});
+    assert_eq!(
+        api.post("/rooms/draft/pick", late_pick, guest)
+            .await
+            .status(),
+        409
+    );
+    crate::draft::settle_expired(&store).await.unwrap();
+    let auto = api.state(guest).await["room"]["draft"].clone();
+    assert_eq!(auto["automatic"], true);
+    assert_eq!(auto["locked"], 2);
+    assert!((0..3).contains(&auto["selectedSlot"].as_i64().unwrap()));
+    assert_eq!(auto["options"], waiting["options"]);
+    crate::draft::settle_expired(&store).await.unwrap();
+    assert_eq!(
+        api.state(guest).await["room"]["draft"]["selectedSlot"],
+        auto["selectedSlot"]
+    );
+    assert_eq!(api.state(host).await["room"]["draft"]["automatic"], false);
+    assert_eq!(
+        api.post("/rooms/draft/start", next, host).await.status(),
+        200
+    );
+    assert_eq!(
+        api.state(late).await["room"]["draft"]["options"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+}
+
 fn game(code: &Value) -> Value {
     let players: Vec<_> = (1..=10).map(|id| json!({
         "participantId": id, "puuid": format!("lcu-{id}"), "gameName": format!("玩家{id}"), "championId": id,

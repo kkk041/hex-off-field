@@ -9,6 +9,8 @@ use sqlx::{
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
 };
 
+use crate::draft::{DraftError, DraftView};
+
 const CAPACITY: i64 = 5;
 pub const ROOM_CODE_CHARS: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
@@ -24,6 +26,7 @@ pub enum StoreError {
     CollectorForbidden,
     IdentityChanged,
     InvalidMatch,
+    Draft(DraftError),
     Database(sqlx::Error),
 }
 
@@ -101,16 +104,17 @@ pub struct Room {
     owner_id: i64,
     capacity: i64,
     members: Vec<Member>,
+    draft: Option<DraftView>,
 }
 
 #[derive(FromRow)]
-struct RoomRow {
-    id: i64,
-    code: String,
-    owner_id: i64,
+pub(crate) struct RoomRow {
+    pub id: i64,
+    pub code: String,
+    pub owner_id: i64,
 }
 
-async fn find_room(
+pub(crate) async fn find_room(
     connection: &mut SqliteConnection,
     user_id: i64,
 ) -> Result<Option<RoomRow>, sqlx::Error> {
@@ -229,12 +233,14 @@ impl Store {
         };
         let members = sqlx::query_as("SELECT u.id, u.nickname, m.joined_at, u.puuid IS NOT NULL AS identity_verified FROM members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ? ORDER BY m.id")
             .bind(room.id).fetch_all(&mut *tx).await?;
+        let draft = DraftView::load(&mut tx, room.id, user_id).await?;
         tx.commit().await?;
         Ok(Some(Room {
             code: room.code,
             owner_id: room.owner_id,
             capacity: CAPACITY,
             members,
+            draft,
         }))
     }
 

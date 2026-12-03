@@ -5,6 +5,7 @@ import {
 import { request } from './api.js'
 import { useCollectorConnection } from './useCollectorConnection.js'
 import History from './History.jsx'
+import HexDraft from './HexDraft.jsx'
 
 function Mark() {
   return <span className="mark" aria-hidden="true"><i /><i /><i /><i /><i /></span>
@@ -266,11 +267,13 @@ function Room({ room, user, pending, error, syncError, act, heading, collectorSt
         </div>
       </section>
       {user.id === room.ownerId && !syncError && <CollectorNotice status={collectorStatus} />}
-      {error && <p className="error outside-error" role="alert">{error.message}</p>}
+      {error && !error.action.startsWith('draft-') && <p className="error outside-error" role="alert">{error.message}</p>}
       {user.id !== room.ownerId && !user.riotId && <div className="collector-notice">
         <p role="status">{user.pendingRiotId ? identityStatus(user) : '填写 Riot ID 后，赛后战绩才能匹配到你。'}</p>
         <button type="button" className="button secondary" onClick={openSettings}>{user.pendingRiotId ? '修改 Riot ID' : '填写 Riot ID'}</button>
       </div>}
+      <HexDraft room={room} isOwner={user.id === room.ownerId} pending={pending}
+        error={error?.action.startsWith('draft-') ? error : null} act={act} />
       <section className="member-section" aria-labelledby="members-title">
         <div className="member-header">
           <h2 id="members-title">房间成员</h2>

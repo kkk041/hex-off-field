@@ -1,5 +1,6 @@
 mod api;
 mod collector;
+mod draft;
 mod history;
 mod matches;
 mod store;
@@ -14,6 +15,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("data/rooms.sqlite"));
     let store = store::Store::open(&database).await?;
+    tokio::spawn(draft::settle_on_deadline(store.clone()));
     let secure_cookie = env::var("ROOM_WEB_SECURE_COOKIE").as_deref() == Ok("1");
     let host = env::var("ROOM_WEB_HOST").unwrap_or_else(|_| "127.0.0.1".to_owned());
     let port = env::var("ROOM_WEB_PORT")
