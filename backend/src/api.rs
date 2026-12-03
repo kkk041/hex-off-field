@@ -1,0 +1,678 @@
+use std::sync::Arc;
+
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, Path, Request, State, rejection::JsonRejection},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+    routing::{get, post},
+};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
+use tokio::sync::Semaphore;
+
+use crate::{
+    collector::{
+        CollectorStatus, Identity, IdentityResult, LcuStatus, PairScope, PendingRoom, valid_riot_id,
+    },
+    history::{GameKey, HistoryMatch, MatchDetail, Summary, valid_key},
+    matches::{MatchReport, ReportReceipt},
+    store::{self, PublicUser, ROOM_CODE_CHARS, Room, Store, StoreError, User},
+};
+
+const COOKIE: &str = "tongzhuo_session";
+const SESSION_SECONDS: i64 = 7 * 24 * 60 * 60;
+const EMPTY_HASH: &str = concat!(
+    "00000000000000000000000000000000:",
+    "0000000000000000000000000000000000000000000000000000000000000000",
+    "0000000000000000000000000000000000000000000000000000000000000000"
+);
+
+#[derive(Clone)]
+struct App {
+    store: Store,
+    secure_cookie: bool,
+    password_jobs: Arc<Semaphore>,
+}
+
+#[derive(Serialize)]
+struct Snapshot {
+    user: Option<PublicUser>,
+    room: Option<Room>,
+    #[serde(rename = "collectorStatus")]
+    collector_status: Option<CollectorStatus>,
+}
+
+#[derive(Serialize)]
+struct ApiError {
+    #[serde(skip)]
+    status: StatusCode,
+    message: &'static str,
+}
+
+type ApiResult<T> = Result<T, ApiError>;
+
+impl ApiError {
+    fn new(status: StatusCode, message: &'static str) -> Self {
+        Self { status, message }
+    }
+
+    fn unauthorized() -> Self {
+        Self::new(StatusCode::UNAUTHORIZED, "请登录后再操作。")
+    }
+
+    fn internal() -> Self {
+        Self::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "服务器暂时无法完成操作，请重试。",
+        )
+    }
+}
+
+impl IntoResponse for ApiError {
+    fn into_response(self) -> Response {
+        (self.status, Json(self)).into_response()
+    }
+}
+
+impl From<StoreError> for ApiError {
+    fn from(error: StoreError) -> Self {
+        match error {
+            StoreError::UsernameTaken => {
+                Self::new(StatusCode::CONFLICT, "这个账号已被注册，请换一个账号。")
+            }
+            StoreError::RiotIdTaken => {
+                Self::new(StatusCode::CONFLICT, "该 Riot ID 已被其他网站账号绑定。")
+            }
+            StoreError::SessionExpired => Self::unauthorized(),
+            StoreError::AlreadyInRoom => {
+                Self::new(StatusCode::CONFLICT, "请先离开当前房间，再加入其他房间。")
+            }
+            StoreError::RoomMissing => {
+                Self::new(StatusCode::NOT_FOUND, "找不到这个房间，请核对房间码。")
+            }
+            StoreError::RoomFull => Self::new(StatusCode::CONFLICT, "房间已满，最多容纳 5 人。"),
+            StoreError::CollectorUnauthorized => Self::new(
+                StatusCode::UNAUTHORIZED,
+                "配对码已失效，或采集器需要重新配对。",
+            ),
+            StoreError::CollectorForbidden => Self::new(
+                StatusCode::FORBIDDEN,
+                "当前房主的采集器才可校验此房间并上报对局。",
+            ),
+            StoreError::IdentityChanged => Self::new(
+                StatusCode::CONFLICT,
+                "当前游戏账号或校验请求已变更，请核对 Riot ID 后重试。",
+            ),
+            StoreError::InvalidMatch => Self::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "对局详情里没有当前房主的 LCU PUUID。",
+            ),
+            StoreError::Database(error) => {
+                eprintln!("SQLite 操作失败: {error}");
+                Self::internal()
+            }
+        }
+    }
+}
+
+fn json_body<T>(body: Result<Json<T>, JsonRejection>) -> ApiResult<T> {
+    body.map(|Json(body)| body)
+        .map_err(|error| match error.status() {
+            StatusCode::UNSUPPORTED_MEDIA_TYPE => {
+                ApiError::new(StatusCode::UNSUPPORTED_MEDIA_TYPE, "请求必须使用 JSON。")
+            }
+            StatusCode::PAYLOAD_TOO_LARGE => {
+                ApiError::new(StatusCode::PAYLOAD_TOO_LARGE, "请求内容过长。")
+            }
+            _ => ApiError::new(StatusCode::BAD_REQUEST, "请求格式错误。"),
+        })
+}
+
+pub fn router(store: Store, secure_cookie: bool) -> Router {
+    let app = App {
+        store,
+        secure_cookie,
+        password_jobs: Arc::new(Semaphore::new(4)),
+    };
+    let api = Router::new()
+        .route("/state", get(state))
+        .route("/auth/register", post(register))
+        .route("/auth/login", post(login))
+        .route("/auth/logout", post(logout))
+        .route("/profile/riot-id", post(bind_riot))
+        .route("/collector/pair-code", post(create_pairing))
+        .route("/collector/auto-pair-code", post(create_auto_pairing))
+        .route("/collector/revoke", post(revoke_collector))
+        .route("/collector/pair", post(pair_collector))
+        .route("/collector/heartbeat", post(collector_heartbeat))
+        .route("/collector/history", get(history_keys))
+        .route("/history", get(history))
+        .route("/history/{platform}/{game_id}", get(history_detail))
+        .route("/collector/pending", get(pending_identities))
+        .route("/collector/identity", post(resolve_identity))
+        .route("/rooms", post(create_room))
+        .route("/rooms/join", post(join_room))
+        .route("/rooms/leave", post(leave_room))
+        .fallback(|| async { ApiError::new(StatusCode::NOT_FOUND, "接口不存在。") })
+        .layer(DefaultBodyLimit::max(4096))
+        .route(
+            "/collector/history",
+            post(save_history).layer(DefaultBodyLimit::max(128 * 1024)),
+        )
+        .route(
+            "/match/report",
+            post(report_match).layer(DefaultBodyLimit::max(128 * 1024)),
+        )
+        .layer(middleware::from_fn(api_headers))
+        .with_state(app);
+    Router::new().nest("/api", api)
+}
+
+async fn api_headers(req: Request, next: Next) -> Response {
+    let mut response = if req.method() == Method::POST
+        && req
+            .headers()
+            .get("sec-fetch-site")
+            .is_some_and(|site| site == "cross-site")
+    {
+        ApiError::new(StatusCode::FORBIDDEN, "请从同桌页面发起操作。").into_response()
+    } else {
+        next.run(req).await
+    };
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+fn hash_token(token: &str) -> String {
+    hex::encode(Sha256::digest(token.as_bytes()))
+}
+
+fn session_hash(headers: &HeaderMap) -> Option<String> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .filter_map(|cookie| cookie.trim().split_once('='))
+        .find(|(name, token)| {
+            *name == COOKIE
+                && token.len() == 64
+                && token
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+        .map(|(_, token)| hash_token(token))
+}
+
+fn session_cookie(app: &App, value: &str, max_age: i64) -> String {
+    let secure = if app.secure_cookie { "; Secure" } else { "" };
+    format!("{COOKIE}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}")
+}
+
+async fn snapshot(app: &App, user: Option<User>) -> ApiResult<Json<Snapshot>> {
+    let (room, collector_status) = match &user {
+        Some(user) => (
+            app.store.room_for(user.id).await?,
+            Some(app.store.collector_status(user.id).await?),
+        ),
+        _ => (None, None),
+    };
+    Ok(Json(Snapshot {
+        user: user.as_ref().map(User::public),
+        room,
+        collector_status,
+    }))
+}
+
+async fn sign_in(app: &App, user_id: i64, status: StatusCode) -> ApiResult<Response> {
+    let token = hex::encode(rand::random::<[u8; 32]>());
+    let token_hash = hash_token(&token);
+    app.store
+        .add_session(&token_hash, user_id, store::now() + SESSION_SECONDS * 1000)
+        .await?;
+    let user = app.store.session_user(Some(&token_hash)).await?;
+    Ok((
+        status,
+        [(
+            header::SET_COOKIE,
+            session_cookie(app, &token, SESSION_SECONDS),
+        )],
+        snapshot(app, user).await?,
+    )
+        .into_response())
+}
+
+async fn require_user(app: &App, headers: &HeaderMap) -> ApiResult<User> {
+    let hash = session_hash(headers);
+    app.store
+        .session_user(hash.as_deref())
+        .await?
+        .ok_or_else(ApiError::unauthorized)
+}
+
+async fn state(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<Snapshot>> {
+    let hash = session_hash(&headers);
+    let user = app.store.session_user(hash.as_deref()).await?;
+    snapshot(&app, user).await
+}
+
+#[derive(Deserialize)]
+struct Credentials {
+    #[serde(default)]
+    username: String,
+    #[serde(default)]
+    password: String,
+    #[serde(default)]
+    nickname: String,
+}
+
+fn valid_username(username: &str) -> bool {
+    (3..=24).contains(&username.len())
+        && username
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_')
+}
+
+fn invalid_login() -> ApiError {
+    ApiError::new(StatusCode::UNAUTHORIZED, "账号或密码错误。")
+}
+
+async fn derive_password(app: &App, password: String, salt: String) -> ApiResult<[u8; 64]> {
+    let permit =
+        app.password_jobs.clone().try_acquire_owned().map_err(|_| {
+            ApiError::new(StatusCode::TOO_MANY_REQUESTS, "登录服务繁忙，请稍后重试。")
+        })?;
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        let mut derived = [0; 64];
+        // Node.js crypto.scrypt defaults, including the ASCII hex salt used in existing rows.
+        let params = scrypt::Params::new(14, 8, 1, 64).map_err(|_| ApiError::internal())?;
+        scrypt::scrypt(password.as_bytes(), salt.as_bytes(), &params, &mut derived)
+            .map_err(|_| ApiError::internal())?;
+        Ok(derived)
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+}
+
+async fn register(
+    State(app): State<App>,
+    body: Result<Json<Credentials>, JsonRejection>,
+) -> ApiResult<Response> {
+    let Credentials {
+        username,
+        password,
+        nickname,
+    } = json_body(body)?;
+    let username = username.trim().to_ascii_lowercase();
+    let nickname = nickname.trim();
+    if !valid_username(&username) {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "账号需为 3–24 位字母、数字或下划线。",
+        ));
+    }
+    if !(1..=20).contains(&nickname.chars().count())
+        || nickname
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+    {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "请输入 1–20 个字符的昵称。",
+        ));
+    }
+    if !(8..=128).contains(&password.encode_utf16().count()) {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "密码需为 8–128 个字符。",
+        ));
+    }
+
+    let salt = hex::encode(rand::random::<[u8; 16]>());
+    let derived = derive_password(&app, password, salt.clone()).await?;
+    let user = app
+        .store
+        .register(
+            &username,
+            nickname,
+            &format!("{salt}:{}", hex::encode(derived)),
+        )
+        .await?;
+    sign_in(&app, user.id, StatusCode::CREATED).await
+}
+
+async fn login(
+    State(app): State<App>,
+    body: Result<Json<Credentials>, JsonRejection>,
+) -> ApiResult<Response> {
+    let Credentials {
+        username, password, ..
+    } = json_body(body)?;
+    let username = username.trim().to_ascii_lowercase();
+    if !valid_username(&username) || password.is_empty() || password.encode_utf16().count() > 128 {
+        return Err(invalid_login());
+    }
+
+    let record = app.store.password_hash(&username).await?;
+    let stored = record.as_ref().map_or(EMPTY_HASH, |(_, hash)| hash);
+    let (salt, expected) = stored.split_once(':').ok_or_else(ApiError::internal)?;
+    let mut expected_bytes = [0; 64];
+    hex::decode_to_slice(expected, &mut expected_bytes).map_err(|_| ApiError::internal())?;
+    let actual = derive_password(&app, password, salt.into()).await?;
+    if !bool::from(actual.ct_eq(&expected_bytes)) {
+        return Err(invalid_login());
+    }
+    let (user_id, _) = record.ok_or_else(invalid_login)?;
+    sign_in(&app, user_id, StatusCode::OK).await
+}
+
+async fn logout(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<serde::de::IgnoredAny>, JsonRejection>,
+) -> ApiResult<Response> {
+    json_body(body)?;
+    let hash = session_hash(&headers);
+    app.store.delete_session(hash.as_deref()).await?;
+    Ok((
+        [(header::SET_COOKIE, session_cookie(&app, "", 0))],
+        snapshot(&app, None).await?,
+    )
+        .into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct BindRequest {
+    riot_id: String,
+}
+
+async fn bind_riot(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<BindRequest>, JsonRejection>,
+) -> ApiResult<Json<Snapshot>> {
+    let token_hash = session_hash(&headers).ok_or_else(ApiError::unauthorized)?;
+
+    let BindRequest { riot_id } = json_body(body)?;
+    let invalid_id = || {
+        ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "请输入完整的 Riot ID，格式为 昵称#TAG。",
+        )
+    };
+    let (name, tag) = riot_id.trim().split_once('#').ok_or_else(invalid_id)?;
+    let (name, tag) = (name.trim(), tag.trim());
+    if !valid_riot_id(name, tag) {
+        return Err(invalid_id());
+    }
+
+    let user = app.store.request_identity(&token_hash, name, tag).await?;
+    snapshot(&app, Some(user)).await
+}
+
+async fn create_room(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<serde::de::IgnoredAny>, JsonRejection>,
+) -> ApiResult<Json<Snapshot>> {
+    json_body(body)?;
+    let user = require_user(&app, &headers).await?;
+    app.store.create_room(user.id).await?;
+    snapshot(&app, Some(user)).await
+}
+
+#[derive(Deserialize)]
+struct JoinRequest {
+    code: String,
+}
+
+async fn join_room(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<JoinRequest>, JsonRejection>,
+) -> ApiResult<Json<Snapshot>> {
+    let user = require_user(&app, &headers).await?;
+    let code = json_body(body)?.code.trim().to_ascii_uppercase();
+    if code.len() != 6 || !code.bytes().all(|b| ROOM_CODE_CHARS.contains(&b)) {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "请输入有效的 6 位房间码。",
+        ));
+    }
+    app.store.join_room(user.id, &code).await?;
+    snapshot(&app, Some(user)).await
+}
+
+async fn leave_room(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<serde::de::IgnoredAny>, JsonRejection>,
+) -> ApiResult<Json<Snapshot>> {
+    json_body(body)?;
+    let user = require_user(&app, &headers).await?;
+    app.store.leave_room(user.id).await?;
+    snapshot(&app, Some(user)).await
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PairCode {
+    code: String,
+    expires_at: i64,
+}
+
+async fn create_pairing(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<serde::de::IgnoredAny>, JsonRejection>,
+) -> ApiResult<Json<PairCode>> {
+    json_body(body)?;
+    let user = require_user(&app, &headers).await?;
+    let code = hex::encode(rand::random::<[u8; 16]>());
+    let expires_at = store::now() + 5 * 60 * 1000;
+    app.store
+        .create_pairing(user.id, &hash_token(&code), expires_at, PairScope::Manual)
+        .await?;
+    Ok(Json(PairCode { code, expires_at }))
+}
+
+#[derive(Deserialize)]
+struct AutomaticPairing {
+    #[serde(default)]
+    history: bool,
+}
+
+async fn create_auto_pairing(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<AutomaticPairing>, JsonRejection>,
+) -> ApiResult<Json<PairCode>> {
+    let scope = if json_body(body)?.history {
+        PairScope::History
+    } else {
+        PairScope::Room
+    };
+    let user = require_user(&app, &headers).await?;
+    let code = hex::encode(rand::random::<[u8; 16]>());
+    let expires_at = store::now() + 30_000;
+    app.store
+        .create_pairing(user.id, &hash_token(&code), expires_at, scope)
+        .await?;
+    Ok(Json(PairCode { code, expires_at }))
+}
+
+async fn revoke_collector(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<serde::de::IgnoredAny>, JsonRejection>,
+) -> ApiResult<Json<Snapshot>> {
+    json_body(body)?;
+    let user = require_user(&app, &headers).await?;
+    app.store.revoke_collector(user.id).await?;
+    snapshot(&app, Some(user)).await
+}
+
+#[derive(Deserialize)]
+struct PairRequest {
+    code: String,
+    identity: Identity,
+}
+
+#[derive(Serialize)]
+struct CollectorToken {
+    token: String,
+}
+
+fn valid_secret(value: &str, chars: usize) -> bool {
+    value.len() == chars
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn collector_hash(headers: &HeaderMap) -> ApiResult<String> {
+    headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .filter(|token| valid_secret(token, 64))
+        .map(hash_token)
+        .ok_or_else(|| StoreError::CollectorUnauthorized.into())
+}
+
+#[derive(Deserialize)]
+struct Heartbeat {
+    status: LcuStatus,
+}
+
+async fn collector_heartbeat(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<Heartbeat>, JsonRejection>,
+) -> ApiResult<StatusCode> {
+    let hash = collector_hash(&headers)?;
+    app.store
+        .collector_heartbeat(&hash, json_body(body)?.status)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn pair_collector(
+    State(app): State<App>,
+    body: Result<Json<PairRequest>, JsonRejection>,
+) -> ApiResult<Json<CollectorToken>> {
+    let PairRequest { code, identity } = json_body(body)?;
+    if !valid_secret(&code, 32) || !identity.valid() {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "配对码或客户端游戏身份格式不正确。",
+        ));
+    }
+    let token = hex::encode(rand::random::<[u8; 32]>());
+    app.store
+        .pair_collector(&hash_token(&code), &hash_token(&token), &identity)
+        .await?;
+    Ok(Json(CollectorToken { token }))
+}
+
+async fn pending_identities(
+    State(app): State<App>,
+    headers: HeaderMap,
+) -> ApiResult<Json<PendingRoom>> {
+    Ok(Json(
+        app.store
+            .pending_identities(&collector_hash(&headers)?)
+            .await?,
+    ))
+}
+
+async fn resolve_identity(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<IdentityResult>, JsonRejection>,
+) -> ApiResult<StatusCode> {
+    let hash = collector_hash(&headers)?;
+    let result = json_body(body)?;
+    if !valid_secret(&result.request_id, 32)
+        || result
+            .identity
+            .as_ref()
+            .is_some_and(|identity| !identity.valid())
+    {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "客户端游戏身份格式不正确。",
+        ));
+    }
+    app.store.resolve_identity(&hash, result).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn report_match(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<MatchReport>, JsonRejection>,
+) -> ApiResult<Json<ReportReceipt>> {
+    let hash = collector_hash(&headers)?;
+    let report = json_body(body)?;
+    if !report.valid() {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "请上报已结束对局的完整 10 人数据，并包含对英雄伤害。",
+        ));
+    }
+    Ok(Json(app.store.report_match(&hash, report).await?))
+}
+async fn history_keys(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<Vec<GameKey>>> {
+    Ok(Json(
+        app.store.history_keys(&collector_hash(&headers)?).await?,
+    ))
+}
+
+async fn save_history(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<HistoryMatch>, JsonRejection>,
+) -> ApiResult<StatusCode> {
+    let hash = collector_hash(&headers)?;
+    let game = json_body(body)?;
+    if !game.valid() {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "战绩详情格式不正确。",
+        ));
+    }
+    app.store.save_history(&hash, game).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn history(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<Vec<Summary>>> {
+    let user = require_user(&app, &headers).await?;
+    Ok(Json(app.store.history(user.id).await?))
+}
+
+async fn history_detail(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path((platform, game_id)): Path<(String, String)>,
+) -> ApiResult<Json<MatchDetail>> {
+    let user = require_user(&app, &headers).await?;
+    if !valid_key(&platform, &game_id) {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "战绩编号格式不正确。",
+        ));
+    }
+    app.store
+        .history_detail(user.id, &platform, &game_id)
+        .await?
+        .map(Json)
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "找不到这条战绩。"))
+}

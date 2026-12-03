@@ -1,0 +1,466 @@
+"""Pair a local League client and resolve pending room identities."""
+import argparse
+import base64
+import getpass
+import json
+import os
+from pathlib import Path
+import re
+import ssl
+import subprocess
+from threading import Thread
+import time
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlencode, urlsplit
+from urllib.request import HTTPSHandler, HTTPRedirectHandler, ProxyHandler, Request, build_opener
+
+from match_inspection import game_id_text, print_summary, recent_match_id, summarize_match
+from local_pairing import create_pair_server
+from history_sync import fetch_recent, pack_match
+
+
+class CollectorError(Exception):
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+WEB_OPENER = build_opener(NoRedirect())
+LCU_OPENER = build_opener(NoRedirect(), ProxyHandler({}), HTTPSHandler(context=ssl._create_unverified_context()))
+CONFIG = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Tongzhuo" / "collector.json"
+PORT_ARGUMENT = re.compile(r'''--app-port(?:=|\s+)["']?(\d+)(?=["'\s]|$)''')
+TOKEN_ARGUMENT = re.compile(r'''--remoting-auth-token(?:=|\s+)["']?([A-Za-z0-9_.~+/=-]+)(?=["'\s]|$)''')
+
+
+def fetch(opener, url, authorization=None, body=None):
+    headers = {"Accept": "application/json"}
+    if authorization:
+        headers["Authorization"] = authorization
+    data = None
+    if body is not None:
+        headers["Content-Type"] = "application/json"
+        data = json.dumps(body, ensure_ascii=False).encode("utf-8")
+    try:
+        with opener.open(Request(url, data=data, headers=headers), timeout=5) as response:
+            return json.load(response) if response.status != 204 else None
+    except HTTPError as error:
+        try:
+            message = json.load(error).get("message")
+        except (ValueError, AttributeError):
+            message = None
+        raise CollectorError(message or f"请求失败（HTTP {error.code}）", error.code) from None
+    except (URLError, OSError, ValueError):
+        raise CollectorError("无法连接服务，或响应格式异常。") from None
+
+
+def website_url(raw_url):
+    url = urlsplit(raw_url)
+    if (url.username or url.password or url.query or url.fragment or url.path not in ("", "/")
+            or not url.hostname or (url.scheme != "https"
+                and not (url.scheme == "http" and url.hostname in ("127.0.0.1", "localhost", "::1")))):
+        raise CollectorError("请输入网站根地址。远程网站请使用 HTTPS。")
+    return raw_url.rstrip("/")
+
+
+def web_request(url, path, token=None, body=None):
+    return fetch(WEB_OPENER, url + "/api" + path, f"Bearer {token}" if token else None, body)
+
+
+def windows_clients():
+    if os.name != "nt":
+        return []
+    command = ("[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new(); "
+               "Get-CimInstance Win32_Process -Filter \"Name='LeagueClientUx.exe'\" | "
+               "Select-Object ProcessId,ExecutablePath | ConvertTo-Json -Compress")
+    try:
+        process = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+                                 capture_output=True, timeout=8, encoding="utf-8", errors="replace",
+                                 creationflags=subprocess.CREATE_NO_WINDOW)
+        value = json.loads(process.stdout or "[]")
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return []
+    return value if isinstance(value, list) else [value] if value else []
+
+
+def read_lockfile(path, active_pids):
+    try:
+        _, pid, port, token, protocol = path.read_text(encoding="utf-8-sig").strip().split(":", 4)
+        port = int(port)
+        if active_pids and int(pid) not in active_pids:
+            return None
+        if protocol == "https" and token and 0 < port <= 65535:
+            return port, token
+    except (OSError, ValueError):
+        pass
+    return None
+
+
+def read_log(path):
+    try:
+        with path.open("rb") as handle:
+            size = handle.seek(0, 2)
+            handle.seek(max(0, size - 1024 * 1024))
+            text = handle.read().decode("utf-8", errors="replace").replace("\x00", "")
+    except OSError:
+        return None
+    for line in reversed(text.splitlines()):
+        port = PORT_ARGUMENT.search(line)
+        token = TOKEN_ARGUMENT.search(line)
+        if port and token:
+            port_number = int(port.group(1))
+            if 0 < port_number <= 65535:
+                return port_number, token.group(1)
+    return None
+
+
+def credential_candidates(args):
+    clients = windows_clients()
+    pids = {client["ProcessId"] for client in clients if isinstance(client.get("ProcessId"), int)}
+    roots = {Path(client["ExecutablePath"]).parent for client in clients if client.get("ExecutablePath")}
+    manifest = Path(os.environ.get("ProgramData", "C:/ProgramData")) / "Riot Games" / "RiotClientInstalls.json"
+    try:
+        associated = json.loads(manifest.read_text(encoding="utf-8-sig")).get("associated_client", {})
+        roots.update(Path(path).resolve() for path in associated if "league" in path.lower())
+    except (OSError, ValueError, AttributeError):
+        pass
+    if args.league_dir:
+        roots.add(args.league_dir)
+    lockfiles = [args.lockfile] if args.lockfile else []
+    lockfiles.extend(root / "lockfile" for root in roots)
+    for path in dict.fromkeys(lockfiles):
+        credentials = read_lockfile(path, pids)
+        if credentials:
+            yield credentials
+    paths = [args.log] if args.log else []
+    for root in roots:
+        paths.extend([root / "LeagueClientUx.log", root / "Logs" / "LeagueClientUx.log"])
+        paths.extend(sorted(root.glob("*LeagueClientUx*.log"), reverse=True)[:15])
+        for directory in (root / "Logs" / "LeagueClient Logs", root / "Logs" / "LeagueClientUx Logs"):
+            paths.extend(directory.glob("*LeagueClientUx*.log"))
+    for path in dict.fromkeys(paths):
+        credentials = read_log(path)
+        if credentials:
+            yield credentials
+
+
+def lcu_request(credentials, path):
+    port, token = credentials
+    secret = base64.b64encode(f"riot:{token}".encode()).decode("ascii")
+    return fetch(LCU_OPENER, f"https://127.0.0.1:{port}{path}", f"Basic {secret}")
+
+
+def identity_from(payload):
+    if not isinstance(payload, dict):
+        raise CollectorError("客户端返回的游戏身份格式异常。")
+    name = payload.get("gameName")
+    tag = payload.get("tagLine")
+    for field in ("riotId", "displayName"):
+        if name and tag:
+            break
+        value = payload.get(field)
+        if isinstance(value, str) and value.count("#") == 1:
+            name, tag = value.split("#", 1)
+    identity = {"puuid": payload.get("puuid"), "gameName": name, "tagLine": tag}
+    if not all(isinstance(value, str) and value.strip() for value in identity.values()):
+        raise CollectorError("客户端未返回完整的 Riot ID 或 PUUID。")
+    return identity
+
+
+def connect_lcu(args):
+    last_error = None
+    for credentials in credential_candidates(args):
+        try:
+            return credentials, identity_from(lcu_request(credentials, "/lol-summoner/v1/current-summoner"))
+        except CollectorError as error:
+            last_error = error
+    if last_error and last_error.status not in (401, 403, 404):
+        raise last_error
+    raise CollectorError("未检测到已登录的英雄联盟客户端。请打开客户端，或用 --league-dir / --log 指定位置。")
+
+
+def inspect_match(args):
+    credentials, identity = connect_lcu(args)
+    match_id = args.game_id
+    try:
+        if match_id is None:
+            history_base = "/lol-match-history/v1/products/lol/"
+            query = "/matches?begIndex=0&endIndex=49"
+            try:
+                history = lcu_request(credentials, history_base + quote(identity["puuid"], safe="") + query)
+            except CollectorError as error:
+                if error.status not in (400, 404, 405):
+                    raise
+                history = lcu_request(credentials, history_base + "current-summoner" + query)
+            match_id = recent_match_id(history, args.queue_id)
+            if match_id is None:
+                queue = f"队列 {args.queue_id} 的" if args.queue_id is not None else ""
+                raise ValueError(f"最近战绩里未找到{queue}已结束对局。")
+        detail = lcu_request(credentials, "/lol-match-history/v1/games/" + match_id)
+        report = summarize_match(detail, match_id, identity["puuid"])
+    except ValueError as error:
+        raise CollectorError(str(error)) from None
+    except CollectorError as error:
+        status = f"（HTTP {error.status}）" if error.status else ""
+        raise CollectorError(f"客户端战绩读取失败{status}。请确认客户端能打开这局的历史战绩。") from None
+
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+    else:
+        print_summary(report)
+
+
+def lookup(credentials, member):
+    name, tag = member["gameName"], member["tagLine"]
+    return lookup_exact(credentials, name, tag)
+
+
+def lookup_endpoints(name, tag):
+    base = "/lol-summoner/v1/"
+    return (
+        base + "alias/lookup?" + urlencode({"gameName": name, "tagLine": tag}),
+        base + "summoners/?" + urlencode({"name": f"{name}#{tag}"}),
+        base + "summoners/?" + urlencode({"name": name}),
+    )
+
+
+def try_lookup(credentials, name, tag):
+    for path in lookup_endpoints(name, tag):
+        try:
+            payload = lcu_request(credentials, path)
+        except CollectorError as error:
+            if error.status not in (400, 404, 405):
+                raise
+            continue
+        if not payload:
+            continue
+        identity = identity_from(payload)
+        if identity["gameName"].lower() == name.lower() and identity["tagLine"].lower() == tag.lower():
+            return identity
+    return None
+
+
+def lookup_exact(credentials, name, tag):
+    identity = try_lookup(credentials, name, tag)
+    if identity:
+        return identity
+    # A missing route and a missing account can both return 404.
+    own = identity_from(lcu_request(credentials, "/lol-summoner/v1/current-summoner"))
+    if not try_lookup(credentials, own["gameName"], own["tagLine"]):
+        raise CollectorError("当前客户端未提供可用的 Riot ID 查询接口。")
+    return None
+
+
+def load_config():
+    try:
+        return json.loads(CONFIG.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        raise CollectorError("无法读取采集器配对配置，请使用 pair 重新配对。") from None
+
+
+def save_config(config):
+    CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    temporary = CONFIG.with_suffix(".tmp")
+    temporary.write_text(json.dumps(config), encoding="utf-8")
+    temporary.replace(CONFIG)
+
+
+def pair(args):
+    waiting = False
+    while True:
+        try:
+            _, identity = connect_lcu(args)
+            break
+        except CollectorError:
+            if not waiting:
+                print("正在等待英雄联盟客户端登录，连接后会自动继续配对。", flush=True)
+                waiting = True
+            time.sleep(5)
+    url = website_url(args.server or "http://127.0.0.1:5173")
+    code = getpass.getpass("输入网页生成的采集器配对码：").strip().lower()
+    result = web_request(url, "/collector/pair", body={"code": code, "identity": identity})
+    config = {"server": url, "token": result["token"], "puuid": identity["puuid"]}
+    save_config(config)
+    print("已完成房主身份校验和采集器配对。", flush=True)
+    return config
+
+
+def bind_once(credentials, config):
+    queue = web_request(config["server"], "/collector/pending", config["token"])
+    for member in queue["members"]:
+        try:
+            resolved = lookup(credentials, member)
+        except CollectorError as error:
+            return f"已连接客户端，成员身份校验待重试。{error}"
+        result = {"userId": member["userId"], "requestId": member["requestId"], "identity": resolved}
+        try:
+            web_request(config["server"], "/collector/identity", config["token"], result)
+        except CollectorError as error:
+            if error.status != 409:
+                raise
+            continue
+        print("已校验一位房间成员。" if resolved else "有一位成员的 Riot ID 查询不到。", flush=True)
+    return f"已连接客户端，房间 {queue['roomCode']}。"
+
+
+def probe_lcu(args, credentials):
+    identity = None
+    if credentials:
+        try:
+            identity = identity_from(lcu_request(credentials, "/lol-summoner/v1/current-summoner"))
+        except CollectorError:
+            credentials = None
+    if credentials is None:
+        try:
+            credentials, identity = connect_lcu(args)
+        except CollectorError:
+            pass
+
+    return credentials, identity
+
+
+def monitor_once(args, config, credentials):
+    credentials, identity = probe_lcu(args, credentials)
+    if identity is None:
+        state, message = "waitingForLol", "采集器在运行，正在等待英雄联盟客户端登录。"
+    elif identity["puuid"] != config["puuid"]:
+        state, message = "accountMismatch", "当前客户端登录了另一个账号，请切回已配对账号。"
+    else:
+        state, message = "ready", "已连接客户端，等待此账号创建或接管房间。"
+
+    web_request(config["server"], "/collector/heartbeat", config["token"], {"status": state})
+    if state == "ready":
+        try:
+            message = bind_once(credentials, config)
+        except CollectorError as error:
+            if error.status != 403:
+                raise
+    return credentials, message
+
+
+def watch(args, config):
+    url = website_url(args.server or (config and config["server"]) or "http://127.0.0.1:5173")
+    if config and config["server"] != url:
+        config = None
+    with create_pair_server(url) as server:
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            run_monitor(args, server.pairing, url, config)
+        finally:
+            server.shutdown()
+
+
+def sync_history(credentials, config):
+    def read(path):
+        return lcu_request(credentials, path)
+
+    history = fetch_recent(read, config["puuid"])
+    saved = web_request(config["server"], "/collector/history", config["token"])
+    known = {(record["platformId"], record["gameId"]) for record in saved}
+    for entry in history[:20]:
+        game_id = game_id_text(entry.get("gameId"))
+        if (str(entry.get("platformId", "")).upper(), game_id) in known:
+            continue
+        try:
+            detail = read("/lol-match-history/v1/games/" + game_id)
+            record = pack_match(detail, entry)
+        except (CollectorError, ValueError, TypeError, KeyError):
+            continue
+        if sum(player["puuid"] == config["puuid"] for player in record["players"]) != 1:
+            continue
+        try:
+            web_request(config["server"], "/collector/history", config["token"], record)
+        except CollectorError as error:
+            if error.status != 422:
+                raise
+
+
+def run_monitor(args, pairing, url, config):
+    previous_message = None
+    credentials = None
+    last_history_sync = float("-inf")
+    while True:
+        if config:
+            pairing.publish("linked")
+            try:
+                credentials, message = monitor_once(args, config, credentials)
+            except CollectorError as error:
+                if error.status == 401:
+                    config = None
+                    pairing.publish("checking")
+                message = str(error)
+            else:
+                if credentials and message.startswith("已连接客户端") and time.monotonic() - last_history_sync >= 30:
+                    last_history_sync = time.monotonic()
+                    try:
+                        sync_history(credentials, config)
+                    except (CollectorError, ValueError):
+                        print("暂时无法同步战绩，将自动重试。", flush=True)
+        else:
+            credentials, identity = probe_lcu(args, credentials)
+            code = pairing.take_code()
+            if not identity:
+                pairing.publish("waitingForLol")
+                message = "采集器正在等待英雄联盟客户端登录。"
+            elif code:
+                try:
+                    result = web_request(url, "/collector/pair", body={"code": code, "identity": identity})
+                    config = {"server": url, "token": result["token"], "puuid": identity["puuid"]}
+                    save_config(config)
+                    last_history_sync = float("-inf")
+                    pairing.publish("linked")
+                    message = "已自动连接同桌账号和英雄联盟客户端。"
+                except CollectorError as error:
+                    pairing.publish("identityConflict" if error.status == 409 else "available")
+                    message = str(error)
+            else:
+                pairing.publish("available")
+                message = "已检测到英雄联盟，等待同桌网页打开真实战绩或房间。"
+        if message != previous_message:
+            print(message, flush=True)
+            previous_message = message
+        time.sleep(5)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="同桌国服身份校验采集器")
+    parser.add_argument("command", nargs="?", choices=("pair", "bind", "watch", "check", "inspect-match"), default="bind")
+    parser.add_argument("--server", help="网站根地址，初次配对时使用")
+    parser.add_argument("--league-dir", type=Path, help="LeagueClientUx.exe 所在目录")
+    parser.add_argument("--lockfile", type=Path, help="指定客户端 lockfile")
+    parser.add_argument("--log", type=Path, help="指定 LeagueClientUx 日志")
+    match_filter = parser.add_mutually_exclusive_group()
+    match_filter.add_argument("--game-id", help="inspect-match 指定已结束对局的 ID")
+    match_filter.add_argument("--queue-id", type=int, help="inspect-match 只查最近的指定队列")
+    parser.add_argument("--json", action="store_true", help="inspect-match 输出 JSON 字段清单")
+    args = parser.parse_args()
+    if args.game_id is not None and game_id_text(args.game_id) is None:
+        parser.error("--game-id 必须是有效的数字局号")
+    try:
+        if args.command == "check":
+            connect_lcu(args)
+            print("已连接英雄联盟客户端，可以读取当前游戏身份。")
+        elif args.command == "pair":
+            pair(args)
+        elif args.command == "inspect-match":
+            inspect_match(args)
+        else:
+            watch(args, load_config())
+    except KeyboardInterrupt:
+        print("\n采集器已停止。")
+    except (CollectorError, OSError) as error:
+        print(error)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+

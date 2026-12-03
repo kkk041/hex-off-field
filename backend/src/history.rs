@@ -1,0 +1,231 @@
+use std::{collections::BTreeMap, collections::HashSet};
+
+use serde::{Deserialize, Serialize};
+use sqlx::SqliteConnection;
+
+use crate::{
+    collector::valid_puuid,
+    store::{Store, StoreError},
+};
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryMatch {
+    pub platform_id: String,
+    pub game_id: String,
+    pub started_at: i64,
+    pub duration: i64,
+    pub queue_id: i64,
+    pub game_mode: String,
+    pub players: Vec<HistoryPlayer>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryPlayer {
+    pub participant_id: i64,
+    pub team_id: i64,
+    pub puuid: String,
+    pub riot_id: String,
+    pub champion_id: i64,
+    pub spells: Vec<i64>,
+    pub win: Option<bool>,
+    pub stats: BTreeMap<String, i64>,
+}
+
+impl HistoryMatch {
+    pub fn valid(&self) -> bool {
+        let mut ids = HashSet::new();
+        valid_key(&self.platform_id, &self.game_id)
+            && self.started_at > 0
+            && self.duration > 0
+            && (1..=32).contains(&self.players.len())
+            && self.game_mode.len() <= 48
+            && self.players.iter().all(|p| {
+                p.participant_id > 0
+                    && ids.insert(p.participant_id)
+                    && p.champion_id >= 0
+                    && (p.puuid.is_empty() || valid_puuid(&p.puuid))
+                    && p.riot_id.chars().count() <= 100
+                    && p.spells.len() <= 2
+                    && p.stats.len() <= 160
+                    && p.stats.keys().all(|key| key.len() <= 80 && !key.is_empty())
+            })
+    }
+}
+
+pub fn valid_key(platform: &str, game_id: &str) -> bool {
+    !platform.is_empty()
+        && platform.len() <= 24
+        && platform
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+        && !game_id.is_empty()
+        && game_id.len() <= 20
+        && game_id.bytes().all(|b| b.is_ascii_digit())
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameKey {
+    pub platform_id: String,
+    pub game_id: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Summary {
+    pub platform_id: String,
+    pub game_id: String,
+    pub started_at: i64,
+    pub duration: i64,
+    pub queue_id: i64,
+    pub game_mode: String,
+    pub player: PlayerCard,
+    pub teams: BTreeMap<i64, Vec<i64>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PlayerCard {
+    pub champion_id: i64,
+    pub win: Option<bool>,
+    pub stats: BTreeMap<String, i64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MatchDetail {
+    #[serde(flatten)]
+    pub summary: Summary,
+    pub players: Vec<PublicPlayer>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublicPlayer {
+    pub participant_id: i64,
+    pub team_id: i64,
+    pub riot_id: String,
+    pub champion_id: i64,
+    pub spells: Vec<i64>,
+    pub win: Option<bool>,
+    pub stats: BTreeMap<String, i64>,
+    pub own: bool,
+}
+
+impl HistoryMatch {
+    fn summary(&self, puuid: &str) -> Result<Summary, StoreError> {
+        let own = self
+            .players
+            .iter()
+            .find(|p| p.puuid == puuid)
+            .ok_or(StoreError::InvalidMatch)?;
+        let mut teams: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+        for p in &self.players {
+            teams.entry(p.team_id).or_default().push(p.champion_id);
+        }
+        Ok(Summary {
+            platform_id: self.platform_id.clone(),
+            game_id: self.game_id.clone(),
+            started_at: self.started_at,
+            duration: self.duration,
+            queue_id: self.queue_id,
+            game_mode: self.game_mode.clone(),
+            teams,
+            player: PlayerCard {
+                champion_id: own.champion_id,
+                win: own.win,
+                stats: own.stats.clone(),
+            },
+        })
+    }
+}
+
+async fn history_owner(
+    connection: &mut SqliteConnection,
+    hash: &str,
+) -> Result<(i64, String), StoreError> {
+    sqlx::query_as("SELECT c.user_id, c.puuid FROM collectors c JOIN users u ON u.id = c.user_id AND u.puuid = c.puuid WHERE c.token_hash = ?")
+        .bind(hash).fetch_optional(connection).await?.ok_or(StoreError::CollectorUnauthorized)
+}
+
+fn read_match(raw: &str) -> Result<HistoryMatch, StoreError> {
+    serde_json::from_str(raw)
+        .map_err(|error| StoreError::Database(sqlx::Error::Decode(Box::new(error))))
+}
+
+impl Store {
+    pub async fn history_keys(&self, hash: &str) -> Result<Vec<GameKey>, StoreError> {
+        let mut conn = self.0.acquire().await?;
+        let (id, puuid) = history_owner(&mut conn, hash).await?;
+        let rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT platform_id, game_id FROM official_history WHERE user_id = ? AND puuid = ?",
+        )
+        .bind(id)
+        .bind(puuid)
+        .fetch_all(&mut *conn)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|(platform_id, game_id)| GameKey {
+                platform_id,
+                game_id,
+            })
+            .collect())
+    }
+
+    pub async fn save_history(&self, hash: &str, game: HistoryMatch) -> Result<(), StoreError> {
+        let mut tx = self.room_write().await?;
+        let (id, puuid) = history_owner(&mut tx, hash).await?;
+        if game.players.iter().filter(|p| p.puuid == puuid).count() != 1 {
+            return Err(StoreError::InvalidMatch);
+        }
+        let raw = serde_json::to_string(&game)
+            .map_err(|error| StoreError::Database(sqlx::Error::Decode(Box::new(error))))?;
+        sqlx::query("INSERT INTO official_history VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, puuid, platform_id, game_id) DO UPDATE SET started_at = excluded.started_at, details = excluded.details")
+            .bind(id).bind(&puuid).bind(&game.platform_id).bind(&game.game_id).bind(game.started_at).bind(raw).execute(&mut *tx).await?;
+        sqlx::query("DELETE FROM official_history WHERE rowid IN (SELECT rowid FROM official_history WHERE user_id = ? AND puuid = ? ORDER BY started_at DESC, game_id DESC LIMIT -1 OFFSET 50)")
+            .bind(id).bind(&puuid).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn history(&self, id: i64) -> Result<Vec<Summary>, StoreError> {
+        let rows: Vec<(String, String)> = sqlx::query_as("SELECT h.puuid, h.details FROM official_history h JOIN users u ON u.id = h.user_id AND u.puuid = h.puuid WHERE h.user_id = ? ORDER BY h.started_at DESC, h.game_id DESC LIMIT 50")
+            .bind(id).fetch_all(&self.0).await?;
+        rows.iter()
+            .map(|(puuid, raw)| read_match(raw)?.summary(puuid))
+            .collect()
+    }
+
+    pub async fn history_detail(
+        &self,
+        id: i64,
+        platform: &str,
+        game_id: &str,
+    ) -> Result<Option<MatchDetail>, StoreError> {
+        let row: Option<(String, String)> = sqlx::query_as("SELECT h.puuid, h.details FROM official_history h JOIN users u ON u.id = h.user_id AND u.puuid = h.puuid WHERE h.user_id = ? AND h.platform_id = ? AND h.game_id = ?")
+            .bind(id).bind(platform).bind(game_id).fetch_optional(&self.0).await?;
+        let Some((puuid, raw)) = row else {
+            return Ok(None);
+        };
+        let game = read_match(&raw)?;
+        let summary = game.summary(&puuid)?;
+        let players = game
+            .players
+            .into_iter()
+            .map(|p| PublicPlayer {
+                participant_id: p.participant_id,
+                team_id: p.team_id,
+                riot_id: p.riot_id,
+                champion_id: p.champion_id,
+                spells: p.spells,
+                win: p.win,
+                stats: p.stats,
+                own: p.puuid == puuid,
+            })
+            .collect();
+        Ok(Some(MatchDetail { summary, players }))
+    }
+}
