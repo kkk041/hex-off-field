@@ -98,7 +98,7 @@ async fn room_draft_refreshes_each_slot_once_and_locks_current_cards() {
         client: Client::new(),
         url: format!("http://{}", listener.local_addr().unwrap()),
     };
-    let router = api::router(store.clone(), false);
+    let router = api::router(store.clone(), false, false);
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
 
     let room = api.state(host).await["room"]["code"]
@@ -202,6 +202,15 @@ async fn room_draft_refreshes_each_slot_once_and_locks_current_cards() {
         .await
         .unwrap();
     assert_eq!(locked["room"]["draft"]["selectedSlot"], 1);
+    let shared = api.state(guest).await["room"]["draft"].clone();
+    assert_eq!(
+        shared["selections"],
+        json!([{"userId":host_id,"card":current["options"][1]["card"],"automatic":false}])
+    );
+    assert_eq!(
+        api.state(late).await["room"]["draft"]["selections"],
+        shared["selections"]
+    );
     assert_eq!(
         api.post("/rooms/draft/pick", payload, host).await.status(),
         409
@@ -234,6 +243,15 @@ async fn room_draft_refreshes_each_slot_once_and_locks_current_cards() {
     assert_eq!(auto["locked"], 2);
     assert!((0..3).contains(&auto["selectedSlot"].as_i64().unwrap()));
     assert_eq!(auto["options"], waiting["options"]);
+    let guest_slot = auto["selectedSlot"].as_u64().unwrap() as usize;
+    assert!(
+        api.state(host).await["room"]["draft"]["selections"]
+            .as_array()
+            .unwrap()
+            .contains(&json!({
+                "userId":guest_id,"card":waiting["options"][guest_slot]["card"],"automatic":true
+            }))
+    );
     crate::draft::settle_expired(&store).await.unwrap();
     assert_eq!(
         api.state(guest).await["room"]["draft"]["selectedSlot"],
@@ -243,6 +261,10 @@ async fn room_draft_refreshes_each_slot_once_and_locks_current_cards() {
     assert_eq!(
         api.post("/rooms/draft/start", next, host).await.status(),
         200
+    );
+    assert_eq!(
+        api.state(guest).await["room"]["draft"]["selections"],
+        json!([])
     );
     assert_eq!(
         api.state(late).await["room"]["draft"]["options"]
@@ -318,7 +340,7 @@ async fn migrate_legacy_identities_and_report_a_room_match() {
         client: Client::new(),
         url: format!("http://{}", listener.local_addr().unwrap()),
     };
-    let router = api::router(partial_store.clone(), false);
+    let router = api::router(partial_store.clone(), false, false);
     tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     let (owner, member, _) = (&tokens[0], &tokens[1], &tokens[2]);
 
@@ -564,6 +586,97 @@ async fn migrate_legacy_identities_and_report_a_room_match() {
             .unwrap(),
         10
     );
+
+    let opened: Value = api
+        .post("/rooms/draft/start", json!({"roomCode":"ABC234"}), owner)
+        .await
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let round_id = opened["room"]["draft"]["id"].as_i64().unwrap();
+    let began = now() - 200_000;
+    sqlx::query("UPDATE hex_rounds SET deadline_at = ? WHERE id = ?")
+        .bind(began - 1000)
+        .bind(round_id)
+        .execute(&partial_store.0)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE hex_hands SET selected_slot = 0, locked_at = ?, cards = json_set(cards, '$[0]', 'dmg_001') WHERE round_id = ?")
+        .bind(began - 2000).bind(round_id).execute(&partial_store.0).await.unwrap();
+    let mut scored = report.clone();
+    scored["gameId"] = json!("301056769723");
+    scored["queueId"] = json!(2400);
+    scored["mapId"] = json!(12);
+    scored["gameMode"] = json!("KIWI");
+    scored["startedAt"] = json!(began);
+    scored["gameDuration"] = json!(180);
+    scored["players"][0]["stats"]["totalDamageDealtToChampions"] = json!(25000);
+    scored["players"][0]["stats"]["totalHeal"] = json!(5000);
+    assert_eq!(
+        api.bearer("/match/report", Some(scored.clone()), &token)
+            .await
+            .status(),
+        200
+    );
+    let room_reader = &tokens[index - 1];
+    assert_eq!(
+        api.state(room_reader).await["room"]["latestGame"]["gameId"],
+        "301056769723"
+    );
+    let room_result: Value = api
+        .call("/rooms/matches/HN1/301056769723", None, room_reader, "")
+        .await
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        room_result["players"][0]["stats"]["totalDamageDealtToChampions"],
+        25000
+    );
+    assert!(room_result["players"][0].get("puuid").is_none());
+    let host_result = &room_result["settlement"]["players"][0];
+    assert_eq!(host_result["card"]["id"], "dmg_001");
+    assert_eq!(host_result["originalDamage"], 25000);
+    assert_eq!(host_result["adjustedDamage"], 27000);
+    let outsider = (1..7).find(|index| !admitted.contains(index)).unwrap();
+    assert_eq!(
+        api.call(
+            "/rooms/matches/HN1/301056769723",
+            None,
+            &tokens[outsider],
+            ""
+        )
+        .await
+        .status(),
+        404
+    );
+    assert_eq!(
+        api.bearer("/match/report", Some(scored.clone()), &token)
+            .await
+            .status(),
+        200
+    );
+    scored["gameId"] = json!("301056769724");
+    scored["startedAt"] = json!(began + 1000);
+    assert_eq!(
+        api.bearer("/match/report", Some(scored), &token)
+            .await
+            .status(),
+        200
+    );
+    let unscored: Value = api
+        .call("/rooms/matches/HN1/301056769724", None, room_reader, "")
+        .await
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(unscored["settlement"].is_null());
     assert_eq!(
         api.post("/rooms/leave", json!({}), owner).await.status(),
         200
@@ -583,10 +696,12 @@ async fn migrate_legacy_identities_and_report_a_room_match() {
         );
     }
     assert_eq!(
-        sqlx::query_scalar::<_, String>(snapshot_sql)
-            .fetch_one(&partial_store.0)
-            .await
-            .unwrap(),
+        sqlx::query_scalar::<_, String>(
+            "SELECT member_snapshot FROM room_match WHERE game_id = '301056769722'"
+        )
+        .fetch_one(&partial_store.0)
+        .await
+        .unwrap(),
         snapshot
     );
     assert_eq!(

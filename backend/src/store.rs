@@ -9,9 +9,12 @@ use sqlx::{
     sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions},
 };
 
-use crate::draft::{DraftError, DraftView};
+use crate::{
+    draft::{DraftError, DraftView},
+    history::GameKey,
+};
 
-const CAPACITY: i64 = 5;
+pub(crate) const CAPACITY: i64 = 5;
 pub const ROOM_CODE_CHARS: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 #[derive(Debug)]
@@ -26,6 +29,8 @@ pub enum StoreError {
     CollectorForbidden,
     IdentityChanged,
     InvalidMatch,
+    SimulationForbidden,
+    InvalidSimulationRoster,
     Draft(DraftError),
     Database(sqlx::Error),
 }
@@ -105,6 +110,7 @@ pub struct Room {
     capacity: i64,
     members: Vec<Member>,
     draft: Option<DraftView>,
+    latest_game: Option<GameKey>,
 }
 
 #[derive(FromRow)]
@@ -112,13 +118,14 @@ pub(crate) struct RoomRow {
     pub id: i64,
     pub code: String,
     pub owner_id: i64,
+    pub key: String,
 }
 
 pub(crate) async fn find_room(
     connection: &mut SqliteConnection,
     user_id: i64,
 ) -> Result<Option<RoomRow>, sqlx::Error> {
-    sqlx::query_as("SELECT r.id, r.code, r.owner_id FROM rooms r JOIN members m ON m.room_id = r.id WHERE m.user_id = ?")
+    sqlx::query_as("SELECT r.id, r.code, r.owner_id, r.room_key AS key FROM rooms r JOIN members m ON m.room_id = r.id WHERE m.user_id = ?")
         .bind(user_id).fetch_optional(connection).await
 }
 
@@ -234,6 +241,7 @@ impl Store {
         let members = sqlx::query_as("SELECT u.id, u.nickname, m.joined_at, u.puuid IS NOT NULL AS identity_verified FROM members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ? ORDER BY m.id")
             .bind(room.id).fetch_all(&mut *tx).await?;
         let draft = DraftView::load(&mut tx, room.id, user_id).await?;
+        let latest_game = crate::matches::latest_room_game(&mut tx, &room.key).await?;
         tx.commit().await?;
         Ok(Some(Room {
             code: room.code,
@@ -241,6 +249,7 @@ impl Store {
             capacity: CAPACITY,
             members,
             draft,
+            latest_game,
         }))
     }
 

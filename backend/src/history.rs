@@ -65,7 +65,7 @@ pub fn valid_key(platform: &str, game_id: &str) -> bool {
         && game_id.bytes().all(|b| b.is_ascii_digit())
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct GameKey {
     pub platform_id: String,

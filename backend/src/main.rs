@@ -3,6 +3,8 @@ mod collector;
 mod draft;
 mod history;
 mod matches;
+mod settlement;
+mod simulation;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -22,7 +24,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .unwrap_or_else(|_| "8787".to_owned())
         .parse()?;
     let listener = tokio::net::TcpListener::bind((host.as_str(), port)).await?;
-    println!("同桌 API  http://{}", listener.local_addr()?);
-    axum::serve(listener, api::router(store, secure_cookie)).await?;
+    let address = listener.local_addr()?;
+    let simulation_enabled = cfg!(debug_assertions) && address.ip().is_loopback() && !secure_cookie;
+    println!("同桌 API  http://{address}");
+    axum::serve(listener, api::router(store, secure_cookie, simulation_enabled)).await?;
     Ok(())
 }

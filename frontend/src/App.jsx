@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  ArrowRight, Check, CircleAlert, Copy, Eye, EyeOff, LogIn, LogOut, Plus, Settings, Swords, UsersRound,
+  ArrowRight, Check, CircleAlert, Copy, Eye, EyeOff, LogOut, Plus, Settings, Sparkles, Swords, UsersRound,
 } from 'lucide-react'
 import { request } from './api.js'
 import { useCollectorConnection } from './useCollectorConnection.js'
-import History from './History.jsx'
+import History, { RoomHistory } from './History.jsx'
 import HexDraft from './HexDraft.jsx'
 
 function Mark() {
@@ -23,7 +23,7 @@ function Header({ user, pending, logout, openSettings, historyActive }) {
   return (
     <header className="topbar">
       <div className="frame topbar-inner">
-        <a className="brand" href="#" aria-label="同桌首页"><Mark /><span>同桌</span></a>
+        <a className="brand" href="#" aria-label="桥头开黑首页"><Mark /><span>桥头开黑</span></a>
         {user && <nav className="site-nav" aria-label="主导航">
           <a href="#" aria-current={!historyActive ? 'page' : undefined}><UsersRound aria-hidden="true" />房间</a>
           <a href="#history" aria-current={historyActive ? 'page' : undefined}><Swords aria-hidden="true" />真实战绩</a>
@@ -63,20 +63,20 @@ function SettingsDialog({ user, pending, error, save, close, clearError }) {
     <dialog ref={dialog} className="identity-dialog" aria-labelledby="identity-title" aria-describedby="identity-help"
       onCancel={(event) => { event.preventDefault(); if (!pending) close() }}>
       <div className="identity-content">
-        <h2 id="identity-title">游戏身份设置</h2>
-        <p id="identity-help">填写国服 Riot ID，入房后由房主采集器校验。</p>
+        <h2 id="identity-title">我的 LOL 账号</h2>
+        <p id="identity-help">填写你在国服 LOL 里的名字，打完就能找到你的战绩。</p>
         {error && <p id="identity-error" className="error" role="alert">{error.message}</p>}
         <form className="identity-form" onSubmit={submit}>
-          <label htmlFor="riot-id">Riot ID</label>
+          <label htmlFor="riot-id">游戏昵称和标签</label>
           <input id="riot-id" name="riotId" required maxLength={164} defaultValue={user.pendingRiotId ?? user.riotId ?? ''}
-            placeholder="昵称#TAG" autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={!!pending}
+            placeholder="峡谷队友#12345" autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={!!pending}
             aria-describedby={error ? 'identity-error' : 'identity-format'} onChange={clearError} />
-          <p id="identity-format" className="identity-format">包含昵称、井号和标签，例如 峡谷队友#12345</p>
+          <p id="identity-format" className="identity-format">把昵称和 # 后面的标签一起填上。</p>
           {user.pendingRiotId && <p className="identity-format" role="status">{identityStatus(user)}</p>}
           <div className="identity-actions">
             <button type="button" className="button quiet" disabled={!!pending} onClick={close}>关闭</button>
             <button type="submit" className="button primary" disabled={!!pending}>
-              {pending === 'bind' ? '正在提交…' : user.bindingError ? '重试校验' : '提交 Riot ID'}<ArrowRight aria-hidden="true" />
+              {pending === 'bind' ? '正在保存…' : user.bindingError ? '重试' : '保存'}<ArrowRight aria-hidden="true" />
             </button>
           </div>
         </form>
@@ -86,18 +86,22 @@ function SettingsDialog({ user, pending, error, save, close, clearError }) {
 }
 
 function identityStatus(user) {
-  if (user.bindingError === 'notFound') return '客户端未找到这个 Riot ID，请检查后重试。'
-  if (user.bindingError === 'duplicate') return '这个游戏账号已被绑定，请检查 Riot ID。'
-  return '已提交，等待房主采集器校验。'
+  if (user.bindingError === 'notFound') return '没找到这个游戏账号，检查一下昵称和标签。'
+  if (user.bindingError === 'duplicate') return '这个 LOL 账号已经被别人绑定了，检查一下昵称和标签。'
+  return '已保存。房主连上 LOL 后，网页会自动确认你的账号。'
+}
+
+const identityErrors = {
+  400: '请把游戏昵称和标签一起填上，例如 峡谷队友#12345。',
+  409: '这个 LOL 账号已经被别人绑定了，检查一下昵称和标签。',
 }
 
 const collectorMessages = {
-  unpaired: '请在玩 LOL 的电脑上启动采集器，网页会自动连接。',
-  offline: '房主采集器离线。请在玩 LOL 的电脑上启动采集器。',
-  waitingForLol: '采集器已运行。请在那台电脑打开并登录国服 LOL，连接后会自动继续。',
-  accountMismatch: '当前 LOL 账号与房主已绑定的账号不同，请在客户端切换到已配对的账号。',
-  identityConflict: '当前 LOL 账号和填写的 Riot ID 不一致，或该账号已被占用。请核对游戏身份。',
-  linked: '本机采集器正在运行，等待房间确认连接。',
+  unpaired: '暂时连不上 LOL，新战绩还更新不了。请在玩游戏的电脑上打开这个网页。',
+  offline: '和 LOL 的连接断开了，新战绩暂时不会更新。',
+  waitingForLol: '还没检测到 LOL，暂时看不到新战绩。请在玩游戏的电脑上打开并登录国服 LOL。',
+  accountMismatch: '现在登录的 LOL 账号和你绑定的不同。请切回绑定的账号。',
+  identityConflict: '连不上这个 LOL 账号。检查一下你填的游戏昵称和标签。',
 }
 
 function CollectorNotice({ status }) {
@@ -108,17 +112,6 @@ function CollectorNotice({ status }) {
     <CircleAlert aria-hidden="true" />
     <p role="status">{message}</p>
   </div>
-}
-
-function TableArt() {
-  return (
-    <div className="table-art" aria-hidden="true">
-      <div className="table-outline" />
-      <div className="table-center"><Mark /></div>
-      <i className="chair chair-a" /><i className="chair chair-b" /><i className="chair chair-c" />
-      <i className="chair chair-d" /><i className="chair chair-e" />
-    </div>
-  )
 }
 
 function Auth({ pending, error, submit, clearError }) {
@@ -141,13 +134,12 @@ function Auth({ pending, error, submit, clearError }) {
     <main id="main" className="frame auth-layout">
       <section className="auth-art">
         <div className="auth-intro">
-          <h2>开黑房间</h2>
-          <p>输入房间码和好友组队，赛后一起看战绩。每间房最多 5 人。</p>
+          <h2>五个人，<br />一起开打。</h2>
+          <p>和朋友进同一间房，开局选海克斯，打完查战绩。</p>
         </div>
-        <TableArt />
       </section>
       <section className="auth-form-area" aria-labelledby="auth-title">
-        <h1 id="auth-title">{register ? '创建账号' : '登录同桌'}</h1>
+        <h1 id="auth-title">{register ? '创建账号' : '登录桥头开黑'}</h1>
         <div className="mode-switch" role="group" aria-label="账号操作">
           <button type="button" aria-pressed={!register} onClick={() => switchMode(false)} disabled={!!pending}>登录</button>
           <button type="button" aria-pressed={register} onClick={() => switchMode(true)} disabled={!!pending}>注册</button>
@@ -189,25 +181,20 @@ function Lobby({ code, setCode, pending, error, act, clearError, heading }) {
   }
 
   return (
-    <main id="main" className="frame workspace">
+    <main id="main" className="frame workspace lobby-page">
       <header className="page-heading">
         <h1 tabIndex={-1} ref={heading}>房间大厅</h1>
-        <p>每个房间最多可加入 5 人。</p>
       </header>
       <div className="room-actions">
         <section className="action-panel" aria-labelledby="create-title">
-          <div className="action-heading">
-            <span className="action-icon"><Plus aria-hidden="true" /></span>
-            <div><h2 id="create-title">发起组队</h2><p>建房后，把房间码发给朋友。</p></div>
-          </div>
+          <div className="action-heading"><h2 id="create-title">海克斯大乱斗</h2><p>最多五人，进房先选局外海克斯。</p></div>
           <button className="button primary" disabled={!!pending} onClick={() => act('create', '/rooms')}>
             {pending === 'create' ? '正在创建…' : '创建房间'}<ArrowRight aria-hidden="true" />
           </button>
         </section>
         <section className="action-panel" aria-labelledby="join-title">
           <div className="action-heading">
-            <span className="action-icon"><LogIn aria-hidden="true" /></span>
-            <div><h2 id="join-title">加入好友房间</h2><label htmlFor="join-code">输入好友发来的 6 位房间码。</label></div>
+            <h2 id="join-title">加入好友房间</h2><label htmlFor="join-code">输入好友发来的 6 位房间码。</label>
           </div>
           <form onSubmit={join}>
             <div className="join-fields">
@@ -228,9 +215,19 @@ function Lobby({ code, setCode, pending, error, act, clearError, heading }) {
 
 const joinedTime = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
 
-function Room({ room, user, pending, error, syncError, act, heading, collectorStatus, openSettings }) {
+function Room({ room, user, pending, error, syncError, act, heading, collectorStatus, openSettings, simulation }) {
   const [copyStatus, setCopyStatus] = useState('')
   const codeRef = useRef(null)
+  const draft = room.draft
+  const choosing = !!draft?.options.length && draft.selectedSlot == null && draft.locked < draft.participants
+  const selections = new Map(draft?.selections?.map(selection => [selection.userId, selection]))
+  const dealt = new Set(draft?.dealtUserIds)
+  const openSeats = room.capacity - room.members.length
+  const simulatedTeammates = Math.min(simulation.teammates, openSeats)
+  const simulationHint = !draft ? '先发牌，等大家锁定后就能模拟。'
+    : draft.locked < draft.participants ? '等大家锁定海克斯后就能模拟。'
+    : room.members.some(member => !selections.has(member.id)) ? '有队友还没领牌，开一轮新牌再试。'
+    : null
 
   async function copy() {
     try {
@@ -243,76 +240,125 @@ function Room({ room, user, pending, error, syncError, act, heading, collectorSt
   }
 
   return (
-    <main id="main" className="frame workspace">
-      <header className="page-heading page-heading-with-action">
+    <main id="main" className="frame workspace room-page" data-choosing={choosing || undefined}>
+      <header className="page-heading room-heading">
         <h1 tabIndex={-1} ref={heading}>我的房间</h1>
-        <button className="button quiet leave-button" onClick={() => act('leave', '/rooms/leave')} disabled={!!pending}>
-          <LogOut aria-hidden="true" />{pending === 'leave' ? '正在离开…' : '离开房间'}
-        </button>
-      </header>
-      <section className="invite-panel" aria-labelledby="invite-title">
-        <div><h2 id="invite-title">邀请好友</h2><p>分享房间码，好友登录后即可加入。</p></div>
-        <div className="invite-code">
-          <label htmlFor="room-code">房间码</label>
-          <div className="invite-controls">
-            <input id="room-code" className="room-code" ref={codeRef} value={room.code} readOnly size={6} />
-            <button className="button primary copy-button" type="button" onClick={copy}>
-              {copyStatus === '已复制' ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
-              {copyStatus === '已复制' ? '已复制' : '复制房间码'}
-            </button>
+          <div className="invite-code">
+            <label htmlFor="room-code">房间码</label>
+            <div className="invite-controls">
+              <input id="room-code" className="room-code" ref={codeRef} value={room.code} readOnly size={6} />
+              <button className="button primary copy-button" type="button" onClick={copy}>
+                {copyStatus === '已复制' ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+                {copyStatus === '已复制' ? '已复制' : '复制房间码'}
+              </button>
+            </div>
+            <span className={!copyStatus || copyStatus === '已复制' ? 'visually-hidden' : 'copy-status'} role="status">
+              {copyStatus === '已复制' ? '房间码已复制' : copyStatus}
+            </span>
           </div>
-          <span className={!copyStatus || copyStatus === '已复制' ? 'visually-hidden' : 'copy-status'} role="status">
-            {copyStatus === '已复制' ? '房间码已复制' : copyStatus}
-          </span>
-        </div>
-      </section>
-      {user.id === room.ownerId && !syncError && <CollectorNotice status={collectorStatus} />}
-      {error && !error.action.startsWith('draft-') && <p className="error outside-error" role="alert">{error.message}</p>}
-      {user.id !== room.ownerId && !user.riotId && <div className="collector-notice">
-        <p role="status">{user.pendingRiotId ? identityStatus(user) : '填写 Riot ID 后，赛后战绩才能匹配到你。'}</p>
-        <button type="button" className="button secondary" onClick={openSettings}>{user.pendingRiotId ? '修改 Riot ID' : '填写 Riot ID'}</button>
-      </div>}
-      <HexDraft room={room} isOwner={user.id === room.ownerId} pending={pending}
-        error={error?.action.startsWith('draft-') ? error : null} act={act} />
-      <section className="member-section" aria-labelledby="members-title">
-        <div className="member-header">
-          <h2 id="members-title">房间成员</h2>
-          <span className="member-count" role="status"><UsersRound aria-hidden="true" />{room.members.length} / {room.capacity} 人</span>
-        </div>
-        {syncError && <p className="error" role="status">连接中断，正在尝试重新同步成员。</p>}
-        <ul className="member-list">
-          {room.members.map((member) => (
-            <li className={`seat${user.id === member.id ? ' own-seat' : ''}`} key={member.id}>
-              <Avatar person={member} large />
-              <strong className="member-name">{member.nickname}</strong>
-              <div className="member-roles">
-                {room.ownerId === member.id && <span className="owner">房主</span>}
-                {user.id === member.id && <span>我</span>}
-                {member.identityVerified === false && <span>待校验</span>}
-              </div>
-              <time dateTime={new Date(member.joinedAt).toISOString()}>
-                <span>{joinedTime.format(member.joinedAt)}</span> <span>加入</span>
-              </time>
-            </li>
+      </header>
+      <div className="room-replay">
+        <a className={`button ${room.latestGame ? 'primary' : 'secondary'}`}
+          href={room.latestGame ? `#room-matches/${room.latestGame.platformId}/${room.latestGame.gameId}` : '#room-matches'}>
+          <Swords aria-hidden="true" />{room.latestGame?.platformId === 'SIMULATION'
+            ? '查看最新模拟赛果' : room.latestGame ? '查看最新赛果' : '房间战绩'}
+        </a>
+        {room.latestGame && <a className="button quiet" href="#room-matches">全部房间战绩</a>}
+      </div>
+      {simulation.enabled && <form className="room-simulation" aria-label="模拟对局"
+        onSubmit={event => {
+          event.preventDefault()
+          if (!simulationHint) void act('simulate', '/rooms/matches/simulate', {
+            roomCode: room.code, roundId: draft.id, teammates: simulatedTeammates,
+          })
+        }}>
+        <label htmlFor="simulated-teammates">模拟队友</label>
+        <select id="simulated-teammates" value={simulatedTeammates} disabled={!!pending || openSeats === 0}
+          onChange={event => simulation.select(Number(event.target.value))}>
+          <option value={0}>不补位</option>
+          {Array.from({ length: openSeats }, (_, index) => (
+            <option key={index} value={index + 1}>补 {index + 1} 人</option>
           ))}
-          {Array.from({ length: room.capacity - room.members.length }, (_, index) => (
-            <li className="seat empty-seat" key={`empty-${index}`}>
-              <span className="avatar large empty-avatar"><Plus aria-hidden="true" /></span><span>空位</span>
-            </li>
-          ))}
-        </ul>
-      </section>
+        </select>
+        <button type="submit" className="button secondary" disabled={!!pending || !!simulationHint}>
+          {pending === 'simulate' ? '正在生成赛果…' : '模拟打完一局'}
+        </button>
+        {simulationHint && <p role="status">{simulationHint}</p>}
+        {error?.action === 'simulate' && <p className="error" role="alert">{error.message}</p>}
+      </form>}
+      <div className="room-stage">
+          <section className="member-section" aria-labelledby="members-title">
+            <div className="member-header">
+              <h2 id="members-title">房间成员</h2>
+              <span className="member-count" role="status"><UsersRound aria-hidden="true" />{room.members.length} / {room.capacity} 人</span>
+            </div>
+            {syncError && <p className="error" role="status">暂时连不上房间，正在重连。</p>}
+            <ul className="member-list">
+              {room.members.map((member) => {
+                const selection = selections.get(member.id)
+                return <li className={`seat${user.id === member.id ? ' own-seat' : ''}`} key={member.id}>
+                  <Avatar person={member} large />
+                  <div className="member-info">
+                    <strong className="member-name">{member.nickname}</strong>
+                    <div className="member-roles">
+                      {room.ownerId === member.id && <span className="owner">房主</span>}
+                      {user.id === member.id && <span>我</span>}
+                      {member.identityVerified === false && <span>LOL 账号待确认</span>}
+                    </div>
+                  </div>
+                  <time dateTime={new Date(member.joinedAt).toISOString()}>
+                    <span>{joinedTime.format(member.joinedAt)}</span> <span>加入</span>
+                  </time>
+                  {selection ? <div className="member-draft" key={draft.id} data-draft-status="locked">
+                    <span className="member-draft-status"><Check aria-hidden="true" />{selection.automatic ? '超时补选' : '已锁定'}</span>
+                    <details className="member-card-details">
+                      <summary className="member-hex"><Sparkles aria-hidden="true" /><strong>{selection.card.name}</strong></summary>
+                      <div className="member-card-effect">
+                        <strong>{selection.card.name}</strong>
+                        <p>{selection.card.effect}</p>
+                        {selection.card.detail && <p>{selection.card.detail}</p>}
+                      </div>
+                    </details>
+                  </div> : <span className="member-draft-status" data-draft-status={dealt.has(member.id) ? 'choosing' : 'waiting'}>
+                    {dealt.has(member.id) ? '选牌中' : draft ? '下轮入场' : '等待开选'}
+                  </span>}
+                </li>
+              })}
+              {Array.from({ length: openSeats }, (_, index) => (
+                <li className="seat empty-seat" key={`empty-${index}`}>
+                  <span className="avatar large empty-avatar"><Plus aria-hidden="true" /></span><span>空位</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+          <HexDraft room={room} userId={user.id} isOwner={user.id === room.ownerId} pending={pending}
+            error={error?.action.startsWith('draft-') ? error : null} act={act} />
+      </div>
+      <footer className="room-footer">
+        <div className="room-notices">
+          {user.id === room.ownerId && !syncError && <CollectorNotice status={collectorStatus} />}
+          {user.id !== room.ownerId && !user.riotId && <div className="collector-notice">
+            <p role="status">{user.pendingRiotId ? identityStatus(user) : '填一下你的 LOL 昵称和标签，打完就能找到你的战绩。'}</p>
+            <button type="button" className="button secondary" onClick={openSettings}>{user.pendingRiotId ? '修改游戏昵称' : '填写游戏昵称'}</button>
+          </div>}
+          {error && error.action !== 'simulate' && !error.action.startsWith('draft-') && <p className="error" role="alert">{error.message}</p>}
+        </div>
+          <button className="button quiet leave-button" onClick={() => act('leave', '/rooms/leave')} disabled={!!pending}>
+            <LogOut aria-hidden="true" />{pending === 'leave' ? '正在离开…' : '离开房间'}
+          </button>
+      </footer>
     </main>
   )
 }
 
-function LiveApp({ showHistory, historySelection }) {
+function LiveApp({ showHistory, historySelection, showRoomHistory, roomSelection }) {
   const [state, setState] = useState(null)
   const [pending, setPending] = useState('')
   const [error, setError] = useState(null)
   const [syncError, setSyncError] = useState(false)
   const [code, setCode] = useState('')
   const [settings, setSettings] = useState(false)
+  const [simulationSeats, setSimulationSeats] = useState(null)
   const inFlight = useRef(null)
   const mutating = useRef(false)
   const heading = useRef(null)
@@ -321,7 +367,7 @@ function LiveApp({ showHistory, historySelection }) {
   const isOwner = !!room && room.ownerId === user?.id
   const readsHistory = !!user && showHistory && !isOwner && !!(user.riotId || user.pendingRiotId)
   const collectorStatus = useCollectorConnection(isOwner ? room.code : readsHistory ? 'history' : null, state?.collectorStatus, readsHistory)
-  const screen = state && (user && showHistory ? 'history' : room ? 'room' : user ? 'lobby' : 'auth')
+  const screen = state && (user && showHistory ? 'history' : room && showRoomHistory ? 'room-history' : room ? 'room' : user ? 'lobby' : 'auth')
   const clearError = () => setError(null)
   const logout = () => act('logout', '/auth/logout')
   const openSettings = () => { clearError(); setSettings(true) }
@@ -373,12 +419,18 @@ function LiveApp({ showHistory, historySelection }) {
     clearError()
     try {
       const result = await request(path, body)
+      if (action === 'simulate') {
+        setState(previous => ({ ...previous, room: { ...previous.room, latestGame: result } }))
+        window.location.hash = `room-matches/${result.platformId}/${result.gameId}`
+        return
+      }
       setState(result)
       setSyncError(false)
       if (action === 'join' || action === 'logout') setCode('')
       if (action === 'logout') closeSettings()
     } catch (failure) {
-      setError({ action, message: failure.message })
+      const identityError = action === 'bind' ? identityErrors[failure.status] : null
+      setError({ action, message: identityError ?? failure.message })
       if (user && failure.status === 401) setState({ user: null, room: null })
     } finally {
       mutating.current = false
@@ -390,15 +442,21 @@ function LiveApp({ showHistory, historySelection }) {
     <>
       <Header user={user} pending={pending} logout={logout} openSettings={openSettings} historyActive={screen === 'history'} />
       {!state && <main id="main" className="frame loading" aria-live="polite">
-        <p>{syncError ? '暂时连不上服务。' : '正在连接同桌…'}</p>
+        <p>{syncError ? '暂时打不开页面，请重试。' : '正在打开桥头开黑…'}</p>
         {syncError && <button className="button secondary" onClick={() => void refresh()}>重试</button>}
       </main>}
       {screen === 'auth' && <Auth pending={pending} error={error?.message} clearError={clearError}
         submit={(action, body) => act(action, `/auth/${action}`, body)} />}
       {screen === 'lobby' && <Lobby code={code} setCode={setCode} pending={pending} error={settings ? null : error} act={act} clearError={clearError} heading={heading} />}
       {screen === 'room' && <Room key={room.code} room={room} user={user} pending={pending} error={settings ? null : error} syncError={syncError}
-        act={act} heading={heading} collectorStatus={collectorStatus} openSettings={openSettings} />}
+        act={act} heading={heading} collectorStatus={collectorStatus} openSettings={openSettings}
+        simulation={{
+          enabled: import.meta.env.DEV && !!state.simulationEnabled && isOwner,
+          teammates: simulationSeats?.roomCode === room.code ? simulationSeats.teammates : 0,
+          select: teammates => setSimulationSeats({ roomCode: room.code, teammates }),
+        }} />}
       {screen === 'history' && <History key={`history-${user.id}`} selection={historySelection} user={user} collectorStatus={collectorStatus} openSettings={openSettings} />}
+      {screen === 'room-history' && <RoomHistory key={`room-history-${room.code}`} selection={roomSelection} />}
       {user && settings && <SettingsDialog key={`settings-${user.id}`} user={user} pending={pending} error={error}
         save={(riotId) => act('bind', '/profile/riot-id', { riotId })} close={closeSettings} clearError={clearError} />}
     </>
@@ -415,5 +473,6 @@ export default function App() {
   }, [])
 
   const matched = hash.match(/^#history(?:\/([A-Z0-9_]{1,24}\/\d{1,20}))?\/?$/)
-  return <LiveApp showHistory={!!matched} historySelection={matched?.[1]} />
+  const roomMatch = hash.match(/^#room-matches(?:\/([A-Z0-9_]{1,24}\/\d{1,20}))?\/?$/)
+  return <LiveApp showHistory={!!matched} historySelection={matched?.[1]} showRoomHistory={!!roomMatch} roomSelection={roomMatch?.[1]} />
 }

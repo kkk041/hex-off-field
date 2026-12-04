@@ -17,6 +17,7 @@ from urllib.request import HTTPSHandler, HTTPRedirectHandler, ProxyHandler, Requ
 from match_inspection import game_id_text, print_summary, recent_match_id, summarize_match
 from local_pairing import create_pair_server
 from history_sync import fetch_recent, pack_match
+from room_results import RoomResults
 
 
 class CollectorError(Exception):
@@ -291,8 +292,17 @@ def pair(args):
     return config
 
 
-def bind_once(credentials, config):
+def bind_once(credentials, config, results):
     queue = web_request(config["server"], "/collector/pending", config["token"])
+    try:
+        results.poll(
+            lambda path: lcu_request(credentials, path),
+            lambda report: web_request(config["server"], "/match/report", config["token"], report),
+            queue["roomCode"], config["puuid"], CollectorError,
+        )
+    except CollectorError as error:
+        if error.status == 401:
+            raise
     for member in queue["members"]:
         try:
             resolved = lookup(credentials, member)
@@ -325,7 +335,7 @@ def probe_lcu(args, credentials):
     return credentials, identity
 
 
-def monitor_once(args, config, credentials):
+def monitor_once(args, config, credentials, results):
     credentials, identity = probe_lcu(args, credentials)
     if identity is None:
         state, message = "waitingForLol", "采集器在运行，正在等待英雄联盟客户端登录。"
@@ -337,7 +347,7 @@ def monitor_once(args, config, credentials):
     web_request(config["server"], "/collector/heartbeat", config["token"], {"status": state})
     if state == "ready":
         try:
-            message = bind_once(credentials, config)
+            message = bind_once(credentials, config, results)
         except CollectorError as error:
             if error.status != 403:
                 raise
@@ -386,14 +396,16 @@ def run_monitor(args, pairing, url, config):
     previous_message = None
     credentials = None
     last_history_sync = float("-inf")
+    room_results = RoomResults()
     while True:
         if config:
             pairing.publish("linked")
             try:
-                credentials, message = monitor_once(args, config, credentials)
+                credentials, message = monitor_once(args, config, credentials, room_results)
             except CollectorError as error:
                 if error.status == 401:
                     config = None
+                    room_results = RoomResults()
                     pairing.publish("checking")
                 message = str(error)
             else:

@@ -19,11 +19,13 @@ use crate::{
     },
     draft::{CardAction, DraftError, StartDraft},
     history::{GameKey, HistoryMatch, MatchDetail, Summary, valid_key},
-    matches::{MatchReport, ReportReceipt},
+    matches::{MatchReport, ReportReceipt, RoomGame, RoomGameDetail, SIMULATION_PLATFORM},
+    simulation::SimulateMatch,
     store::{self, PublicUser, ROOM_CODE_CHARS, Room, Store, StoreError, User},
 };
 
 const COOKIE: &str = "tongzhuo_session";
+const TAB_HEADER: &str = "x-bridge-tab";
 const SESSION_SECONDS: i64 = 7 * 24 * 60 * 60;
 const EMPTY_HASH: &str = concat!(
     "00000000000000000000000000000000:",
@@ -35,6 +37,7 @@ const EMPTY_HASH: &str = concat!(
 struct App {
     store: Store,
     secure_cookie: bool,
+    simulation_enabled: bool,
     password_jobs: Arc<Semaphore>,
 }
 
@@ -44,6 +47,8 @@ struct Snapshot {
     room: Option<Room>,
     #[serde(rename = "collectorStatus")]
     collector_status: Option<CollectorStatus>,
+    #[serde(rename = "simulationEnabled")]
+    simulation_enabled: bool,
 }
 
 #[derive(Serialize)]
@@ -111,6 +116,14 @@ impl From<StoreError> for ApiError {
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "对局详情里没有当前房主的 LCU PUUID。",
             ),
+            StoreError::SimulationForbidden => Self::new(
+                StatusCode::FORBIDDEN,
+                "由房主模拟本局赛果。",
+            ),
+            StoreError::InvalidSimulationRoster => Self::new(
+                StatusCode::CONFLICT,
+                "房间人数变了，请按空位重新选择模拟队友人数。",
+            ),
             StoreError::Draft(error) => {
                 let (status, message) = match error {
                     DraftError::OwnerOnly => (StatusCode::FORBIDDEN, "由房主发起选牌。"),
@@ -120,6 +133,9 @@ impl From<StoreError> for ApiError {
                     DraftError::Closed => (StatusCode::CONFLICT, "本轮选择已经锁定。"),
                     DraftError::Refreshed => (StatusCode::CONFLICT, "这张牌已经刷新过了。"),
                     DraftError::InvalidSlot => (StatusCode::BAD_REQUEST, "请选择有效的牌位。"),
+                    DraftError::InvalidTarget => {
+                        (StatusCode::BAD_REQUEST, "请选本轮一起抽牌的队友。")
+                    }
                 };
                 Self::new(status, message)
             }
@@ -144,10 +160,11 @@ fn json_body<T>(body: Result<Json<T>, JsonRejection>) -> ApiResult<T> {
         })
 }
 
-pub fn router(store: Store, secure_cookie: bool) -> Router {
+pub fn router(store: Store, secure_cookie: bool, simulation_enabled: bool) -> Router {
     let app = App {
         store,
         secure_cookie,
+        simulation_enabled,
         password_jobs: Arc::new(Semaphore::new(4)),
     };
     let api = Router::new()
@@ -169,9 +186,17 @@ pub fn router(store: Store, secure_cookie: bool) -> Router {
         .route("/rooms", post(create_room))
         .route("/rooms/join", post(join_room))
         .route("/rooms/leave", post(leave_room))
+        .route("/rooms/matches", get(room_games))
+        .route("/rooms/matches/{platform}/{game_id}", get(room_game))
         .route("/rooms/draft/start", post(start_draft))
         .route("/rooms/draft/refresh", post(refresh_card))
-        .route("/rooms/draft/pick", post(pick_card))
+        .route("/rooms/draft/pick", post(pick_card));
+    let api = if simulation_enabled {
+        api.route("/rooms/matches/simulate", post(simulate_match))
+    } else {
+        api
+    };
+    let api = api
         .fallback(|| async { ApiError::new(StatusCode::NOT_FOUND, "接口不存在。") })
         .layer(DefaultBodyLimit::max(4096))
         .route(
@@ -208,7 +233,20 @@ fn hash_token(token: &str) -> String {
     hex::encode(Sha256::digest(token.as_bytes()))
 }
 
+fn session_cookie_name(headers: &HeaderMap) -> ApiResult<String> {
+    match headers.get(TAB_HEADER) {
+        None => Ok(COOKIE.to_owned()),
+        Some(header) => header
+            .to_str()
+            .ok()
+            .filter(|tab| valid_secret(tab, 32))
+            .map(|tab| format!("{COOKIE}_{tab}"))
+            .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "请刷新当前网页再试。")),
+    }
+}
+
 fn session_hash(headers: &HeaderMap) -> Option<String> {
+    let cookie_name = session_cookie_name(headers).ok()?;
     headers
         .get_all(header::COOKIE)
         .iter()
@@ -216,7 +254,7 @@ fn session_hash(headers: &HeaderMap) -> Option<String> {
         .flat_map(|value| value.split(';'))
         .filter_map(|cookie| cookie.trim().split_once('='))
         .find(|(name, token)| {
-            *name == COOKIE
+            *name == cookie_name
                 && token.len() == 64
                 && token
                     .bytes()
@@ -225,9 +263,10 @@ fn session_hash(headers: &HeaderMap) -> Option<String> {
         .map(|(_, token)| hash_token(token))
 }
 
-fn session_cookie(app: &App, value: &str, max_age: i64) -> String {
+fn session_cookie(app: &App, name: &str, value: &str, max_age: i64) -> String {
     let secure = if app.secure_cookie { "; Secure" } else { "" };
-    format!("{COOKIE}={value}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}")
+    let path = if name == COOKIE { "/" } else { "/api" };
+    format!("{name}={value}; Path={path}; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}")
 }
 
 async fn snapshot(app: &App, user: Option<User>) -> ApiResult<Json<Snapshot>> {
@@ -242,10 +281,16 @@ async fn snapshot(app: &App, user: Option<User>) -> ApiResult<Json<Snapshot>> {
         user: user.as_ref().map(User::public),
         room,
         collector_status,
+        simulation_enabled: app.simulation_enabled,
     }))
 }
 
-async fn sign_in(app: &App, user_id: i64, status: StatusCode) -> ApiResult<Response> {
+async fn sign_in(
+    app: &App,
+    cookie_name: &str,
+    user_id: i64,
+    status: StatusCode,
+) -> ApiResult<Response> {
     let token = hex::encode(rand::random::<[u8; 32]>());
     let token_hash = hash_token(&token);
     app.store
@@ -256,7 +301,7 @@ async fn sign_in(app: &App, user_id: i64, status: StatusCode) -> ApiResult<Respo
         status,
         [(
             header::SET_COOKIE,
-            session_cookie(app, &token, SESSION_SECONDS),
+            session_cookie(app, cookie_name, &token, SESSION_SECONDS),
         )],
         snapshot(app, user).await?,
     )
@@ -318,8 +363,10 @@ async fn derive_password(app: &App, password: String, salt: String) -> ApiResult
 
 async fn register(
     State(app): State<App>,
+    headers: HeaderMap,
     body: Result<Json<Credentials>, JsonRejection>,
 ) -> ApiResult<Response> {
+    let cookie_name = session_cookie_name(&headers)?;
     let Credentials {
         username,
         password,
@@ -360,13 +407,15 @@ async fn register(
             &format!("{salt}:{}", hex::encode(derived)),
         )
         .await?;
-    sign_in(&app, user.id, StatusCode::CREATED).await
+    sign_in(&app, &cookie_name, user.id, StatusCode::CREATED).await
 }
 
 async fn login(
     State(app): State<App>,
+    headers: HeaderMap,
     body: Result<Json<Credentials>, JsonRejection>,
 ) -> ApiResult<Response> {
+    let cookie_name = session_cookie_name(&headers)?;
     let Credentials {
         username, password, ..
     } = json_body(body)?;
@@ -385,7 +434,7 @@ async fn login(
         return Err(invalid_login());
     }
     let (user_id, _) = record.ok_or_else(invalid_login)?;
-    sign_in(&app, user_id, StatusCode::OK).await
+    sign_in(&app, &cookie_name, user_id, StatusCode::OK).await
 }
 
 async fn logout(
@@ -394,10 +443,14 @@ async fn logout(
     body: Result<Json<serde::de::IgnoredAny>, JsonRejection>,
 ) -> ApiResult<Response> {
     json_body(body)?;
+    let cookie_name = session_cookie_name(&headers)?;
     let hash = session_hash(&headers);
     app.store.delete_session(hash.as_deref()).await?;
     Ok((
-        [(header::SET_COOKIE, session_cookie(&app, "", 0))],
+        [(
+            header::SET_COOKIE,
+            session_cookie(&app, &cookie_name, "", 0),
+        )],
         snapshot(&app, None).await?,
     )
         .into_response())
@@ -671,13 +724,22 @@ async fn report_match(
 ) -> ApiResult<Json<ReportReceipt>> {
     let hash = collector_hash(&headers)?;
     let report = json_body(body)?;
-    if !report.valid() {
+    if report.platform_id == SIMULATION_PLATFORM || !report.valid() {
         return Err(ApiError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
             "请上报已结束对局的完整 10 人数据，并包含对英雄伤害。",
         ));
     }
     Ok(Json(app.store.report_match(&hash, report).await?))
+}
+
+async fn simulate_match(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<SimulateMatch>, JsonRejection>,
+) -> ApiResult<Json<GameKey>> {
+    let user = require_user(&app, &headers).await?;
+    Ok(Json(app.store.simulate_match(user.id, json_body(body)?).await?))
 }
 async fn history_keys(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<Vec<GameKey>>> {
     Ok(Json(
@@ -724,4 +786,28 @@ async fn history_detail(
         .await?
         .map(Json)
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "找不到这条战绩。"))
+}
+
+async fn room_games(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<Vec<RoomGame>>> {
+    let user = require_user(&app, &headers).await?;
+    Ok(Json(app.store.room_games(user.id).await?))
+}
+
+async fn room_game(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path((platform, game_id)): Path<(String, String)>,
+) -> ApiResult<Json<RoomGameDetail>> {
+    let user = require_user(&app, &headers).await?;
+    if !valid_key(&platform, &game_id) {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "战绩编号格式不正确。",
+        ));
+    }
+    app.store
+        .room_game(user.id, &platform, &game_id)
+        .await?
+        .map(Json)
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "这个房间里没有这局战绩。"))
 }
