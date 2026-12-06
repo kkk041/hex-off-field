@@ -54,7 +54,7 @@ export default function Room({ room, user, pending, error, syncError, act, headi
     <div className="room-toolbar"><span>好友房间 <strong>{room.code}</strong></span><button className="button room-leave-button" onClick={() => act('leave', '/rooms/leave')} disabled={!!pending}><LogOut aria-hidden="true" />{pending === 'leave' ? '正在离开…' : '离开房间'}</button></div>
     <div className="room-studio-grid">
       <aside className="room-sidebar" aria-label="队伍与本局海克斯">
-    <header className="room-page-heading"><div><span className="room-eyebrow">鹅毛山海克斯发癫局 / 好友房间</span><h1 tabIndex={-1} ref={heading}>开黑房间<span>{room.members.length} 人在场</span></h1></div></header>
+    <header className="room-page-heading"><div><span className="room-eyebrow">鹅毛登顶之战 / 好友房间</span><h1 tabIndex={-1} ref={heading}>开黑房间<span>{room.members.length} 人在场</span></h1></div></header>
         <GameflowStatus gameflow={room.gameflow} latestGame={room.latestGame} syncError={syncError} />
         <section className="room-team-card"><header><h2><UsersRound aria-hidden="true" />同桌队友</h2><span>{room.members.length} / {room.capacity}</span></header>
           <div className="room-invite"><div><label htmlFor="room-code">邀请房间码</label><input id="room-code" ref={codeRef} value={room.code} readOnly /></div><button className="button quiet icon-button" type="button" onClick={copy} aria-label="复制房间码" title="复制房间码">{copyStatus === '已复制' ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}</button><span className="visually-hidden" role="status">{copyStatus}</span></div>

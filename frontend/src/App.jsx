@@ -19,7 +19,7 @@ function Header({ user, pending, logout, openSettings, historyActive, adminActiv
   return (
     <header className="topbar">
       <div className="frame topbar-inner">
-        <a className="brand" href="#" aria-label="鹅毛山海克斯发癫局首页"><Mark /><span className="brand-name">鹅毛山海克斯<small>发癫局 · 伤害论英雄</small></span></a>
+        <a className="brand" href="#" aria-label="鹅毛登顶之战首页"><Mark /><span className="brand-name">鹅毛登顶之战<small>局外海克斯 · 伤害论英雄</small></span></a>
         {user && <nav className="site-nav" aria-label="主导航">
           <a href="#" aria-current={!historyActive && !adminActive && !libraryActive && !roomHistoryActive && !profileActive ? 'page' : undefined}><UsersRound aria-hidden="true" />房间</a>
           {hasRoom && <a href="#room-matches" aria-current={roomHistoryActive ? 'page' : undefined}>房间历史</a>}
@@ -121,7 +121,7 @@ function Auth({ pending, error, submit, clearError, requiresInvite }) {
         </div>
       </section>
       <section className="auth-form-area" aria-labelledby="auth-title">
-        <h1 id="auth-title">{register ? '创建账号' : '登录鹅毛山海克斯发癫局'}</h1>
+        <h1 id="auth-title">{register ? '创建账号' : '登录鹅毛登顶之战'}</h1>
         <div className="mode-switch" role="group" aria-label="账号操作">
           <button type="button" aria-pressed={!register} onClick={() => switchMode(false)} disabled={!!pending}>登录</button>
           <button type="button" aria-pressed={register} onClick={() => switchMode(true)} disabled={!!pending}>注册</button>
@@ -284,7 +284,7 @@ function LiveApp({ showHistory, historySelection, showRoomHistory, roomSelection
       {screen === 'cards' && <HexLibrary />}
       {screen === 'admin' && (user.isAdmin ? <Admin currentUser={user} /> : <main id="main" className="frame workspace"><p>需要管理员权限。</p><a href="#">返回房间</a></main>)}
       {!state && <main id="main" className="frame loading" aria-live="polite">
-        <p>{syncError ? '暂时打不开页面，请重试。' : '正在打开鹅毛山海克斯发癫局…'}</p>
+        <p>{syncError ? '暂时打不开页面，请重试。' : '正在打开鹅毛登顶之战…'}</p>
         {syncError && <button className="button secondary" onClick={() => void refresh()}>重试</button>}
       </main>}
       {screen === 'auth' && <Auth pending={pending} error={error?.message} clearError={clearError} requiresInvite={state.registrationRequiresInvite}
