@@ -24,6 +24,7 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
+html { scrollbar-gutter: stable; }
 body { margin: 0; min-width: 280px; background: var(--bg); color: var(--ink); }
 h1, h2, p { margin: 0; }
 h1, h2, h3 { text-wrap: balance; }
@@ -169,11 +170,12 @@ label { font-weight: 650; font-size: 14px; }
 .member-hex span { white-space: nowrap; font-size: 10px; }
 .room-replay { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 11px; }
 .room-replay a { text-decoration: none; }
-.room-simulation { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 11px; }
-.room-simulation label { color: var(--muted); font-size: 14px; }
-.room-simulation select { min-height: 44px; border: 1px solid var(--line); border-radius: 8px; padding-inline: 9px; color: var(--ink); background: var(--raised); }
-.room-simulation p { flex-basis: 100%; margin: 0; font-size: 13px; }
-.room-simulation p:not(.error) { color: var(--muted); }
+.room-gameflow { display: flex; align-items: flex-start; gap: 12px; padding: 15px 18px; margin-bottom: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); }
+.room-gameflow > svg { width: 21px; height: 21px; flex: none; margin-top: 2px; color: var(--muted); }
+.room-gameflow strong { font-size: 15px; }
+.room-gameflow p { margin-top: 4px; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.room-gameflow[data-active] { border-color: var(--gold); }
+.room-gameflow[data-active] > svg { color: var(--gold); }
 .member-draft { width: 100%; display: grid; gap: 5px; }
 .member-draft-status { display: inline-flex; align-items: center; justify-content: center; align-self: center; gap: 4px; font-size: 12px; color: var(--muted); }
 .member-draft-status[data-draft-status="choosing"] { color: #c7e1ff; background: #203651; padding: 3px 7px; border-radius: 5px; }
@@ -269,4 +271,18 @@ label { font-weight: 650; font-size: 14px; }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; }
+}
+.site-filing { padding:20px; text-align:center; color:var(--muted); font-size:12px; }
+.site-nav { min-width:0; overflow-x:auto; scrollbar-width:thin; }
+.site-nav>a { flex:none; }
+.brand-name { display:grid; gap:3px; font-size:18px; line-height:1.2; }
+.brand-name small { font-size:10px; font-weight:500; color:var(--muted); letter-spacing:2px; }
+.topbar-inner { gap:22px; }
+@media(max-width:1100px) {
+  .topbar-inner { flex-wrap:wrap; padding-top:10px; gap:4px 18px; }
+  .site-nav { order:2; flex:1 0 100%; }
+}
+@media(max-width:440px) {
+  .brand-name { font-size:16px; }
+  .brand-name small { font-size:9px; letter-spacing:1px; }
 }

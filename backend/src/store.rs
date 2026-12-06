@@ -10,6 +10,7 @@ use sqlx::{
 };
 
 use crate::{
+    collector::{Gameflow, ObservedGameflow},
     draft::{DraftError, DraftView},
     history::GameKey,
 };
@@ -25,6 +26,8 @@ pub enum StoreError {
     AlreadyInRoom,
     RoomMissing,
     RoomFull,
+    RoomOwnerOnly,
+    InvalidKickTarget,
     CollectorUnauthorized,
     CollectorForbidden,
     IdentityChanged,
@@ -55,6 +58,8 @@ pub struct Store(pub(crate) SqlitePool);
 pub struct User {
     pub id: i64,
     pub nickname: String,
+    pub is_admin: bool,
+    pub is_super_admin: bool,
     pub riot_id: Option<String>,
     pub tag_line: Option<String>,
     pending_name: Option<String>,
@@ -67,6 +72,8 @@ pub struct User {
 pub struct PublicUser {
     pub id: i64,
     pub nickname: String,
+    pub is_admin: bool,
+    pub is_super_admin: bool,
     pub riot_id: Option<String>,
     pub pending_riot_id: Option<String>,
     pub binding_error: Option<String>,
@@ -82,6 +89,8 @@ impl User {
         PublicUser {
             id: self.id,
             nickname: self.nickname.clone(),
+            is_admin: self.is_admin,
+            is_super_admin: self.is_super_admin,
             riot_id,
             pending_riot_id: self
                 .pending_name
@@ -111,6 +120,8 @@ pub struct Room {
     members: Vec<Member>,
     draft: Option<DraftView>,
     latest_game: Option<GameKey>,
+    gameflow: Option<ObservedGameflow>,
+    can_kick_members: bool,
 }
 
 #[derive(FromRow)]
@@ -159,6 +170,28 @@ impl Store {
             .connect_with(options)
             .await?;
         sqlx::migrate!().run(&pool).await?;
+        for card in crate::draft::CARDS.iter() {
+            sqlx::query("INSERT INTO hex_catalog(id,family,version,body,enabled,current,created_at) VALUES(?,?,1,?,1,1,?) ON CONFLICT DO NOTHING")
+                .bind(&card.id).bind(&card.id).bind(serde_json::to_string(card)?).bind(now()).execute(&pool).await?;
+        }
+        // Publish only over untouched bundled v1 cards. Saved hands retain their old ID/body;
+        // administrator edits (including disabled cards) always take precedence.
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        for revision in crate::draft::BALANCE_REVISIONS.iter() {
+            let predecessor = revision.replaces.as_deref().unwrap_or(&revision.family);
+            let version: Option<i64> = sqlx::query_scalar("SELECT version FROM hex_catalog WHERE family=? AND id=? AND current=1 AND enabled=1")
+                .bind(&revision.family).bind(predecessor).fetch_optional(&mut *tx).await?;
+            let Some(version) = version else {
+                continue;
+            };
+            sqlx::query("UPDATE hex_catalog SET current=0 WHERE family=? AND current=1")
+                .bind(&revision.family)
+                .execute(&mut *tx)
+                .await?;
+            sqlx::query("INSERT INTO hex_catalog(id,family,version,body,enabled,current,created_at) VALUES(?,?,?,?,?,1,?)")
+                .bind(&revision.card.id).bind(&revision.family).bind(version+1).bind(serde_json::to_string(&revision.card)?).bind(revision.enabled).bind(now()).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
         Ok(Self(pool))
     }
 
@@ -168,14 +201,14 @@ impl Store {
         nickname: &str,
         hash: &str,
     ) -> Result<User, StoreError> {
-        sqlx::query_as("INSERT INTO users (username, nickname, password_hash) VALUES (?, ?, ?) ON CONFLICT(username) DO NOTHING RETURNING *")
-            .bind(username).bind(nickname).bind(hash).fetch_optional(&self.0).await?
+        sqlx::query_as("INSERT INTO users (username, nickname, password_hash,created_at) VALUES (?, ?, ?, ?) ON CONFLICT(username) DO NOTHING RETURNING *")
+            .bind(username).bind(nickname).bind(hash).bind(now()).fetch_optional(&self.0).await?
             .ok_or(StoreError::UsernameTaken)
     }
 
     pub async fn password_hash(&self, username: &str) -> Result<Option<(i64, String)>, StoreError> {
         Ok(
-            sqlx::query_as("SELECT id, password_hash FROM users WHERE username = ?")
+            sqlx::query_as("SELECT id, password_hash FROM users WHERE username = ? AND disabled=0")
                 .bind(username)
                 .fetch_optional(&self.0)
                 .await?,
@@ -189,6 +222,11 @@ impl Store {
         expires_at: i64,
     ) -> Result<(), StoreError> {
         let mut tx = self.0.begin().await?;
+        sqlx::query("UPDATE users SET last_login_at=? WHERE id=?")
+            .bind(now())
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
         sqlx::query("DELETE FROM sessions WHERE expires_at <= ?")
             .bind(now())
             .execute(&mut *tx)
@@ -207,7 +245,7 @@ impl Store {
         let Some(token_hash) = token_hash else {
             return Ok(None);
         };
-        Ok(sqlx::query_as("SELECT u.* FROM users u JOIN sessions s ON s.user_id = u.id WHERE s.token_hash = ? AND s.expires_at > ?")
+        Ok(sqlx::query_as("SELECT u.* FROM users u JOIN sessions s ON s.user_id = u.id WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled=0")
             .bind(token_hash).bind(now()).fetch_optional(&self.0).await?)
     }
 
@@ -242,6 +280,7 @@ impl Store {
             .bind(room.id).fetch_all(&mut *tx).await?;
         let draft = DraftView::load(&mut tx, room.id, user_id).await?;
         let latest_game = crate::matches::latest_room_game(&mut tx, &room.key).await?;
+        let gameflow = Gameflow::load(&mut tx, room.owner_id).await?;
         tx.commit().await?;
         Ok(Some(Room {
             code: room.code,
@@ -250,6 +289,8 @@ impl Store {
             members,
             draft,
             latest_game,
+            gameflow,
+            can_kick_members: room.owner_id == user_id,
         }))
     }
 
@@ -300,6 +341,40 @@ impl Store {
             return Err(StoreError::RoomFull);
         }
         add_member(&mut tx, user_id, room_id).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn kick_member(
+        &self,
+        actor_id: i64,
+        room_code: &str,
+        target_id: i64,
+    ) -> Result<(), StoreError> {
+        let mut tx = self.room_write().await?;
+        let room = find_room(&mut tx, actor_id)
+            .await?
+            .ok_or(StoreError::RoomMissing)?;
+        if room.code != room_code {
+            return Err(StoreError::RoomMissing);
+        }
+        if room.owner_id != actor_id {
+            return Err(StoreError::RoomOwnerOnly);
+        }
+        if target_id == actor_id {
+            return Err(StoreError::InvalidKickTarget);
+        }
+        let removed = sqlx::query("DELETE FROM members WHERE room_id=? AND user_id=?")
+            .bind(room.id)
+            .bind(target_id)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        if removed != 1 {
+            return Err(StoreError::InvalidKickTarget);
+        }
+        // Keep selected hands and saved game snapshots: removing someone from
+        // the lobby must not erase their participation in a game already played.
         tx.commit().await?;
         Ok(())
     }

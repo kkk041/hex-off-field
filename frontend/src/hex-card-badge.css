@@ -1,0 +1,15 @@
+.hex-card-badge { display:inline-flex; align-items:center; justify-self:start; gap:5px; min-height:33px; padding:1px 7px 1px 2px; border:1px solid #8b7549; border-radius:6px; background:#3b321e; color:#f5d891; font-family:inherit; font-size:12px; font-weight:700; cursor:help; }
+.hex-emblem.hex-sigil.hex-badge-emblem { width:30px; height:30px; margin:0; flex:none; }
+.hex-badge-emblem>svg { filter:none; }
+.hex-card-badge small { padding:2px 4px; margin-left:2px; border-radius:3px; background:#2c526e; color:#cce6fb; font-size:9px; }
+.hex-card-badge.icon-only { border:0; background:#112635; border-radius:50%; padding:0; }
+.hex-card-badge:hover,.hex-card-badge:focus-visible { border-color:#f2d081; background:#514127; }
+.hex-card-unselected { font-size:12px; color:#9eb1c3; }
+.hex-card-tooltip { position:fixed; z-index:10000; width:min(310px,calc(100vw - 16px)); padding:16px; border:1px solid #a38a57; border-radius:11px; background:linear-gradient(135deg,#20313e,#0c1927); color:#f4efdf; box-shadow:0 10px 35px #0009; pointer-events:none; }
+.hex-card-tooltip header { display:flex; align-items:center; gap:10px; margin-bottom:12px; }
+.hex-card-tooltip .hex-emblem.hex-sigil { width:55px; height:55px; margin:0; flex:none; }
+.hex-card-tooltip header>div { display:grid; gap:5px; }
+.hex-card-tooltip header span { color:#bfa878; font-size:10px; }
+.hex-card-tooltip header strong { color:#f5d891; font-size:19px; }
+.hex-card-tooltip p { font-size:13px; line-height:1.8; margin:0; }
+.hex-card-tooltip .hex-tooltip-detail { margin-top:10px; padding-top:10px; border-top:1px solid #3e5361; color:#b6cbd9; font-size:12px; }

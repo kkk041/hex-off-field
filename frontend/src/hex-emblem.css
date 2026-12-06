@@ -1,0 +1,4 @@
+.hex-emblem.hex-sigil { background:none; display:block; width:132px; aspect-ratio:1; margin-inline:auto; }
+.hex-sigil>svg { display:block; width:100%; height:100%; filter:drop-shadow(0 0 12px color-mix(in srgb,var(--sigil-deep),transparent 60%)); }
+.hex-sigil>svg>svg { width:46px; height:46px; }
+@media(max-width:680px) { .hex-emblem.hex-sigil { width:54px; } }

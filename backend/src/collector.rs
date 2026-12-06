@@ -5,6 +5,76 @@ use crate::store::{Store, StoreError, now};
 
 const HEARTBEAT_TIMEOUT_MS: i64 = 30_000;
 
+#[derive(Deserialize, Serialize)]
+pub enum GamePhase {
+    None,
+    Lobby,
+    Matchmaking,
+    ReadyCheck,
+    ChampSelect,
+    GameStart,
+    InProgress,
+    InGame,
+    Reconnect,
+    WaitingForStats,
+    PreEndOfGame,
+    EndOfGame,
+    TerminatedInError,
+    #[serde(other)]
+    Unknown,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Gameflow {
+    pub phase: GamePhase,
+    pub game_id: Option<String>,
+}
+
+impl Gameflow {
+    pub fn valid(&self) -> bool {
+        self.game_id.as_ref().is_none_or(|id| {
+            !id.is_empty()
+                && id.len() <= 20
+                && !id.starts_with('0')
+                && id.bytes().all(|byte| byte.is_ascii_digit())
+        })
+    }
+
+    pub async fn load(
+        connection: &mut SqliteConnection,
+        owner_id: i64,
+    ) -> Result<Option<ObservedGameflow>, StoreError> {
+        let row: Option<(String, i64)> = sqlx::query_as(
+            "SELECT c.gameflow, c.heartbeat_at FROM collectors c
+             JOIN users u ON u.id = c.user_id AND u.puuid = c.puuid
+             WHERE c.user_id = ? AND c.lcu_status = 'ready' AND c.heartbeat_at > ?
+             AND c.gameflow IS NOT NULL",
+        )
+        .bind(owner_id)
+        .bind(now() - HEARTBEAT_TIMEOUT_MS)
+        .fetch_optional(connection)
+        .await?;
+        row.map(|(json, updated_at)| {
+            let gameflow = serde_json::from_str(&json)
+                .map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
+            Ok(ObservedGameflow {
+                gameflow,
+                updated_at,
+            })
+        })
+        .transpose()
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ObservedGameflow {
+    #[serde(flatten)]
+    gameflow: Gameflow,
+    updated_at: i64,
+}
+
 pub enum PairScope {
     Manual,
     Room,
@@ -247,7 +317,7 @@ impl Store {
             .await?;
         sqlx::query("INSERT INTO collectors (user_id, token_hash, puuid, heartbeat_at, lcu_status) VALUES (?, ?, ?, ?, 'ready')
             ON CONFLICT(user_id) DO UPDATE SET token_hash = excluded.token_hash, puuid = excluded.puuid,
-            heartbeat_at = excluded.heartbeat_at, lcu_status = excluded.lcu_status")
+            heartbeat_at = excluded.heartbeat_at, lcu_status = excluded.lcu_status, gameflow = NULL")
             .bind(user_id).bind(token_hash).bind(&identity.puuid).bind(now()).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(())
@@ -257,13 +327,32 @@ impl Store {
         &self,
         hash: &str,
         status: LcuStatus,
+        gameflow: Option<Gameflow>,
     ) -> Result<(), StoreError> {
-        let updated = sqlx::query("UPDATE collectors SET heartbeat_at = ?, lcu_status = ?
+        let gameflow = if matches!(status, LcuStatus::Ready) {
+            gameflow
+        } else {
+            None
+        };
+        let json = gameflow
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
+        let auto_select = gameflow
+            .as_ref()
+            .is_some_and(|g| matches!(g.phase, GamePhase::ChampSelect));
+        let mut tx = self.room_write().await?;
+        let updated = sqlx::query("UPDATE collectors SET heartbeat_at = ?, lcu_status = ?, gameflow = ?
             WHERE token_hash = ? AND EXISTS (SELECT 1 FROM users u WHERE u.id = collectors.user_id AND u.puuid = collectors.puuid)")
-            .bind(now()).bind(status.as_str()).bind(hash).execute(&self.0).await?;
+            .bind(now()).bind(status.as_str()).bind(json).bind(hash).execute(&mut *tx).await?;
         if updated.rows_affected() == 0 {
             return Err(StoreError::CollectorUnauthorized);
         }
+        if auto_select {
+            crate::draft::auto_draft(&mut tx, hash).await?;
+        }
+        tx.commit().await?;
         Ok(())
     }
 

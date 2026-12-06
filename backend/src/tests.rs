@@ -70,6 +70,1079 @@ impl Api {
 const LEGACY_HASH: &str = "00112233445566778899aabbccddeeff:b6758039ef898cc0fc5bb22a9ce9d467afe0cd8ffcc4d07933d0da17e01eff393d4994011b53a8bae7fbb63f09faa38b30fcfead9f227c76697451c3f846d3e6";
 
 #[tokio::test]
+async fn only_room_owner_can_kick_a_current_teammate_without_erasing_hands() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("kick.sqlite")).await.unwrap();
+    let mut users = Vec::new();
+    for index in 1..=4 {
+        let user = store
+            .register(
+                &format!("kick_{index}"),
+                &format!("队员{index}"),
+                LEGACY_HASH,
+            )
+            .await
+            .unwrap();
+        let secret = format!("{index:064x}");
+        let hash = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&secret));
+        store
+            .add_session(&hash, user.id, now() + 600_000)
+            .await
+            .unwrap();
+        users.push((user.id, format!("tongzhuo_session={secret}")));
+    }
+    let [
+        (owner_id, owner),
+        (guest_id, guest),
+        (other_id, other),
+        (outsider_id, outsider),
+    ] = users.as_slice()
+    else {
+        unreachable!()
+    };
+    store.create_room(*owner_id).await.unwrap();
+    store.create_room(*outsider_id).await.unwrap();
+    let code: String = sqlx::query_scalar("SELECT code FROM rooms WHERE owner_id=?")
+        .bind(owner_id)
+        .fetch_one(&store.0)
+        .await
+        .unwrap();
+    store.join_room(*guest_id, &code).await.unwrap();
+    store.join_room(*other_id, &code).await.unwrap();
+    // Administrator privileges do not grant control over someone else's room.
+    sqlx::query("UPDATE users SET is_admin=1 WHERE id=?")
+        .bind(guest_id)
+        .execute(&store.0)
+        .await
+        .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = Api {
+        client: Client::new(),
+        url: format!("http://{}", listener.local_addr().unwrap()),
+    };
+    let router = api::router(store.clone(), false, false);
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    assert_eq!(api.state(owner).await["room"]["canKickMembers"], true);
+    assert_eq!(api.state(guest).await["room"]["canKickMembers"], false);
+    let kick = json!({"roomCode":code,"userId":guest_id});
+    assert_eq!(
+        api.post("/rooms/kick", kick.clone(), "").await.status(),
+        401
+    );
+    assert_eq!(
+        api.post(
+            "/rooms/kick",
+            json!({"roomCode":code,"userId":other_id}),
+            guest
+        )
+        .await
+        .status(),
+        403
+    );
+    assert_eq!(
+        api.post("/rooms/kick", kick.clone(), outsider)
+            .await
+            .status(),
+        404
+    );
+    assert_eq!(
+        api.post(
+            "/rooms/kick",
+            json!({"roomCode":"WRONG1","userId":guest_id}),
+            owner
+        )
+        .await
+        .status(),
+        404
+    );
+    for target in [*owner_id, *outsider_id, 999999] {
+        assert_eq!(
+            api.post(
+                "/rooms/kick",
+                json!({"roomCode":code,"userId":target}),
+                owner
+            )
+            .await
+            .status(),
+            409
+        );
+    }
+    api.post("/rooms/draft/start", json!({"roomCode":code}), owner)
+        .await
+        .error_for_status()
+        .unwrap();
+    let hands_before: Vec<(i64, i64, String)> =
+        sqlx::query_as("SELECT round_id,user_id,cards FROM hex_hands ORDER BY user_id")
+            .fetch_all(&store.0)
+            .await
+            .unwrap();
+    let changed: Value = api
+        .post("/rooms/kick", kick.clone(), owner)
+        .await
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(changed["room"]["ownerId"], *owner_id);
+    assert_eq!(changed["room"]["members"].as_array().unwrap().len(), 2);
+    assert!(api.state(guest).await["room"].is_null());
+    assert_eq!(
+        api.state(other).await["room"]["members"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert_eq!(
+        api.call("/rooms/matches", None, guest, "").await.status(),
+        404
+    );
+    let hands_after: Vec<(i64, i64, String)> =
+        sqlx::query_as("SELECT round_id,user_id,cards FROM hex_hands ORDER BY user_id")
+            .fetch_all(&store.0)
+            .await
+            .unwrap();
+    assert_eq!(hands_before, hands_after);
+    assert_eq!(api.post("/rooms/kick", kick, owner).await.status(), 409);
+    assert_eq!(
+        api.post("/rooms/join", json!({"code":code}), guest)
+            .await
+            .status(),
+        200
+    );
+    assert_eq!(
+        api.state(owner).await["room"]["members"]
+            .as_array()
+            .unwrap()
+            .len(),
+        3
+    );
+}
+
+#[tokio::test]
+async fn champ_select_deals_once_for_the_owner_room_and_reuses_prepared_hands() {
+    use crate::collector::{GamePhase, Gameflow, LcuStatus};
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("auto-draft.sqlite"))
+        .await
+        .unwrap();
+    let owner = store.register("host", "房主", LEGACY_HASH).await.unwrap();
+    let guest = store.register("guest", "队友", LEGACY_HASH).await.unwrap();
+    let outsider = store
+        .register("other", "其他房间", LEGACY_HASH)
+        .await
+        .unwrap();
+    store.create_room(owner.id).await.unwrap();
+    store.create_room(outsider.id).await.unwrap();
+    let code: String = sqlx::query_scalar("SELECT code FROM rooms WHERE owner_id=?")
+        .bind(owner.id)
+        .fetch_one(&store.0)
+        .await
+        .unwrap();
+    store.join_room(guest.id, &code).await.unwrap();
+    for (user, hash, puuid) in [
+        (owner.id, "owner-token", "owner-puuid"),
+        (guest.id, "guest-token", "guest-puuid"),
+    ] {
+        sqlx::query("UPDATE users SET puuid=? WHERE id=?")
+            .bind(puuid)
+            .bind(user)
+            .execute(&store.0)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO collectors(user_id,token_hash,puuid) VALUES(?,?,?)")
+            .bind(user)
+            .bind(hash)
+            .bind(puuid)
+            .execute(&store.0)
+            .await
+            .unwrap();
+    }
+    let champ = || {
+        Some(Gameflow {
+            phase: GamePhase::ChampSelect,
+            game_id: None,
+        })
+    };
+    store
+        .collector_heartbeat("guest-token", LcuStatus::Ready, champ())
+        .await
+        .unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM hex_rounds")
+            .fetch_one(&store.0)
+            .await
+            .unwrap(),
+        0
+    );
+    store
+        .collector_heartbeat("owner-token", LcuStatus::AccountMismatch, champ())
+        .await
+        .unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM hex_rounds")
+            .fetch_one(&store.0)
+            .await
+            .unwrap(),
+        0
+    );
+    store
+        .collector_heartbeat("owner-token", LcuStatus::Ready, champ())
+        .await
+        .unwrap();
+    let hands: Vec<(i64, String)> =
+        sqlx::query_as("SELECT user_id,cards FROM hex_hands ORDER BY user_id")
+            .fetch_all(&store.0)
+            .await
+            .unwrap();
+    assert_eq!(hands.len(), 2);
+    assert!(
+        hands
+            .iter()
+            .all(|(id, _)| *id == owner.id || *id == guest.id)
+    );
+    let (a, b) = tokio::join!(
+        store.collector_heartbeat("owner-token", LcuStatus::Ready, champ()),
+        store.collector_heartbeat("owner-token", LcuStatus::Ready, champ())
+    );
+    a.unwrap();
+    b.unwrap();
+    assert_eq!(
+        sqlx::query_as::<_, (i64, String)>("SELECT user_id,cards FROM hex_hands ORDER BY user_id")
+            .fetch_all(&store.0)
+            .await
+            .unwrap(),
+        hands
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM hex_rounds")
+            .fetch_one(&store.0)
+            .await
+            .unwrap(),
+        1
+    );
+    // A completed match consumes this round. The next champion select starts exactly one new round.
+    sqlx::query("INSERT INTO match VALUES('HN1','999',1,900,'ARAM',12,450,100)")
+        .execute(&store.0)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO room_match(room_key,room_code,platform_id,game_id,owner_player_team_id,member_snapshot,hex_round_id) SELECT room_key,code,'HN1','999',100,'[]',1 FROM rooms WHERE owner_id=?").bind(owner.id).execute(&store.0).await.unwrap();
+    store
+        .collector_heartbeat(
+            "owner-token",
+            LcuStatus::Ready,
+            Some(Gameflow {
+                phase: GamePhase::Lobby,
+                game_id: None,
+            }),
+        )
+        .await
+        .unwrap();
+    store
+        .collector_heartbeat("owner-token", LcuStatus::Ready, champ())
+        .await
+        .unwrap();
+    store
+        .collector_heartbeat("owner-token", LcuStatus::Ready, champ())
+        .await
+        .unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM hex_rounds")
+            .fetch_one(&store.0)
+            .await
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM hex_hands WHERE round_id=2")
+            .fetch_one(&store.0)
+            .await
+            .unwrap(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn only_the_unique_super_admin_can_delegate_and_revoke_access() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("permissions.sqlite"))
+        .await
+        .unwrap();
+    let owner = store.register("root", "kkk", LEGACY_HASH).await.unwrap();
+    let delegated = store.register("friend", "kkk", LEGACY_HASH).await.unwrap();
+    let outsider = store.register("other", "朋友", LEGACY_HASH).await.unwrap();
+    assert!(store.bootstrap_super_admin("root").await.unwrap());
+    assert!(!store.bootstrap_super_admin("friend").await.unwrap());
+    let mut cookies = Vec::new();
+    for id in [owner.id, delegated.id, outsider.id] {
+        let secret = format!("{id:064x}");
+        let hash = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&secret));
+        store.add_session(&hash, id, now() + 600000).await.unwrap();
+        cookies.push(format!("tongzhuo_session={secret}"));
+    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = Api {
+        client: Client::new(),
+        url: format!("http://{}", listener.local_addr().unwrap()),
+    };
+    let router = api::router(store.clone(), false, false);
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let route = format!("/admin/users/{}/permission", delegated.id);
+    let other_route = format!("/admin/users/{}/permission", outsider.id);
+    assert_eq!(
+        api.call("/admin", None, &cookies[1], "").await.status(),
+        403
+    );
+    api.post(&route, json!({"isAdmin":true}), &cookies[0])
+        .await
+        .error_for_status()
+        .unwrap();
+    assert_eq!(
+        api.call("/admin", None, &cookies[1], "").await.status(),
+        200
+    );
+    assert_eq!(
+        api.post(&other_route, json!({"isAdmin":true}), &cookies[1])
+            .await
+            .status(),
+        403
+    );
+    assert!(
+        !store
+            .admin_permission(delegated.id, outsider.id, true)
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        api.post(
+            &format!("/admin/users/{}/permission", owner.id),
+            json!({"isAdmin":false}),
+            &cookies[0]
+        )
+        .await
+        .status(),
+        422
+    );
+    assert_eq!(
+        api.post(
+            &format!("/admin/users/{}", owner.id),
+            json!({"disabled":true}),
+            &cookies[1]
+        )
+        .await
+        .status(),
+        422
+    );
+    api.post(&route, json!({"isAdmin":false}), &cookies[0])
+        .await
+        .error_for_status()
+        .unwrap();
+    assert_eq!(
+        api.call("/admin", None, &cookies[1], "").await.status(),
+        403
+    );
+    assert_eq!(api.state(&cookies[1]).await["user"]["isAdmin"], false);
+    assert_eq!(api.state(&cookies[0]).await["user"]["isSuperAdmin"], true);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM users WHERE is_super_admin=1")
+            .fetch_one(&store.0)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM admin_audit WHERE action='account.permission'"
+        )
+        .fetch_one(&store.0)
+        .await
+        .unwrap(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn production_origin_invitation_cookie_flags_and_login_rate_limits() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("secure.sqlite"))
+        .await
+        .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let client = Client::new();
+    let config = crate::security::Config {
+        origin: Some("https://play.example.com".into()),
+        registration_code: Some("private-invitation".into()),
+        trust_proxy: false,
+    };
+    tokio::spawn(async move {
+        axum::serve(listener, api::configured_router(store, true, false, config))
+            .await
+            .unwrap()
+    });
+    let body = json!({"username":"friend","nickname":"朋友","password":"long-password","inviteCode":"private-invitation"});
+    assert_eq!(
+        client
+            .post(format!("{url}/api/auth/register"))
+            .json(&body)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    assert_eq!(
+        client
+            .post(format!("{url}/api/auth/register"))
+            .header("Origin", "https://other.example.com")
+            .json(&body)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    let mut wrong = body.clone();
+    wrong["inviteCode"] = json!("wrong");
+    assert_eq!(
+        client
+            .post(format!("{url}/api/auth/register"))
+            .header("Origin", "https://play.example.com")
+            .json(&wrong)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        403
+    );
+    let signed = client
+        .post(format!("{url}/api/auth/register"))
+        .header("Origin", "https://play.example.com")
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(signed.status(), 201);
+    let cookie = signed.headers()["set-cookie"].to_str().unwrap();
+    assert!(cookie.contains("Secure"));
+    assert!(cookie.contains("HttpOnly"));
+    assert!(cookie.contains("SameSite=Lax"));
+    for _ in 0..15 {
+        assert_eq!(
+            client
+                .post(format!("{url}/api/auth/login"))
+                .header("Origin", "https://play.example.com")
+                .json(&json!({"username":"!","password":"!"}))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            401
+        );
+    }
+    let blocked = client
+        .post(format!("{url}/api/auth/login"))
+        .header("Origin", "https://play.example.com")
+        .json(&json!({"username":"!","password":"!"}))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(blocked.status(), 429);
+    assert!(blocked.headers().contains_key("retry-after"));
+}
+
+#[tokio::test]
+async fn history_pages_filter_the_entire_dataset_and_keep_more_than_fifty_matches() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("pages.sqlite")).await.unwrap();
+    let own = store
+        .register("history", "玩家", LEGACY_HASH)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE users SET puuid='history-puuid' WHERE id=?")
+        .bind(own.id)
+        .execute(&store.0)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO collectors(user_id,token_hash,puuid) VALUES(?,'collector-token','history-puuid')").bind(own.id).execute(&store.0).await.unwrap();
+    for id in 1..=65 {
+        let game=serde_json::from_value(json!({"platformId":"HN1","gameId":id.to_string(),"startedAt":id*1000,"duration":900,"queueId":if id%2==0 {450}else{2400},"gameMode":"ARAM","players":[{"participantId":1,"teamId":100,"puuid":"history-puuid","riotId":"玩家#CN1","championId":22,"spells":[],"win":true,"stats":{"totalDamageDealtToChampions":10000}}]})).unwrap();
+        store.save_history("collector-token", game).await.unwrap();
+    }
+    let first = store.history_page(own.id, 1, 10, None).await.unwrap();
+    let second = store.history_page(own.id, 2, 10, None).await.unwrap();
+    assert_eq!(first["total"], 65);
+    assert_eq!(first["items"].as_array().unwrap().len(), 10);
+    assert_eq!(first["items"][0]["gameId"], "65");
+    assert_eq!(second["items"][0]["gameId"], "55");
+    let filtered = store.history_page(own.id, 2, 10, Some(450)).await.unwrap();
+    assert_eq!(filtered["total"], 32);
+    let admin_history = store
+        .admin_account_detail(
+            own.id,
+            &crate::admin::Page {
+                page: Some(1),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(admin_history["history"].as_array().unwrap().len(), 30);
+    assert_eq!(admin_history["history"][0]["gameId"], "35");
+    assert!(
+        filtered["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|g| g["queueId"] == 450)
+    );
+    let end = store.history_page(own.id, 999, 20, None).await.unwrap();
+    assert_eq!(end["page"], 4);
+    assert_eq!(end["items"].as_array().unwrap().len(), 5);
+    let other = store
+        .register("other", "另一个账号", LEGACY_HASH)
+        .await
+        .unwrap();
+    assert_eq!(
+        store.history_page(other.id, 1, 10, None).await.unwrap()["total"],
+        0
+    );
+}
+
+#[tokio::test]
+async fn admin_permissions_versions_and_account_disable_are_enforced() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("admin.sqlite");
+    let store = Store::open(&path).await.unwrap();
+    let admin = store
+        .register("owner", "管理员", LEGACY_HASH)
+        .await
+        .unwrap();
+    let guest = store.register("guest", "访客", LEGACY_HASH).await.unwrap();
+    let mut cookies = Vec::new();
+    for id in [admin.id, guest.id] {
+        let secret = format!("{id:064x}");
+        let hash = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&secret));
+        store.add_session(&hash, id, now() + 600000).await.unwrap();
+        cookies.push(format!("tongzhuo_session={secret}"));
+    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = Api {
+        client: Client::new(),
+        url: format!("http://{}", listener.local_addr().unwrap()),
+    };
+    let router = api::router(store.clone(), false, true);
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    assert_eq!(api.call("/admin", None, "", "").await.status(), 401);
+    assert_eq!(
+        api.call("/admin", None, &cookies[0], "").await.status(),
+        403
+    );
+    sqlx::query("UPDATE users SET is_admin=1 WHERE id=?")
+        .bind(admin.id)
+        .execute(&store.0)
+        .await
+        .unwrap();
+    assert_eq!(api.state(&cookies[0]).await["user"]["isAdmin"], true);
+    for route in [
+        "/admin",
+        "/admin/users",
+        "/admin/games",
+        "/admin/users/1",
+        "/admin/analytics",
+        "/admin/analytics/options",
+    ] {
+        assert_eq!(api.call(route, None, &cookies[1], "").await.status(), 403);
+    }
+    let users: Value = api
+        .call("/admin/users", None, &cookies[0], "")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(users["total"], 2);
+    assert!(!users.to_string().contains("password"));
+    assert!(!users.to_string().contains("token"));
+    assert_eq!(
+        api.call("/profile/analytics", None, "", "").await.status(),
+        401
+    );
+    sqlx::query(
+        "INSERT INTO hex_pick_events VALUES(9001,?,'private','DEMO12',?,'v2_convert_01','[]',0)",
+    )
+    .bind(admin.id)
+    .bind(now())
+    .execute(&store.0)
+    .await
+    .unwrap();
+    let own: Value = api
+        .call(
+            &format!("/profile/analytics?userId={}", admin.id),
+            None,
+            &cookies[1],
+            "",
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        own["summary"]["picks"], 0,
+        "A personal query must ignore another user's id"
+    );
+    let all: Value = api
+        .call("/admin/analytics", None, &cookies[0], "")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(all["summary"]["picks"], 1);
+    api.post("/rooms", json!({}), &cookies[0])
+        .await
+        .error_for_status()
+        .unwrap();
+    let code = api.state(&cookies[0]).await["room"]["code"].clone();
+    api.post(
+        "/rooms/draft/start",
+        json!({"roomCode":code,"previousRoundId":null}),
+        &cookies[0],
+    )
+    .await
+    .error_for_status()
+    .unwrap();
+    let before = api.state(&cookies[0]).await;
+    let old = before["room"]["draft"]["options"][0]["card"].clone();
+    let round = before["room"]["draft"]["id"].clone();
+    let invalid = json!({"id":old["id"],"enabled":true,"card":{"id":"ignored","name":"越界测试","category":"战术","effect":"骗过说明","rule":{"kind":"boost","condition":"always","rate":0.16}}});
+    assert_eq!(
+        api.post("/admin/cards", invalid.clone(), &cookies[1])
+            .await
+            .status(),
+        403
+    );
+    assert_eq!(
+        api.post("/admin/cards", invalid, &cookies[0])
+            .await
+            .status(),
+        422
+    );
+    let edited = json!({"id":old["id"],"enabled":true,"card":{"id":"ignored","name":"新版测试","category":"战术","effect":"不会使用此说明","rule":{"kind":"boost","condition":"always","rate":0.1}}});
+    api.post("/admin/cards", edited.clone(), &cookies[0])
+        .await
+        .error_for_status()
+        .unwrap();
+    assert_eq!(
+        api.post("/admin/cards", edited, &cookies[0]).await.status(),
+        422
+    );
+    assert_eq!(
+        api.state(&cookies[0]).await["room"]["draft"]["options"][0]["card"],
+        old
+    );
+    api.post(
+        "/rooms/draft/pick",
+        json!({"roundId":round,"slot":0,"cardId":old["id"]}),
+        &cookies[0],
+    )
+    .await
+    .error_for_status()
+    .unwrap();
+    let mut connection = store.0.acquire().await.unwrap();
+    let hands = crate::draft::simulation_hands(&mut connection, 1, round.as_i64().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(serde_json::to_value(hands[0].card().unwrap()).unwrap(), old);
+    drop(connection);
+    api.post(
+        "/rooms/matches/simulate",
+        json!({"roomCode":code,"roundId":round,"teammates":4}),
+        &cookies[0],
+    )
+    .await
+    .error_for_status()
+    .unwrap();
+    let games: Value = api
+        .call("/admin/games", None, &cookies[0], "")
+        .await
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(games["total"], 1);
+    let g = &games["items"][0];
+    let details: Value = api
+        .call(
+            &format!(
+                "/admin/games/{}/{}/{}",
+                g["roomKey"].as_str().unwrap(),
+                g["platformId"].as_str().unwrap(),
+                g["gameId"].as_str().unwrap()
+            ),
+            None,
+            &cookies[0],
+            "",
+        )
+        .await
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(details["players"].as_array().unwrap().len(), 10);
+    assert!(
+        details["settlement"]["players"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["card"]["id"] == old["id"])
+    );
+    let account: Value = api
+        .call(&format!("/admin/users/{}", admin.id), None, &cookies[0], "")
+        .await
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(account["hands"].as_array().unwrap().len(), 1);
+    assert_eq!(account["hands"][0]["selectedCard"]["id"], old["id"]);
+    assert_eq!(account["hands"][0]["selectedCard"]["effect"], old["effect"]);
+    assert_eq!(account["hands"][0]["options"].as_array().unwrap().len(), 3);
+    let overview: Value = api
+        .call("/admin", None, &cookies[0], "")
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(overview["counts"]["cards"], 59);
+    assert!(
+        overview["cards"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|c| c["card"]["name"] == "新版测试"
+                && c["card"]["effect"] == "本局结算，伤害加10%。")
+    );
+    let new_id = overview["cards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["card"]["name"] == "新版测试")
+        .unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(new_id, old["id"].as_str().unwrap());
+    assert_eq!(overview["audit"].as_array().unwrap().len(), 1);
+    api.post(
+        &format!("/admin/users/{}", guest.id),
+        json!({"disabled":true}),
+        &cookies[0],
+    )
+    .await
+    .error_for_status()
+    .unwrap();
+    assert!(api.state(&cookies[1]).await["user"].is_null());
+    assert!(store.password_hash("guest").await.unwrap().is_none());
+    assert_eq!(
+        api.post(
+            &format!("/admin/users/{}", admin.id),
+            json!({"disabled":true}),
+            &cookies[0]
+        )
+        .await
+        .status(),
+        422
+    );
+    let old_family: String = sqlx::query_scalar("SELECT family FROM hex_catalog WHERE id=?")
+        .bind(old["id"].as_str().unwrap())
+        .fetch_one(&store.0)
+        .await
+        .unwrap();
+    drop(store);
+    // Restart preserves old immutable records and keeps the edited current version.
+    let reopened = Store::open(&path).await.unwrap();
+    let current: String =
+        sqlx::query_scalar("SELECT id FROM hex_catalog WHERE family=? AND current=1")
+            .bind(old_family)
+            .fetch_one(&reopened.0)
+            .await
+            .unwrap();
+    assert_eq!(current, new_id);
+}
+
+#[tokio::test]
+async fn bundled_balance_publishes_once_preserving_saved_cards_admin_edits_and_disabled_cards() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("balance.sqlite");
+    let store = Store::open(&path).await.unwrap();
+    // Recreate an existing installation that has not received the balance release.
+    for family in ["v2_convert_02", "v2_convert_04", "v3_fun_reverse"] {
+        sqlx::query("DELETE FROM hex_catalog WHERE family=? AND version>=2")
+            .bind(family)
+            .execute(&store.0)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE hex_catalog SET current=1 WHERE id=?")
+            .bind(family)
+            .execute(&store.0)
+            .await
+            .unwrap();
+    }
+    sqlx::query("UPDATE hex_catalog SET enabled=0 WHERE id='v2_convert_04'")
+        .execute(&store.0)
+        .await
+        .unwrap();
+    let old_body: String =
+        sqlx::query_scalar("SELECT body FROM hex_catalog WHERE id='v2_convert_02'")
+            .fetch_one(&store.0)
+            .await
+            .unwrap();
+    let admin = store
+        .register("balance_admin", "管理员", LEGACY_HASH)
+        .await
+        .unwrap();
+    let edit = serde_json::from_value(json!({"id":"v2_convert_05_buff_v9","enabled":true,"card":{
+        "id":"ignored","category":"战术","name":"自定义保留","effect":"","rule":{"kind":"boost","condition":"always","rate":0.09}
+    }})).unwrap();
+    store
+        .admin_save_card(admin.id, edit)
+        .await
+        .unwrap()
+        .unwrap();
+    store.0.close().await;
+    let reopened = Store::open(&path).await.unwrap();
+    let current: String =
+        sqlx::query_scalar("SELECT id FROM hex_catalog WHERE family='v2_convert_02' AND current=1")
+            .fetch_one(&reopened.0)
+            .await
+            .unwrap();
+    assert_eq!(current, "v2_convert_02_buff_v9");
+    let still_old: String =
+        sqlx::query_scalar("SELECT body FROM hex_catalog WHERE id='v2_convert_02'")
+            .fetch_one(&reopened.0)
+            .await
+            .unwrap();
+    assert_eq!(still_old, old_body);
+    let reverse_rules: Vec<(i64, String)> = sqlx::query_as("SELECT current,json_extract(body,'$.rule.variant') FROM hex_catalog WHERE family='v3_fun_reverse' ORDER BY version")
+        .fetch_all(&reopened.0).await.unwrap();
+    assert_eq!(
+        reverse_rules,
+        vec![(0, "reverseDisplay".into()), (1, "reverseDamage".into())]
+    );
+    let mut connection = reopened.0.acquire().await.unwrap();
+    let old = crate::draft::saved_card(&mut connection, "v2_convert_02")
+        .await
+        .unwrap();
+    assert!(matches!(
+        old.rule,
+        Some(crate::hex_rules::Rule::Conversion {
+            absolute_cap: 5000,
+            ..
+        })
+    ));
+    drop(connection);
+    let disabled: (String, i64) = sqlx::query_as(
+        "SELECT id,enabled FROM hex_catalog WHERE family='v2_convert_04' AND current=1",
+    )
+    .fetch_one(&reopened.0)
+    .await
+    .unwrap();
+    assert_eq!(disabled, ("v2_convert_04".into(), 0));
+    let edited: String =
+        sqlx::query_scalar("SELECT id FROM hex_catalog WHERE family='v2_convert_05' AND current=1")
+            .fetch_one(&reopened.0)
+            .await
+            .unwrap();
+    assert_eq!(edited, "v2_convert_05_r6");
+    let capped_current: i64 = sqlx::query_scalar("SELECT count(*) FROM hex_catalog WHERE current=1 AND enabled=1 AND json_extract(body,'$.rule.kind')='conversion' AND (json_extract(body,'$.rule.absoluteCap')>0 OR json_extract(body,'$.rule.cap')>0)")
+        .fetch_one(&reopened.0).await.unwrap();
+    assert_eq!(capped_current, 0);
+    let fun_rules: Vec<String> = sqlx::query_scalar("SELECT json_extract(body,'$.rule.variant') FROM hex_catalog WHERE current=1 AND family IN ('v2_fun_07','v2_fun_08') ORDER BY family")
+        .fetch_all(&reopened.0).await.unwrap();
+    assert_eq!(fun_rules, vec!["boxBuffed", "roundUncapped"]);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM hex_catalog")
+        .fetch_one(&reopened.0)
+        .await
+        .unwrap();
+    reopened.0.close().await;
+    let again = Store::open(&path).await.unwrap();
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM hex_catalog")
+            .fetch_one(&again.0)
+            .await
+            .unwrap(),
+        count
+    );
+}
+
+#[tokio::test]
+async fn gameflow_is_shared_by_room_owner_and_expires_with_the_connection() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("gameflow.sqlite"))
+        .await
+        .unwrap();
+    let mut users = Vec::new();
+    for index in 1..=3 {
+        let user = store
+            .register(&format!("gameflow_{index}"), "玩家", LEGACY_HASH)
+            .await
+            .unwrap();
+        let secret = format!("{index:064x}");
+        let hash = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&secret));
+        store
+            .add_session(&hash, user.id, now() + 600_000)
+            .await
+            .unwrap();
+        users.push((user.id, format!("tongzhuo_session={secret}")));
+    }
+    let [(host_id, host), (guest_id, guest), (other_id, other)] = users.as_slice() else {
+        unreachable!()
+    };
+    store.create_room(*host_id).await.unwrap();
+    store.create_room(*other_id).await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = Api {
+        client: Client::new(),
+        url: format!("http://{}", listener.local_addr().unwrap()),
+    };
+    let router = api::router(store.clone(), false, false);
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let code = api.state(host).await["room"]["code"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    store.join_room(*guest_id, &code).await.unwrap();
+    let (token, _) = api.pair(host, "host-puuid", "房主").await;
+    assert!(api.state(host).await["room"]["gameflow"].is_null());
+
+    for phase in [
+        "ChampSelect",
+        "GameStart",
+        "InProgress",
+        "Reconnect",
+        "WaitingForStats",
+        "EndOfGame",
+        "Lobby",
+    ] {
+        let game_id = if phase == "Lobby" || phase == "ChampSelect" {
+            Value::Null
+        } else {
+            json!("9114340644")
+        };
+        let before = now();
+        assert_eq!(
+            api.bearer(
+                "/collector/heartbeat",
+                Some(json!({
+                    "status":"ready", "gameflow":{"phase":phase,"gameId":game_id}
+                })),
+                &token
+            )
+            .await
+            .status(),
+            204
+        );
+        for cookie in [host, guest] {
+            let state = api.state(cookie).await;
+            let gameflow = &state["room"]["gameflow"];
+            assert_eq!(gameflow["phase"], phase);
+            assert_eq!(gameflow["gameId"], game_id);
+            assert!(gameflow["updatedAt"].as_i64().unwrap() >= before);
+        }
+        assert!(api.state(other).await["room"]["gameflow"].is_null());
+    }
+    let playing =
+        json!({"status":"ready", "gameflow":{"phase":"InProgress","gameId":"9114340644"}});
+    assert_eq!(
+        api.bearer(
+            "/collector/heartbeat",
+            Some(playing.clone()),
+            &"f".repeat(64)
+        )
+        .await
+        .status(),
+        401
+    );
+    assert_eq!(
+        api.bearer(
+            "/collector/heartbeat",
+            Some(json!({"status":"ready", "gameflow":{"phase":"InProgress","gameId":"invalid"}})),
+            &token
+        )
+        .await
+        .status(),
+        400
+    );
+    assert_eq!(
+        api.bearer("/collector/heartbeat", Some(playing.clone()), &token)
+            .await
+            .status(),
+        204
+    );
+    sqlx::query("UPDATE collectors SET heartbeat_at = ? WHERE user_id = ?")
+        .bind(now() - 31_000)
+        .bind(host_id)
+        .execute(&store.0)
+        .await
+        .unwrap();
+    assert!(api.state(guest).await["room"]["gameflow"].is_null());
+    assert_eq!(api.state(host).await["collectorStatus"], "offline");
+    for status in ["waitingForLol", "accountMismatch"] {
+        assert_eq!(
+            api.bearer("/collector/heartbeat", Some(playing.clone()), &token)
+                .await
+                .status(),
+            204
+        );
+        assert_eq!(
+            api.bearer(
+                "/collector/heartbeat",
+                Some(
+                    json!({"status":status,"gameflow":{"phase":"InProgress","gameId":"9114340644"}})
+                ),
+                &token
+            )
+            .await
+            .status(),
+            204
+        );
+        assert!(api.state(guest).await["room"]["gameflow"].is_null());
+    }
+    assert_eq!(
+        api.bearer("/collector/heartbeat", Some(playing.clone()), &token)
+            .await
+            .status(),
+        204
+    );
+    assert_eq!(
+        api.bearer(
+            "/collector/heartbeat",
+            Some(json!({"status":"ready"})),
+            &token
+        )
+        .await
+        .status(),
+        204
+    );
+    assert!(api.state(guest).await["room"]["gameflow"].is_null());
+    assert_eq!(
+        api.bearer("/collector/heartbeat", Some(playing), &token)
+            .await
+            .status(),
+        204
+    );
+    store.leave_room(*host_id).await.unwrap();
+    assert_eq!(
+        api.state(guest).await["room"]["ownerId"],
+        guest_id.to_owned()
+    );
+    assert!(api.state(guest).await["room"]["gameflow"].is_null());
+}
+
+#[tokio::test]
 async fn room_draft_refreshes_each_slot_once_and_locks_current_cards() {
     use std::collections::HashSet;
 
@@ -192,7 +1265,13 @@ async fn room_draft_refreshes_each_slot_once_and_locks_current_cards() {
         api.state(host).await["room"]["draft"]["options"],
         current["options"]
     );
-    let payload = json!({"roundId":id,"slot":1,"cardId":current["options"][1]["card"]["id"]});
+    let picked_slot = current["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|o| o["card"]["rule"]["variant"] != "duel")
+        .unwrap();
+    let payload = json!({"roundId":id,"slot":picked_slot,"cardId":current["options"][picked_slot]["card"]["id"]});
     let locked: Value = api
         .post("/rooms/draft/pick", payload.clone(), host)
         .await
@@ -201,11 +1280,11 @@ async fn room_draft_refreshes_each_slot_once_and_locks_current_cards() {
         .json()
         .await
         .unwrap();
-    assert_eq!(locked["room"]["draft"]["selectedSlot"], 1);
+    assert_eq!(locked["room"]["draft"]["selectedSlot"], picked_slot);
     let shared = api.state(guest).await["room"]["draft"].clone();
     assert_eq!(
         shared["selections"],
-        json!([{"userId":host_id,"card":current["options"][1]["card"],"automatic":false}])
+        json!([{"userId":host_id,"card":current["options"][picked_slot]["card"],"automatic":false}])
     );
     assert_eq!(
         api.state(late).await["room"]["draft"]["selections"],
@@ -566,6 +1645,25 @@ async fn migrate_legacy_identities_and_report_a_room_match() {
             .unwrap();
         assert_eq!(receipt["duplicate"], expected);
     }
+    let room_detail: Value = api
+        .call(
+            &format!(
+                "/rooms/matches/{}/{}",
+                report["platformId"].as_str().unwrap(),
+                report["gameId"].as_str().unwrap()
+            ),
+            None,
+            member,
+            "",
+        )
+        .await
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(room_detail["roomTeamId"], 100);
+    assert_eq!(room_detail["players"].as_array().unwrap().len(), 10);
     let snapshot_sql = "SELECT member_snapshot FROM room_match";
     let snapshot: String = sqlx::query_scalar(snapshot_sql)
         .fetch_one(&partial_store.0)
@@ -598,13 +1696,13 @@ async fn migrate_legacy_identities_and_report_a_room_match() {
     let round_id = opened["room"]["draft"]["id"].as_i64().unwrap();
     let began = now() - 200_000;
     sqlx::query("UPDATE hex_rounds SET deadline_at = ? WHERE id = ?")
-        .bind(began - 1000)
+        .bind(began + 20_000)
         .bind(round_id)
         .execute(&partial_store.0)
         .await
         .unwrap();
     sqlx::query("UPDATE hex_hands SET selected_slot = 0, locked_at = ?, cards = json_set(cards, '$[0]', 'dmg_001') WHERE round_id = ?")
-        .bind(began - 2000).bind(round_id).execute(&partial_store.0).await.unwrap();
+        .bind(began + 13_212).bind(round_id).execute(&partial_store.0).await.unwrap();
     let mut scored = report.clone();
     scored["gameId"] = json!("301056769723");
     scored["queueId"] = json!(2400);

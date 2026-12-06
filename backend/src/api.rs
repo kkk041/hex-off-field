@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use axum::{
     Json, Router,
-    extract::{DefaultBodyLimit, Path, Request, State, rejection::JsonRejection},
+    extract::{DefaultBodyLimit, Path, Query, Request, State, rejection::JsonRejection},
     http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
@@ -15,7 +15,8 @@ use tokio::sync::Semaphore;
 
 use crate::{
     collector::{
-        CollectorStatus, Identity, IdentityResult, LcuStatus, PairScope, PendingRoom, valid_riot_id,
+        CollectorStatus, Gameflow, Identity, IdentityResult, LcuStatus, PairScope, PendingRoom,
+        valid_riot_id,
     },
     draft::{CardAction, DraftError, StartDraft},
     history::{GameKey, HistoryMatch, MatchDetail, Summary, valid_key},
@@ -39,6 +40,8 @@ struct App {
     secure_cookie: bool,
     simulation_enabled: bool,
     password_jobs: Arc<Semaphore>,
+    security: crate::security::Config,
+    limits: crate::security::Limits,
 }
 
 #[derive(Serialize)]
@@ -49,6 +52,8 @@ struct Snapshot {
     collector_status: Option<CollectorStatus>,
     #[serde(rename = "simulationEnabled")]
     simulation_enabled: bool,
+    #[serde(rename = "registrationRequiresInvite")]
+    registration_requires_invite: bool,
 }
 
 #[derive(Serialize)]
@@ -100,6 +105,10 @@ impl From<StoreError> for ApiError {
                 Self::new(StatusCode::NOT_FOUND, "找不到这个房间，请核对房间码。")
             }
             StoreError::RoomFull => Self::new(StatusCode::CONFLICT, "房间已满，最多容纳 5 人。"),
+            StoreError::RoomOwnerOnly => Self::new(StatusCode::FORBIDDEN, "只有房主可以移出队员。"),
+            StoreError::InvalidKickTarget => {
+                Self::new(StatusCode::CONFLICT, "该队员已不在房间，或不能移出自己。")
+            }
             StoreError::CollectorUnauthorized => Self::new(
                 StatusCode::UNAUTHORIZED,
                 "配对码已失效，或采集器需要重新配对。",
@@ -116,10 +125,9 @@ impl From<StoreError> for ApiError {
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "对局详情里没有当前房主的 LCU PUUID。",
             ),
-            StoreError::SimulationForbidden => Self::new(
-                StatusCode::FORBIDDEN,
-                "由房主模拟本局赛果。",
-            ),
+            StoreError::SimulationForbidden => {
+                Self::new(StatusCode::FORBIDDEN, "由房主模拟本局赛果。")
+            }
             StoreError::InvalidSimulationRoster => Self::new(
                 StatusCode::CONFLICT,
                 "房间人数变了，请按空位重新选择模拟队友人数。",
@@ -136,6 +144,18 @@ impl From<StoreError> for ApiError {
                     DraftError::InvalidTarget => {
                         (StatusCode::BAD_REQUEST, "请选本轮一起抽牌的队友。")
                     }
+                    DraftError::CatalogSmall => (
+                        StatusCode::CONFLICT,
+                        "至少需6张启用的非唯一海克斯，请联系管理员。",
+                    ),
+                    DraftError::UniqueTaken => (
+                        StatusCode::CONFLICT,
+                        "这张全房唯一海克斯已被选中，请查看当前牌面。",
+                    ),
+                    DraftError::GameStarted => (
+                        StatusCode::CONFLICT,
+                        "对局已开始，不能再指定挑战对手，请在开局前完成选择。",
+                    ),
                 };
                 Self::new(status, message)
             }
@@ -160,15 +180,40 @@ fn json_body<T>(body: Result<Json<T>, JsonRejection>) -> ApiResult<T> {
         })
 }
 
+#[cfg(test)]
 pub fn router(store: Store, secure_cookie: bool, simulation_enabled: bool) -> Router {
+    configured_router(store, secure_cookie, simulation_enabled, Default::default())
+}
+pub(crate) fn configured_router(
+    store: Store,
+    secure_cookie: bool,
+    simulation_enabled: bool,
+    security: crate::security::Config,
+) -> Router {
     let app = App {
         store,
         secure_cookie,
         simulation_enabled,
         password_jobs: Arc::new(Semaphore::new(4)),
+        security,
+        limits: Default::default(),
     };
     let api = Router::new()
         .route("/state", get(state))
+        .route("/cards", get(cards))
+        .route("/profile/analytics", get(profile_analytics))
+        .route("/admin/analytics", get(admin_analytics))
+        .route("/admin/analytics/options", get(analytics_options))
+        .route("/admin", get(admin_overview))
+        .route("/admin/users", get(admin_users))
+        .route("/admin/users/{id}/permission", post(admin_permission))
+        .route(
+            "/admin/users/{id}",
+            get(admin_account_detail).post(admin_account),
+        )
+        .route("/admin/games", get(admin_games))
+        .route("/admin/games/{room}/{platform}/{game}", get(admin_game))
+        .route("/admin/cards", post(admin_card))
         .route("/auth/register", post(register))
         .route("/auth/login", post(login))
         .route("/auth/logout", post(logout))
@@ -180,12 +225,14 @@ pub fn router(store: Store, secure_cookie: bool, simulation_enabled: bool) -> Ro
         .route("/collector/heartbeat", post(collector_heartbeat))
         .route("/collector/history", get(history_keys))
         .route("/history", get(history))
+        .route("/history/page", get(history_page))
         .route("/history/{platform}/{game_id}", get(history_detail))
         .route("/collector/pending", get(pending_identities))
         .route("/collector/identity", post(resolve_identity))
         .route("/rooms", post(create_room))
         .route("/rooms/join", post(join_room))
         .route("/rooms/leave", post(leave_room))
+        .route("/rooms/kick", post(kick_member))
         .route("/rooms/matches", get(room_games))
         .route("/rooms/matches/{platform}/{game_id}", get(room_game))
         .route("/rooms/draft/start", post(start_draft))
@@ -207,19 +254,23 @@ pub fn router(store: Store, secure_cookie: bool, simulation_enabled: bool) -> Ro
             "/match/report",
             post(report_match).layer(DefaultBodyLimit::max(128 * 1024)),
         )
-        .layer(middleware::from_fn(api_headers))
+        .layer(middleware::from_fn_with_state(app.clone(), api_headers))
         .with_state(app);
     Router::new().nest("/api", api)
 }
 
-async fn api_headers(req: Request, next: Next) -> Response {
+async fn api_headers(State(app): State<App>, req: Request, next: Next) -> Response {
     let mut response = if req.method() == Method::POST
-        && req
-            .headers()
-            .get("sec-fetch-site")
-            .is_some_and(|site| site == "cross-site")
+        && !crate::security::allowed_origin(req.headers(), &app.security, req.uri().path())
     {
         ApiError::new(StatusCode::FORBIDDEN, "请从同桌页面发起操作。").into_response()
+    } else if app.secure_cookie && !app.limits.request_allowed(&req, app.security.trust_proxy) {
+        let mut response = ApiError::new(StatusCode::TOO_MANY_REQUESTS, "操作太频繁，请稍后再试。")
+            .into_response();
+        response
+            .headers_mut()
+            .insert(header::RETRY_AFTER, HeaderValue::from_static("300"));
+        response
     } else {
         next.run(req).await
     };
@@ -282,6 +333,7 @@ async fn snapshot(app: &App, user: Option<User>) -> ApiResult<Json<Snapshot>> {
         room,
         collector_status,
         simulation_enabled: app.simulation_enabled,
+        registration_requires_invite: app.security.registration_code.is_some(),
     }))
 }
 
@@ -330,6 +382,8 @@ struct Credentials {
     password: String,
     #[serde(default)]
     nickname: String,
+    #[serde(default, rename = "inviteCode")]
+    invite_code: String,
 }
 
 fn valid_username(username: &str) -> bool {
@@ -371,7 +425,16 @@ async fn register(
         username,
         password,
         nickname,
+        invite_code,
     } = json_body(body)?;
+    if let Some(expected) = &app.security.registration_code {
+        if !bool::from(invite_code.as_bytes().ct_eq(expected.as_bytes())) {
+            return Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                "请输入正确的注册邀请码。",
+            ));
+        }
+    }
     let username = username.trim().to_ascii_lowercase();
     let nickname = nickname.trim();
     if !valid_username(&username) {
@@ -519,6 +582,26 @@ async fn join_room(
     snapshot(&app, Some(user)).await
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct KickRequest {
+    room_code: String,
+    user_id: i64,
+}
+
+async fn kick_member(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<KickRequest>, JsonRejection>,
+) -> ApiResult<Json<Snapshot>> {
+    let user = require_user(&app, &headers).await?;
+    let request = json_body(body)?;
+    app.store
+        .kick_member(user.id, &request.room_code, request.user_id)
+        .await?;
+    snapshot(&app, Some(user)).await
+}
+
 async fn leave_room(
     State(app): State<App>,
     headers: HeaderMap,
@@ -652,6 +735,7 @@ fn collector_hash(headers: &HeaderMap) -> ApiResult<String> {
 #[derive(Deserialize)]
 struct Heartbeat {
     status: LcuStatus,
+    gameflow: Option<Gameflow>,
 }
 
 async fn collector_heartbeat(
@@ -660,8 +744,19 @@ async fn collector_heartbeat(
     body: Result<Json<Heartbeat>, JsonRejection>,
 ) -> ApiResult<StatusCode> {
     let hash = collector_hash(&headers)?;
+    let body = json_body(body)?;
+    if body
+        .gameflow
+        .as_ref()
+        .is_some_and(|gameflow| !gameflow.valid())
+    {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "对局编号格式不正确。",
+        ));
+    }
     app.store
-        .collector_heartbeat(&hash, json_body(body)?.status)
+        .collector_heartbeat(&hash, body.status, body.gameflow)
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -739,7 +834,9 @@ async fn simulate_match(
     body: Result<Json<SimulateMatch>, JsonRejection>,
 ) -> ApiResult<Json<GameKey>> {
     let user = require_user(&app, &headers).await?;
-    Ok(Json(app.store.simulate_match(user.id, json_body(body)?).await?))
+    Ok(Json(
+        app.store.simulate_match(user.id, json_body(body)?).await?,
+    ))
 }
 async fn history_keys(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<Vec<GameKey>>> {
     Ok(Json(
@@ -769,6 +866,53 @@ async fn history(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<V
     Ok(Json(app.store.history(user.id).await?))
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HistoryPageQuery {
+    page: Option<i64>,
+    page_size: Option<i64>,
+    queue: Option<i64>,
+}
+async fn history_page(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Query(query): Query<HistoryPageQuery>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let user = require_user(&app, &headers).await?;
+    let size = query.page_size.unwrap_or(10);
+    if ![10, 20, 50].contains(&size) {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "每页条数请选择10、20或50。",
+        ));
+    }
+    Ok(Json(
+        app.store
+            .history_page(user.id, query.page.unwrap_or(1), size, query.queue)
+            .await?,
+    ))
+}
+async fn cards(
+    State(app): State<App>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Vec<crate::draft::Card>>> {
+    require_user(&app, &headers).await?;
+    let rows: Vec<String> = sqlx::query_scalar(
+        "SELECT body FROM hex_catalog WHERE current=1 AND enabled=1 ORDER BY family",
+    )
+    .fetch_all(&app.store.0)
+    .await
+    .map_err(StoreError::from)?;
+    let cards = rows
+        .iter()
+        .map(|s| {
+            serde_json::from_str(s)
+                .map_err(|e| StoreError::Database(sqlx::Error::Decode(Box::new(e))))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(Json(cards))
+}
+
 async fn history_detail(
     State(app): State<App>,
     headers: HeaderMap,
@@ -791,6 +935,181 @@ async fn history_detail(
 async fn room_games(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<Vec<RoomGame>>> {
     let user = require_user(&app, &headers).await?;
     Ok(Json(app.store.room_games(user.id).await?))
+}
+
+async fn require_admin(app: &App, headers: &HeaderMap) -> ApiResult<User> {
+    let user = require_user(app, headers).await?;
+    if !user.is_admin {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "需要管理员权限。"));
+    }
+    Ok(user)
+}
+
+async fn profile_analytics(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Query(mut filter): Query<crate::analytics::Filter>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let user = require_user(&app, &headers).await?;
+    filter.user_id = Some(user.id);
+    filter.room_key = None;
+    Ok(Json(
+        app.store
+            .pick_analytics(&filter)
+            .await
+            .map_err(StoreError::from)?,
+    ))
+}
+
+async fn admin_analytics(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Query(filter): Query<crate::analytics::Filter>,
+) -> ApiResult<Json<serde_json::Value>> {
+    require_admin(&app, &headers).await?;
+    Ok(Json(
+        app.store
+            .pick_analytics(&filter)
+            .await
+            .map_err(StoreError::from)?,
+    ))
+}
+
+async fn analytics_options(
+    State(app): State<App>,
+    headers: HeaderMap,
+) -> ApiResult<Json<serde_json::Value>> {
+    require_admin(&app, &headers).await?;
+    Ok(Json(
+        app.store
+            .analytics_options()
+            .await
+            .map_err(StoreError::from)?,
+    ))
+}
+async fn admin_permission(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    body: Result<Json<crate::admin::PermissionEdit>, JsonRejection>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let actor = require_admin(&app, &headers).await?;
+    if !actor.is_super_admin {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "只有超级管理员能分配后台权限。",
+        ));
+    }
+    if !app
+        .store
+        .admin_permission(actor.id, id, json_body(body)?.is_admin)
+        .await
+        .map_err(StoreError::from)?
+    {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "目标账号不存在、已停用或是受保护的超级管理员。",
+        ));
+    }
+    Ok(Json(serde_json::json!({"saved":true})))
+}
+async fn admin_overview(
+    State(app): State<App>,
+    headers: HeaderMap,
+) -> ApiResult<Json<serde_json::Value>> {
+    require_admin(&app, &headers).await?;
+    Ok(Json(
+        app.store.admin_overview().await.map_err(StoreError::from)?,
+    ))
+}
+async fn admin_users(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Query(page): Query<crate::admin::Page>,
+) -> ApiResult<Json<serde_json::Value>> {
+    require_admin(&app, &headers).await?;
+    Ok(Json(
+        app.store
+            .admin_users(&page)
+            .await
+            .map_err(StoreError::from)?,
+    ))
+}
+async fn admin_account_detail(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    Query(page): Query<crate::admin::Page>,
+) -> ApiResult<Json<serde_json::Value>> {
+    require_admin(&app, &headers).await?;
+    Ok(Json(
+        app.store
+            .admin_account_detail(id, &page)
+            .await
+            .map_err(StoreError::from)?,
+    ))
+}
+async fn admin_games(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Query(page): Query<crate::admin::Page>,
+) -> ApiResult<Json<serde_json::Value>> {
+    require_admin(&app, &headers).await?;
+    Ok(Json(
+        app.store
+            .admin_games(&page)
+            .await
+            .map_err(StoreError::from)?,
+    ))
+}
+async fn admin_game(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path((room, platform, game)): Path<(String, String, String)>,
+) -> ApiResult<Json<serde_json::Value>> {
+    require_admin(&app, &headers).await?;
+    app.store
+        .admin_game(&room, &platform, &game)
+        .await
+        .map_err(StoreError::from)?
+        .map(Json)
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "找不到这条对局。"))
+}
+async fn admin_card(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<crate::admin::CardEdit>, JsonRejection>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let user = require_admin(&app, &headers).await?;
+    match app
+        .store
+        .admin_save_card(user.id, json_body(body)?)
+        .await
+        .map_err(StoreError::from)?
+    {
+        Ok(_) => Ok(Json(serde_json::json!({"saved":true}))),
+        Err(message) => Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message)),
+    }
+}
+async fn admin_account(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    body: Result<Json<crate::admin::AccountEdit>, JsonRejection>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let user = require_admin(&app, &headers).await?;
+    if !app
+        .store
+        .admin_account(user.id, id, json_body(body)?.disabled)
+        .await
+        .map_err(StoreError::from)?
+    {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "账号不存在或是受保护的管理员。",
+        ));
+    }
+    Ok(Json(serde_json::json!({"saved":true})))
 }
 
 async fn room_game(

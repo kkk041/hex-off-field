@@ -185,8 +185,6 @@ impl Store {
             .map_err(|error| StoreError::Database(sqlx::Error::Decode(Box::new(error))))?;
         sqlx::query("INSERT INTO official_history VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, puuid, platform_id, game_id) DO UPDATE SET started_at = excluded.started_at, details = excluded.details")
             .bind(id).bind(&puuid).bind(&game.platform_id).bind(&game.game_id).bind(game.started_at).bind(raw).execute(&mut *tx).await?;
-        sqlx::query("DELETE FROM official_history WHERE rowid IN (SELECT rowid FROM official_history WHERE user_id = ? AND puuid = ? ORDER BY started_at DESC, game_id DESC LIMIT -1 OFFSET 50)")
-            .bind(id).bind(&puuid).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -197,6 +195,30 @@ impl Store {
         rows.iter()
             .map(|(puuid, raw)| read_match(raw)?.summary(puuid))
             .collect()
+    }
+
+    pub(crate) async fn history_page(
+        &self,
+        id: i64,
+        page: i64,
+        page_size: i64,
+        queue: Option<i64>,
+    ) -> Result<serde_json::Value, StoreError> {
+        let mut tx = self.0.begin().await?;
+        let total:i64=sqlx::query_scalar("SELECT count(*) FROM official_history h JOIN users u ON u.id=h.user_id AND u.puuid=h.puuid WHERE h.user_id=? AND (? IS NULL OR json_extract(h.details,'$.queueId')=?)").bind(id).bind(queue).bind(queue).fetch_one(&mut *tx).await?;
+        let page = page
+            .max(1)
+            .min(((total + page_size - 1) / page_size).max(1));
+        let rows:Vec<(String,String)>=sqlx::query_as("SELECT h.puuid,h.details FROM official_history h JOIN users u ON u.id=h.user_id AND u.puuid=h.puuid WHERE h.user_id=? AND (? IS NULL OR json_extract(h.details,'$.queueId')=?) ORDER BY h.started_at DESC,h.game_id DESC LIMIT ? OFFSET ?").bind(id).bind(queue).bind(queue).bind(page_size).bind((page-1)*page_size).fetch_all(&mut *tx).await?;
+        let filters:Vec<(i64,String)>=sqlx::query_as("SELECT DISTINCT CAST(json_extract(h.details,'$.queueId') AS INTEGER),json_extract(h.details,'$.gameMode') FROM official_history h JOIN users u ON u.id=h.user_id AND u.puuid=h.puuid WHERE h.user_id=? ORDER BY 1").bind(id).fetch_all(&mut *tx).await?;
+        tx.commit().await?;
+        let items = rows
+            .iter()
+            .map(|(puuid, raw)| read_match(raw)?.summary(puuid))
+            .collect::<Result<Vec<_>, StoreError>>()?;
+        Ok(
+            serde_json::json!({"items":items,"total":total,"page":page,"pageSize":page_size,"queues":filters.into_iter().map(|(queue_id,game_mode)|serde_json::json!({"queueId":queue_id,"gameMode":game_mode})).collect::<Vec<_>>()}),
+        )
     }
 
     pub async fn history_detail(

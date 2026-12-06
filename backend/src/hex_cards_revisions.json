@@ -1,0 +1,1335 @@
+[
+  {
+    "family": "v2_convert_01",
+    "card": {
+      "id": "v2_convert_01_r2",
+      "category": "转化",
+      "name": "物理余震",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "physicalDamageDealtToChampions",
+        "rate": 0.1,
+        "cap": 0.1,
+        "absoluteCap": 6000
+      }
+    }
+  },
+  {
+    "family": "v2_convert_02",
+    "card": {
+      "id": "v2_convert_02_r2",
+      "category": "转化",
+      "name": "暖流回响",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "totalHeal",
+        "rate": 0.25,
+        "cap": 0.2,
+        "absoluteCap": 7500
+      }
+    }
+  },
+  {
+    "family": "v2_convert_03",
+    "card": {
+      "id": "v2_convert_03_r2",
+      "category": "转化",
+      "name": "魔法尾音",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "magicDamageDealtToChampions",
+        "rate": 0.1,
+        "cap": 0.1,
+        "absoluteCap": 6000
+      }
+    }
+  },
+  {
+    "family": "v2_convert_04",
+    "card": {
+      "id": "v2_convert_04_r2",
+      "category": "转化",
+      "name": "前排工牌",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "totalDamageTaken",
+        "rate": 0.12,
+        "cap": 0.2,
+        "absoluteCap": 8000
+      }
+    }
+  },
+  {
+    "family": "v2_convert_05",
+    "card": {
+      "id": "v2_convert_05_r2",
+      "category": "转化",
+      "name": "钢铁回声",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "damageSelfMitigated",
+        "rate": 0.12,
+        "cap": 0.2,
+        "absoluteCap": 8000
+      }
+    }
+  },
+  {
+    "family": "v2_convert_06",
+    "card": {
+      "id": "v2_convert_06_r2",
+      "category": "转化",
+      "name": "铁布衫",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "physicalDamageTaken",
+        "rate": 0.15,
+        "cap": 0.18,
+        "absoluteCap": 7500
+      }
+    }
+  },
+  {
+    "family": "v2_convert_07",
+    "card": {
+      "id": "v2_convert_07_r2",
+      "category": "转化",
+      "name": "魔法绝缘",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "magicDamageTaken",
+        "rate": 0.15,
+        "cap": 0.18,
+        "absoluteCap": 7500
+      }
+    }
+  },
+  {
+    "family": "v2_convert_08",
+    "card": {
+      "id": "v2_convert_08_r2",
+      "category": "转化",
+      "name": "目标打卡",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "damageDealtToObjectives",
+        "rate": 0.2,
+        "cap": 0.12,
+        "absoluteCap": 6000
+      }
+    }
+  },
+  {
+    "family": "v2_convert_09",
+    "card": {
+      "id": "v2_convert_09_r2",
+      "category": "转化",
+      "name": "拆迁补贴",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "damageDealtToTurrets",
+        "rate": 0.3,
+        "cap": 0.15,
+        "absoluteCap": 6500
+      }
+    }
+  },
+  {
+    "family": "v2_convert_10",
+    "card": {
+      "id": "v2_convert_10_r2",
+      "category": "转化",
+      "name": "零钱罐",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "goldEarned",
+        "rate": 0.2,
+        "cap": 0.12,
+        "absoluteCap": 6000
+      }
+    }
+  },
+  {
+    "family": "v2_tactic_02",
+    "card": {
+      "id": "v2_tactic_02_r2",
+      "category": "战术",
+      "name": "助攻便当",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "boost",
+        "condition": "assistsPaceV4",
+        "rate": 0.08
+      }
+    }
+  },
+  {
+    "family": "v2_tactic_03",
+    "card": {
+      "id": "v2_tactic_03_r2",
+      "category": "战术",
+      "name": "到场证明",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "boost",
+        "condition": "participation75V4",
+        "rate": 0.1
+      }
+    }
+  },
+  {
+    "family": "v2_tactic_04",
+    "card": {
+      "id": "v2_tactic_04_r2",
+      "category": "战术",
+      "name": "热闹参与者",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "boost",
+        "condition": "takedownsPaceV4",
+        "rate": 0.08
+      }
+    }
+  },
+  {
+    "family": "v2_tactic_05",
+    "card": {
+      "id": "v2_tactic_05_r2",
+      "category": "战术",
+      "name": "幕后搭档",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "boost",
+        "condition": "assistStyleV4",
+        "rate": 0.07
+      }
+    }
+  },
+  {
+    "family": "v2_tactic_16",
+    "card": {
+      "id": "v2_tactic_16_r2",
+      "category": "战术",
+      "name": "双响礼花",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "boost",
+        "condition": "doubleKillV4",
+        "rate": 0.08
+      }
+    }
+  },
+  {
+    "family": "v2_tactic_19",
+    "card": {
+      "id": "v2_tactic_19_r2",
+      "category": "战术",
+      "name": "持续输出",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "boost",
+        "condition": "dpm1500V4",
+        "rate": 0.1
+      }
+    }
+  },
+  {
+    "family": "v2_team_05",
+    "card": {
+      "id": "v2_team_05_r2",
+      "category": "协作",
+      "name": "助攻领班",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "boost",
+        "condition": "topAssistV4",
+        "rate": 0.1
+      }
+    }
+  },
+  {
+    "family": "v3_fun_reverse",
+    "card": {
+      "id": "v3_fun_reverse_r2",
+      "category": "趣味",
+      "name": "两极反转",
+      "effect": "将自己的结算伤害数字倒序，直接用于最终排名。",
+      "detail": "伤害互动完成后反转一次，12000变为21；原始战绩保留。",
+      "rule": {
+        "kind": "fun",
+        "variant": "reverseDamage"
+      }
+    }
+  },
+  {
+    "family": "v2_convert_01",
+    "replaces": "v2_convert_01_r2",
+    "card": {
+      "id": "v2_convert_01_r3",
+      "category": "转化",
+      "name": "物理余震",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "physicalDamageDealtToChampions",
+        "rate": 0.1,
+        "cap": 0.1,
+        "absoluteCap": 0
+      }
+    }
+  },
+  {
+    "family": "v2_convert_02",
+    "replaces": "v2_convert_02_r2",
+    "card": {
+      "id": "v2_convert_02_r3",
+      "category": "转化",
+      "name": "暖流回响",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "totalHeal",
+        "rate": 0.25,
+        "cap": 0.2,
+        "absoluteCap": 0
+      }
+    }
+  },
+  {
+    "family": "v2_convert_03",
+    "replaces": "v2_convert_03_r2",
+    "card": {
+      "id": "v2_convert_03_r3",
+      "category": "转化",
+      "name": "魔法尾音",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "magicDamageDealtToChampions",
+        "rate": 0.1,
+        "cap": 0.1,
+        "absoluteCap": 0
+      }
+    }
+  },
+  {
+    "family": "v2_convert_04",
+    "replaces": "v2_convert_04_r2",
+    "card": {
+      "id": "v2_convert_04_r3",
+      "category": "转化",
+      "name": "前排工牌",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "totalDamageTaken",
+        "rate": 0.12,
+        "cap": 0.2,
+        "absoluteCap": 0
+      }
+    }
+  },
+  {
+    "family": "v2_convert_05",
+    "replaces": "v2_convert_05_r2",
+    "card": {
+      "id": "v2_convert_05_r3",
+      "category": "转化",
+      "name": "钢铁回声",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "damageSelfMitigated",
+        "rate": 0.12,
+        "cap": 0.2,
+        "absoluteCap": 0
+      }
+    }
+  },
+  {
+    "family": "v2_convert_06",
+    "replaces": "v2_convert_06_r2",
+    "card": {
+      "id": "v2_convert_06_r3",
+      "category": "转化",
+      "name": "铁布衫",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "physicalDamageTaken",
+        "rate": 0.15,
+        "cap": 0.18,
+        "absoluteCap": 0
+      }
+    }
+  },
+  {
+    "family": "v2_convert_07",
+    "replaces": "v2_convert_07_r2",
+    "card": {
+      "id": "v2_convert_07_r3",
+      "category": "转化",
+      "name": "魔法绝缘",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "magicDamageTaken",
+        "rate": 0.15,
+        "cap": 0.18,
+        "absoluteCap": 0
+      }
+    }
+  },
+  {
+    "family": "v2_convert_08",
+    "replaces": "v2_convert_08_r2",
+    "card": {
+      "id": "v2_convert_08_r3",
+      "category": "转化",
+      "name": "目标打卡",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "damageDealtToObjectives",
+        "rate": 0.2,
+        "cap": 0.12,
+        "absoluteCap": 0
+      }
+    }
+  },
+  {
+    "family": "v2_convert_09",
+    "replaces": "v2_convert_09_r2",
+    "card": {
+      "id": "v2_convert_09_r3",
+      "category": "转化",
+      "name": "拆迁补贴",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "damageDealtToTurrets",
+        "rate": 0.3,
+        "cap": 0.15,
+        "absoluteCap": 0
+      }
+    }
+  },
+  {
+    "family": "v2_convert_10",
+    "replaces": "v2_convert_10_r2",
+    "card": {
+      "id": "v2_convert_10_r3",
+      "category": "转化",
+      "name": "零钱罐",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "goldEarned",
+        "rate": 0.2,
+        "cap": 0.12,
+        "absoluteCap": 0
+      }
+    }
+  },
+  {
+    "family": "v3_team_mercy",
+    "card": {
+      "id": "v3_team_mercy_r2",
+      "category": "协作",
+      "name": "强者的余温",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "interaction",
+        "variant": "mercyUncapped"
+      }
+    }
+  },
+  {
+    "family": "v3_team_pressure",
+    "card": {
+      "id": "v3_team_pressure_r2",
+      "category": "协作",
+      "name": "榜首威压",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "interaction",
+        "variant": "pressureRatio"
+      }
+    }
+  },
+  {
+    "family": "v2_fun_07",
+    "card": {
+      "id": "v2_fun_07_r2",
+      "category": "趣味",
+      "name": "口袋盲盒",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "fun",
+        "variant": "boxRatio"
+      }
+    }
+  },
+  {
+    "family": "v2_convert_01",
+    "replaces": "v2_convert_01_r3",
+    "card": {
+      "id": "v2_convert_01_r4",
+      "category": "转化",
+      "name": "物理余震",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "physicalDamageDealtToChampions",
+        "rate": 0.1,
+        "cap": 0,
+        "absoluteCap": 0
+      }
+    }
+  },
+  {
+    "family": "v2_convert_02",
+    "replaces": "v2_convert_02_r3",
+    "card": {
+      "id": "v2_convert_02_r4",
+      "category": "转化",
+      "name": "暖流回响",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "totalHeal",
+        "rate": 0.25,
+        "cap": 0,
+        "absoluteCap": 0
+      }
+    }
+  },
+  {
+    "family": "v2_convert_03",
+    "replaces": "v2_convert_03_r3",
+    "card": {
+      "id": "v2_convert_03_r4",
+      "category": "转化",
+      "name": "魔法尾音",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "magicDamageDealtToChampions",
+        "rate": 0.1,
+        "cap": 0,
+        "absoluteCap": 0
+      }
+    }
+  },
+  {
+    "family": "v2_convert_04",
+    "replaces": "v2_convert_04_r3",
+    "card": {
+      "id": "v2_convert_04_r4",
+      "category": "转化",
+      "name": "前排工牌",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "totalDamageTaken",
+        "rate": 0.12,
+        "cap": 0,
+        "absoluteCap": 0
+      }
+    }
+  },
+  {
+    "family": "v2_convert_05",
+    "replaces": "v2_convert_05_r3",
+    "card": {
+      "id": "v2_convert_05_r4",
+      "category": "转化",
+      "name": "钢铁回声",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "damageSelfMitigated",
+        "rate": 0.12,
+        "cap": 0,
+        "absoluteCap": 0
+      }
+    }
+  },
+  {
+    "family": "v2_convert_06",
+    "replaces": "v2_convert_06_r3",
+    "card": {
+      "id": "v2_convert_06_r4",
+      "category": "转化",
+      "name": "铁布衫",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "physicalDamageTaken",
+        "rate": 0.15,
+        "cap": 0,
+        "absoluteCap": 0
+      }
+    }
+  },
+  {
+    "family": "v2_convert_07",
+    "replaces": "v2_convert_07_r3",
+    "card": {
+      "id": "v2_convert_07_r4",
+      "category": "转化",
+      "name": "魔法绝缘",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "magicDamageTaken",
+        "rate": 0.15,
+        "cap": 0,
+        "absoluteCap": 0
+      }
+    }
+  },
+  {
+    "family": "v2_convert_08",
+    "replaces": "v2_convert_08_r3",
+    "card": {
+      "id": "v2_convert_08_r4",
+      "category": "转化",
+      "name": "目标打卡",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "damageDealtToObjectives",
+        "rate": 0.2,
+        "cap": 0,
+        "absoluteCap": 0
+      }
+    }
+  },
+  {
+    "family": "v2_convert_09",
+    "replaces": "v2_convert_09_r3",
+    "card": {
+      "id": "v2_convert_09_r4",
+      "category": "转化",
+      "name": "拆迁补贴",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "damageDealtToTurrets",
+        "rate": 0.3,
+        "cap": 0,
+        "absoluteCap": 0
+      }
+    }
+  },
+  {
+    "family": "v2_convert_10",
+    "replaces": "v2_convert_10_r3",
+    "card": {
+      "id": "v2_convert_10_r4",
+      "category": "转化",
+      "name": "零钱罐",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "goldEarned",
+        "rate": 0.2,
+        "cap": 0,
+        "absoluteCap": 0
+      }
+    }
+  },
+  {
+    "family": "v2_fun_07",
+    "card": {
+      "id": "v2_fun_07_r3",
+      "category": "趣味",
+      "name": "口袋盲盒",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "fun",
+        "variant": "boxUncapped"
+      }
+    },
+    "replaces": "v2_fun_07_r2"
+  },
+  {
+    "family": "v2_fun_08",
+    "card": {
+      "id": "v2_fun_08_r2",
+      "category": "趣味",
+      "name": "凑个整吧",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "fun",
+        "variant": "roundUncapped"
+      }
+    }
+  },
+  {
+    "family": "v2_convert_01",
+    "replaces": "v2_convert_01_r4",
+    "card": {
+      "id": "v2_convert_01_buff_v9",
+      "category": "转化",
+      "name": "物理余震",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "physicalDamageDealtToChampions",
+        "rate": 0.15,
+        "cap": 0,
+        "absoluteCap": 0
+      }
+    }
+  },
+  {
+    "family": "v2_convert_02",
+    "replaces": "v2_convert_02_r4",
+    "card": {
+      "id": "v2_convert_02_buff_v9",
+      "category": "转化",
+      "name": "暖流回响",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "totalHeal",
+        "rate": 0.32,
+        "cap": 0,
+        "absoluteCap": 0
+      }
+    }
+  },
+  {
+    "family": "v2_convert_03",
+    "replaces": "v2_convert_03_r4",
+    "card": {
+      "id": "v2_convert_03_buff_v9",
+      "category": "转化",
+      "name": "魔法尾音",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "magicDamageDealtToChampions",
+        "rate": 0.19,
+        "cap": 0,
+        "absoluteCap": 0
+      }
+    }
+  },
+  {
+    "family": "v2_convert_04",
+    "replaces": "v2_convert_04_r4",
+    "card": {
+      "id": "v2_convert_04_buff_v9",
+      "category": "转化",
+      "name": "前排工牌",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "totalDamageTaken",
+        "rate": 0.21,
+        "cap": 0,
+        "absoluteCap": 0
+      }
+    }
+  },
+  {
+    "family": "v2_convert_05",
+    "replaces": "v2_convert_05_r4",
+    "card": {
+      "id": "v2_convert_05_buff_v9",
+      "category": "转化",
+      "name": "钢铁回声",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "damageSelfMitigated",
+        "rate": 0.21,
+        "cap": 0,
+        "absoluteCap": 0
+      }
+    }
+  },
+  {
+    "family": "v2_convert_06",
+    "replaces": "v2_convert_06_r4",
+    "card": {
+      "id": "v2_convert_06_buff_v9",
+      "category": "转化",
+      "name": "铁布衫",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "physicalDamageTaken",
+        "rate": 0.21,
+        "cap": 0,
+        "absoluteCap": 0
+      }
+    }
+  },
+  {
+    "family": "v2_convert_07",
+    "replaces": "v2_convert_07_r4",
+    "card": {
+      "id": "v2_convert_07_buff_v9",
+      "category": "转化",
+      "name": "魔法绝缘",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "magicDamageTaken",
+        "rate": 0.21,
+        "cap": 0,
+        "absoluteCap": 0
+      }
+    }
+  },
+  {
+    "family": "v2_convert_08",
+    "replaces": "v2_convert_08_r4",
+    "card": {
+      "id": "v2_convert_08_buff_v9",
+      "category": "转化",
+      "name": "目标打卡",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "damageDealtToObjectives",
+        "rate": 0.25,
+        "cap": 0,
+        "absoluteCap": 0
+      }
+    }
+  },
+  {
+    "family": "v2_convert_09",
+    "replaces": "v2_convert_09_r4",
+    "card": {
+      "id": "v2_convert_09_buff_v9",
+      "category": "转化",
+      "name": "拆迁补贴",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "damageDealtToTurrets",
+        "rate": 0.35,
+        "cap": 0,
+        "absoluteCap": 0
+      }
+    }
+  },
+  {
+    "family": "v2_convert_10",
+    "replaces": "v2_convert_10_r4",
+    "card": {
+      "id": "v2_convert_10_buff_v9",
+      "category": "转化",
+      "name": "零钱罐",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "goldEarned",
+        "rate": 0.3,
+        "cap": 0,
+        "absoluteCap": 0
+      }
+    }
+  },
+  {
+    "family": "v2_tactic_01",
+    "replaces": "v2_tactic_01",
+    "card": {
+      "id": "v2_tactic_01_buff_v9",
+      "category": "战术",
+      "name": "稳定发挥",
+      "effect": "本局结算，伤害加6%。",
+      "detail": "仅增加自己的结算伤害。",
+      "rule": {
+        "kind": "boost",
+        "condition": "always",
+        "rate": 0.09
+      }
+    }
+  },
+  {
+    "family": "v2_tactic_02",
+    "replaces": "v2_tactic_02_r2",
+    "card": {
+      "id": "v2_tactic_02_buff_v9",
+      "category": "战术",
+      "name": "助攻便当",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "boost",
+        "condition": "assistsPaceV4",
+        "rate": 0.09
+      }
+    }
+  },
+  {
+    "family": "v2_tactic_03",
+    "replaces": "v2_tactic_03_r2",
+    "card": {
+      "id": "v2_tactic_03_buff_v9",
+      "category": "战术",
+      "name": "到场证明",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "boost",
+        "condition": "participation75V4",
+        "rate": 0.11
+      }
+    }
+  },
+  {
+    "family": "v2_tactic_04",
+    "replaces": "v2_tactic_04_r2",
+    "card": {
+      "id": "v2_tactic_04_buff_v9",
+      "category": "战术",
+      "name": "热闹参与者",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "boost",
+        "condition": "takedownsPaceV4",
+        "rate": 0.1
+      }
+    }
+  },
+  {
+    "family": "v2_tactic_05",
+    "replaces": "v2_tactic_05_r2",
+    "card": {
+      "id": "v2_tactic_05_buff_v9",
+      "category": "战术",
+      "name": "幕后搭档",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "boost",
+        "condition": "assistStyleV4",
+        "rate": 0.08
+      }
+    }
+  },
+  {
+    "family": "v2_tactic_07",
+    "replaces": "v2_tactic_07",
+    "card": {
+      "id": "v2_tactic_07_buff_v9",
+      "category": "战术",
+      "name": "装备到位",
+      "effect": "已花金币≥获得金币的85%，伤害加8%。",
+      "detail": "仅增加自己的结算伤害。",
+      "rule": {
+        "kind": "boost",
+        "condition": "spent85",
+        "rate": 0.11
+      }
+    }
+  },
+  {
+    "family": "v2_tactic_09",
+    "replaces": "v2_tactic_09",
+    "card": {
+      "id": "v2_tactic_09_buff_v9",
+      "category": "战术",
+      "name": "推塔合伙人",
+      "effect": "参与推塔≥1次，伤害加10%。",
+      "detail": "仅增加自己的结算伤害。",
+      "rule": {
+        "kind": "boost",
+        "condition": "tower",
+        "rate": 0.12
+      }
+    }
+  },
+  {
+    "family": "v2_tactic_10",
+    "replaces": "v2_tactic_10",
+    "card": {
+      "id": "v2_tactic_10_buff_v9",
+      "category": "战术",
+      "name": "扛住了",
+      "effect": "承受伤害≥原始伤害，伤害加8%。",
+      "detail": "仅增加自己的结算伤害。",
+      "rule": {
+        "kind": "boost",
+        "condition": "frontline",
+        "rate": 0.11
+      }
+    }
+  },
+  {
+    "family": "v2_tactic_11",
+    "replaces": "v2_tactic_11",
+    "card": {
+      "id": "v2_tactic_11_buff_v9",
+      "category": "战术",
+      "name": "减压阀",
+      "effect": "缓和伤害≥承受伤害的60%（承伤需大于0），伤害加10%。",
+      "detail": "仅增加自己的结算伤害。",
+      "rule": {
+        "kind": "boost",
+        "condition": "mitigation60",
+        "rate": 0.12
+      }
+    }
+  },
+  {
+    "family": "v2_tactic_12",
+    "replaces": "v2_tactic_12",
+    "card": {
+      "id": "v2_tactic_12_buff_v9",
+      "category": "战术",
+      "name": "后援到场",
+      "effect": "总治疗量≥原始伤害的30%，伤害加10%。",
+      "detail": "仅增加自己的结算伤害。",
+      "rule": {
+        "kind": "boost",
+        "condition": "support30",
+        "rate": 0.12
+      }
+    }
+  },
+  {
+    "family": "v2_tactic_14",
+    "replaces": "v2_tactic_14",
+    "card": {
+      "id": "v2_tactic_14_buff_v9",
+      "category": "战术",
+      "name": "专注一招",
+      "effect": "某一种对英雄伤害占比≥70%，伤害加8%。",
+      "detail": "仅增加自己的结算伤害。",
+      "rule": {
+        "kind": "boost",
+        "condition": "oneType70",
+        "rate": 0.11
+      }
+    }
+  },
+  {
+    "family": "v2_tactic_15",
+    "replaces": "v2_tactic_15",
+    "card": {
+      "id": "v2_tactic_15_buff_v9",
+      "category": "战术",
+      "name": "站稳再打",
+      "effect": "最长存活≥180秒，且参团率≥40%，伤害加8%。",
+      "detail": "仅增加自己的结算伤害。",
+      "rule": {
+        "kind": "boost",
+        "condition": "alive180",
+        "rate": 0.09
+      }
+    }
+  },
+  {
+    "family": "v2_tactic_16",
+    "replaces": "v2_tactic_16_r2",
+    "card": {
+      "id": "v2_tactic_16_buff_v9",
+      "category": "战术",
+      "name": "双响礼花",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "boost",
+        "condition": "doubleKillV4",
+        "rate": 0.09
+      }
+    }
+  },
+  {
+    "family": "v2_tactic_17",
+    "replaces": "v2_tactic_17",
+    "card": {
+      "id": "v2_tactic_17_buff_v9",
+      "category": "战术",
+      "name": "连贯节奏",
+      "effect": "最高连续击杀≥3，伤害加10%。",
+      "detail": "仅增加自己的结算伤害。",
+      "rule": {
+        "kind": "boost",
+        "condition": "spree3",
+        "rate": 0.13
+      }
+    }
+  },
+  {
+    "family": "v2_tactic_18",
+    "replaces": "v2_tactic_18",
+    "card": {
+      "id": "v2_tactic_18_buff_v9",
+      "category": "战术",
+      "name": "熟练上岗",
+      "effect": "结束时等级≥16，伤害加8%。",
+      "detail": "仅增加自己的结算伤害。",
+      "rule": {
+        "kind": "boost",
+        "condition": "level16",
+        "rate": 0.1
+      }
+    }
+  },
+  {
+    "family": "v2_tactic_19",
+    "replaces": "v2_tactic_19_r2",
+    "card": {
+      "id": "v2_tactic_19_buff_v9",
+      "category": "战术",
+      "name": "持续输出",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "boost",
+        "condition": "dpm1500V4",
+        "rate": 0.12
+      }
+    }
+  },
+  {
+    "family": "v2_team_01",
+    "replaces": "v2_team_01",
+    "card": {
+      "id": "v2_team_01_buff_v9",
+      "category": "协作",
+      "name": "势均力敌",
+      "effect": "双方全队总伤害较低一方达到较高一方的90%，伤害加10%。",
+      "detail": "仅增加自己的结算伤害。",
+      "rule": {
+        "kind": "boost",
+        "condition": "closeGame",
+        "rate": 0.12
+      }
+    }
+  },
+  {
+    "family": "v2_team_02",
+    "replaces": "v2_team_02",
+    "card": {
+      "id": "v2_team_02_buff_v9",
+      "category": "协作",
+      "name": "一起上桌",
+      "effect": "全队总助攻≥总击杀的1.5倍（击杀需大于0），伤害加10%。",
+      "detail": "仅增加自己的结算伤害。",
+      "rule": {
+        "kind": "boost",
+        "condition": "teamAssist",
+        "rate": 0.11
+      }
+    }
+  },
+  {
+    "family": "v2_team_04",
+    "replaces": "v2_team_04",
+    "card": {
+      "id": "v2_team_04_buff_v9",
+      "category": "协作",
+      "name": "接力输出",
+      "effect": "本方至少3人各占全队原始伤害≥15%，伤害加8%。",
+      "detail": "仅增加自己的结算伤害。",
+      "rule": {
+        "kind": "boost",
+        "condition": "balancedTeam",
+        "rate": 0.1
+      }
+    }
+  },
+  {
+    "family": "v2_team_05",
+    "replaces": "v2_team_05_r2",
+    "card": {
+      "id": "v2_team_05_buff_v9",
+      "category": "协作",
+      "name": "助攻领班",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "boost",
+        "condition": "topAssistV4",
+        "rate": 0.11
+      }
+    }
+  },
+  {
+    "family": "v2_team_06",
+    "replaces": "v2_team_06",
+    "card": {
+      "id": "v2_team_06_buff_v9",
+      "category": "协作",
+      "name": "控场搭档",
+      "effect": "控制时间为本方前二且≥15秒（并列均触发），伤害加10%。",
+      "detail": "仅增加自己的结算伤害。",
+      "rule": {
+        "kind": "boost",
+        "condition": "topTwoCc",
+        "rate": 0.11
+      }
+    }
+  },
+  {
+    "family": "v2_team_08",
+    "replaces": "v2_team_08",
+    "card": {
+      "id": "v2_team_08_buff_v9",
+      "category": "协作",
+      "name": "节奏跟上",
+      "effect": "参团率≥本方平均，且≥40%，伤害加10%。",
+      "detail": "仅增加自己的结算伤害。",
+      "rule": {
+        "kind": "boost",
+        "condition": "participationAbove",
+        "rate": 0.13
+      }
+    }
+  },
+  {
+    "family": "v2_team_09",
+    "replaces": "v2_team_09",
+    "card": {
+      "id": "v2_team_09_buff_v9",
+      "category": "协作",
+      "name": "守望相助",
+      "effect": "总治疗量为本方最高且≥3000（并列均触发），伤害加10%。",
+      "detail": "仅增加自己的结算伤害。",
+      "rule": {
+        "kind": "boost",
+        "condition": "topSupport",
+        "rate": 0.12
+      }
+    }
+  },
+  {
+    "family": "v2_team_10",
+    "replaces": "v2_team_10",
+    "card": {
+      "id": "v2_team_10_buff_v9",
+      "category": "协作",
+      "name": "同频出击",
+      "effect": "至少2位同队房间成员，且他们各自参团率均≥50%，伤害加10%。",
+      "detail": "仅增加自己的结算伤害。",
+      "rule": {
+        "kind": "boost",
+        "condition": "roomParticipation",
+        "rate": 0.13
+      }
+    }
+  },
+  {
+    "family": "v2_fun_07",
+    "replaces": "v2_fun_07_r3",
+    "card": {
+      "id": "v2_fun_07_buff_v9",
+      "category": "趣味",
+      "name": "口袋盲盒",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "fun",
+        "variant": "boxBuffed"
+      }
+    }
+  },
+  {
+    "family": "v2_fun_10",
+    "replaces": "v2_fun_10",
+    "card": {
+      "id": "v2_fun_10_buff_v9",
+      "category": "趣味",
+      "name": "开场签文",
+      "effect": "随机抽到小吉、中吉、大吉，分别加3%、6%、9%。",
+      "detail": "随机结果在结算时固定，重复查看不会重抽。",
+      "rule": {
+        "kind": "fun",
+        "variant": "fortuneBuffed"
+      }
+    }
+  },
+  {
+    "family": "v2_convert_08",
+    "replaces": "v2_convert_08_buff_v9",
+    "enabled": false,
+    "card": {
+      "id": "v2_convert_08_retired_v10",
+      "category": "转化",
+      "name": "目标打卡",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "conversion",
+        "metric": "damageDealtToObjectives",
+        "rate": 0.25,
+        "cap": 0,
+        "absoluteCap": 0
+      }
+    }
+  }
+]

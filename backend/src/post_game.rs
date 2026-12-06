@@ -1,0 +1,177 @@
+//! Effects on agreed post-match penalties/rewards, after all damage is final.
+use crate::{
+    hex_rules::Rule,
+    matches::MatchReport,
+    settlement::{Entrant, ResultRow},
+};
+use serde::Serialize;
+
+#[derive(Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Outcome {
+    pub extra_penalty: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reward_access: Option<&'static str>,
+    pub notes: Vec<String>,
+}
+
+fn note(row: &mut ResultRow, message: String) {
+    row.post_game
+        .get_or_insert_with(Outcome::default)
+        .notes
+        .push(message);
+}
+
+// Gregorian civil date from UTC milliseconds, explicitly fixed to Asia/Shanghai.
+pub(crate) fn start_date(timestamp: i64) -> (i64, i64, i64) {
+    let days = timestamp
+        .div_euclid(1000)
+        .saturating_add(8 * 3600)
+        .div_euclid(86400);
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let mut year = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = mp + if mp < 10 { 3 } else { -9 };
+    year += i64::from(month <= 2);
+    (year, month, day)
+}
+
+pub(crate) fn apply(report: &MatchReport, entrants: &[Entrant<'_>], rows: &mut [ResultRow]) {
+    if report.game_duration < 300 {
+        return;
+    }
+    for variant in ["duel", "dateTail"] {
+        let holders: Vec<_> = rows.iter().enumerate().filter_map(|(i,r)|
+            matches!(r.card.as_ref().and_then(|c|c.rule.as_ref()), Some(Rule::PostGame{variant:v}) if v==variant).then_some(i)).collect();
+        if holders.len() > 1 {
+            for i in holders {
+                note(
+                    &mut rows[i],
+                    "本局出现重复的全房唯一牌，未执行赛后互动。".into(),
+                );
+            }
+            continue;
+        }
+        let Some(&holder) = holders.first() else {
+            continue;
+        };
+        let team = entrants[holder].player.team_id;
+        let members: Vec<_> = entrants
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| (e.player.team_id == team).then_some(i))
+            .collect();
+        if members.len() < 2 {
+            note(
+                &mut rows[holder],
+                "本局不足两位同队房间成员，赛后互动未生效。".into(),
+            );
+            continue;
+        }
+        let minimum = members
+            .iter()
+            .map(|&i| rows[i].adjusted_damage)
+            .min()
+            .unwrap();
+        if variant == "duel" {
+            let target = entrants[holder]
+                .hand
+                .and_then(|h| h.target_user_id)
+                .and_then(|id| {
+                    members
+                        .iter()
+                        .copied()
+                        .find(|&i| i != holder && entrants[i].user_id == id)
+                });
+            let Some(target) = target else {
+                note(
+                    &mut rows[holder],
+                    "擂台邀约：没有有效的赛前指定对手，或对手未同队参赛，本局不加罚。".into(),
+                );
+                continue;
+            };
+            let (a, b) = (rows[holder].adjusted_damage, rows[target].adjusted_damage);
+            let comparison = format!(
+                "擂台邀约：{} {a} 对比 {} {b}",
+                rows[holder].nickname, rows[target].nickname
+            );
+            if a == b {
+                note(&mut rows[holder], format!("{comparison}，平局，不加罚。"));
+                note(&mut rows[target], format!("{comparison}，平局，不加罚。"));
+                continue;
+            }
+            let loser = if a < b { holder } else { target };
+            let text = format!(
+                "{comparison}，{}承担一次约定的额外惩罚。",
+                rows[loser].nickname
+            );
+            note(&mut rows[holder], text.clone());
+            note(&mut rows[target], text);
+            rows[loser].post_game.as_mut().unwrap().extra_penalty = true;
+            if rows[loser].adjusted_damage == minimum {
+                rows[loser].post_game.as_mut().unwrap().reward_access = Some("restored");
+                note(
+                    &mut rows[loser],
+                    "败者同时为本局最低，可参与赛后奖励；基础惩罚与额外惩罚仍照常承担。".into(),
+                );
+            }
+        } else {
+            let (year, month, day) = start_date(report.started_at);
+            let digit = day % 10;
+            let affected: Vec<_> = members
+                .iter()
+                .copied()
+                .filter(|&i| {
+                    rows[i].adjusted_damage > minimum && rows[i].adjusted_damage % 10 == digit
+                })
+                .collect();
+            let protected: Vec<_> = members
+                .iter()
+                .copied()
+                .filter(|&i| {
+                    rows[i].adjusted_damage == minimum && rows[i].adjusted_damage % 10 == digit
+                })
+                .collect();
+            let names = affected
+                .iter()
+                .map(|&i| rows[i].nickname.clone())
+                .collect::<Vec<_>>()
+                .join("、");
+            note(
+                &mut rows[holder],
+                format!(
+                    "尾数通缉：北京时间开局日期 {year}-{month:02}-{day:02}，目标尾数 {digit}；{}。",
+                    if affected.is_empty() {
+                        "无人失去奖励资格".to_owned()
+                    } else {
+                        format!("{names}失去本局奖励资格")
+                    }
+                ),
+            );
+            for i in affected {
+                rows[i]
+                    .post_game
+                    .get_or_insert_with(Outcome::default)
+                    .reward_access = Some("blocked");
+                let damage = rows[i].adjusted_damage;
+                note(
+                    &mut rows[i],
+                    format!(
+                        "尾数通缉：最终伤害 {damage} 的尾数为 {digit}，失去本局奖励资格；伤害分数不变。"
+                    ),
+                );
+            }
+            for i in protected {
+                note(
+                    &mut rows[i],
+                    "尾数通缉：尾数命中，但本局伤害最低，奖励资格不受此牌剥夺。".into(),
+                );
+            }
+        }
+    }
+}

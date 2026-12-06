@@ -7,7 +7,7 @@ use rand::{
 use serde::Deserialize;
 
 use crate::{
-    draft::{CARDS, DraftError, LockedHand, simulation_hands},
+    draft::{Card, DraftError, LockedHand, simulation_hands},
     history::GameKey,
     matches::{
         DAMAGE, MatchReport, MemberSnapshot, Player, SIMULATION_PLATFORM, attach_room_game,
@@ -67,6 +67,15 @@ impl Store {
                 puuid: format!("sim-user-{id}"),
             })
             .collect();
+        let active_cards: Vec<String> = sqlx::query_scalar(
+            "SELECT body FROM hex_catalog WHERE current=1 AND enabled=1 ORDER BY id",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut unique: std::collections::HashSet<String> = hands
+            .iter()
+            .filter_map(|h| h.card().ok()?.unique_key().map(str::to_owned))
+            .collect();
         for index in 1..=request.teammates {
             let user_id = -(index as i64);
             let nickname = format!("模拟队友 {index}");
@@ -76,15 +85,30 @@ impl Store {
                 nickname,
                 puuid: format!("sim-bot-{index}"),
             });
-            let card = CARDS
+            let candidates: Vec<_> = active_cards
+                .iter()
+                .filter(|body| {
+                    serde_json::from_str::<Card>(body).is_ok_and(|c| {
+                        !c.requires_target()
+                            && c.unique_key().is_none_or(|key| !unique.contains(key))
+                    })
+                })
+                .collect();
+            let body = candidates
                 .choose(&mut rand::rng())
                 .expect("nonempty card catalog");
+            let card: Card =
+                serde_json::from_str(body).map_err(|e| sqlx::Error::Decode(Box::new(e)))?;
+            if let Some(key) = card.unique_key() {
+                unique.insert(key.to_owned());
+            }
             hands.push(LockedHand {
                 user_id,
                 card_id: card.id.clone(),
                 automatic: true,
                 target_user_id: None,
                 puuid_at_deal: None,
+                card_json: Some(body.to_string()),
             });
         }
         let previous: BTreeMap<String, i64> = sqlx::query_as::<_, (String, i64)>(

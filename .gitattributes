@@ -1,0 +1,3 @@
+# SQLx hashes migration bytes. Preserve existing CRLF/LF exactly across machines.
+backend/migrations/*.sql -text whitespace=cr-at-eol
+transfer/*.hexbackup binary

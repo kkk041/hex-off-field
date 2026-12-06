@@ -1,0 +1,60 @@
+const numbers = new Intl.NumberFormat('zh-CN')
+const fmt = value => Number.isFinite(value) ? numbers.format(value) : '未提供'
+const percent = value => Number.isFinite(value) ? `${(value * 100).toFixed(1)}%` : '未提供'
+const statNames = { doubleKills: '双杀次数', kills: '击杀', deaths: '死亡', assists: '助攻', totalHeal: '总治疗量', totalHealsOnTeammates: '队友治疗量', totalDamageShieldedOnTeammates: '队友护盾量', totalDamageTaken: '承受伤害', damageSelfMitigated: '缓和伤害', timeCCingOthers: '控制敌人时间（秒）', goldEarned: '获得金币', goldSpent: '已花金币', turretKills: '推塔次数', longestTimeSpentLiving: '最长存活（秒）', largestMultiKill: '最大多杀', largestKillingSpree: '最高连续击杀', champLevel: '结束等级', physicalDamageDealtToChampions: '对英雄物理伤害', magicDamageDealtToChampions: '对英雄魔法伤害', trueDamageDealtToChampions: '对英雄真实伤害', damageDealtToObjectives: '对目标伤害', damageDealtToTurrets: '推塔伤害', physicalDamageTaken: '承受物理伤害', magicDamageTaken: '承受魔法伤害' }
+
+export function calculationFacts(result, game) {
+  const player = game.players.find(p => p.participantId === result.participantId)
+  if (!player) return []
+  const team = game.players.filter(p => p.teamId === player.teamId)
+  const stat = (p, key) => p.stats?.[key] ?? (key === 'magicDamageTaken' ? p.stats?.magicalDamageTaken : undefined)
+  const sum = key => team.every(p => Number.isFinite(stat(p, key))) ? team.reduce((n, p) => n + stat(p, key), 0) : null
+  const teamKills = sum('kills')
+  const participation = p => Number.isFinite(teamKills) && Number.isFinite(stat(p, 'kills')) && Number.isFinite(stat(p, 'assists')) ? teamKills > 0 ? (stat(p, 'kills') + stat(p, 'assists')) / teamKills : 0 : null
+  const all = team.map(participation)
+  const ownShare = sum('totalDamageDealtToChampions') > 0 ? result.originalDamage / sum('totalDamageDealtToChampions') : null
+  const rule = result.appliedCard?.rule ?? result.card?.rule
+  if (rule?.kind === 'fun' && rule.variant === 'underdog') return [['牌效', '固定增加8,000伤害'], ['计算方式', `${fmt(result.originalDamage)} + 8,000 = ${fmt(result.originalDamage + 8000)}`], ['选择限制', '全房唯一，普通候选与刷新候选共同去重'], ['作者寄语', '希望选择此海克斯的人心里有数']]
+  if (rule?.kind === 'milestone' && rule.variant === 'warGod') return [['击杀次数', fmt(stat(player, 'kills'))], ['每次击杀加成', '原始伤害的1%'], ['加成上限', '无上限'], ['计算方式', '原始伤害 × 击杀次数 ÷ 100，加分向下取整']]
+  if (rule?.variant === 'reverseDamage') return [['反转时机', '伤害互动全部完成后，数字倒序一次'], ['数字示例', '123456→654321；12000→21'], ['最终排名', '使用反转后的数值'], ['增伤上限', '不受常规15%上限限制']]
+  if (rule?.kind === 'interaction' && ['selfDestruct', 'diveBomb'].includes(rule.variant)) return [['影响范围', '实际同队参赛的房间成员'], ['扣分基数', '每个人自己的原始伤害'], ['随机比例', '5%～10%的整数，每人独立抽取'], ['自己的比例', rule.variant === 'diveBomb' ? '固定10%，不会额外再扣一轮随机比例' : '独立抽取5%～10%'], ['叠加方式', '多张牌的扣分按原伤相加，不逐次乘算'], ['随机结果', '按本局固定，目标和实际扣分见好友互动明细']]
+  if (rule?.kind === 'postGame') return [['比较口径', '所有伤害牌效完成后的最终结算伤害'], ['牌效类型', '赛后互动，不改变伤害分数'], ['参与范围', '实际同队参赛的房间成员'], ['唯一限制', '全房只出现一份，包含刷新候选牌'], ['约定说明', '惩罚内容与赛后奖励由房间自行约定']]
+  if (rule?.kind === 'milestone') {
+    const verified = team.length === 5 && team.every(p => stat(p, 'hexTimelineVerified') === 1 && Number.isFinite(stat(p, 'hexDamageLeaderKills')))
+    const count = stat(player, 'hexDamageLeaderKills')
+    const peers = team.filter(p => p.participantId !== player.participantId)
+    return [['击杀敌方伤害王次数', verified ? fmt(count) : '时间线不足，未判成功'],
+      ['其他队友最高次数', verified ? fmt(Math.max(...peers.map(p => stat(p, 'hexDamageLeaderKills')))) : '未提供'],
+      ['斩帅判定', '至少2次且独占本方最多；敌方伤害王并列时合并计算'],
+      ['水晶最后一击', stat(player, 'nexusKills') === 1 ? '客户端记录归属本人' : stat(player, 'nexusKills') === 0 ? '不归属本人' : '缺少记录，未判成功'],
+      ['奖励规则', '成功一项：原伤×6%；成功两项：原伤×15%；不累加成21%']]
+  }
+  if (rule?.kind === 'conversion') {
+    const facts = [[statNames[rule.metric] ?? rule.metric, fmt(stat(player, rule.metric))], ['转换系数', percent(rule.rate)]]
+    if (rule.cap > 0) facts.push(['比例封顶', `${fmt(result.originalDamage)} × ${percent(rule.cap)}`])
+    if (rule.absoluteCap > 0) facts.push(['点数封顶', fmt(rule.absoluteCap)])
+    facts.push(['实际取值', rule.cap > 0 ? rule.absoluteCap > 0 ? '转换值、比例上限、点数上限取最小值，并向下取整' : '转换值与原伤比例上限取最小值，并向下取整' : '转换来源 × 转换系数，全额加分并向下取整，无额外封顶'])
+    return facts
+  }
+  if (rule?.kind === 'interaction' && rule.variant === 'mercyUncapped') return [['赠伤比例', '持牌者原始伤害的8%，点数向下取整'], ['目标', '按原始伤害确定同队房间成员中的最低者'], ['并列处理', '并列最低平分，整数余数按对局位置分配'], ['上限', '无固定点数上限，也无受赠比例上限'], ['多人持有', '每位持牌者各赠8%，受赠伤害相加'], ['总分', '赠出多少本人扣多少，不连锁重排']]
+  const condition = rule?.condition ?? ''
+  let keys = ['kills', 'assists']
+  const fields = { cc30: ['timeCCingOthers'], spent85: ['goldSpent', 'goldEarned'], tower: ['turretKills'], frontline: ['totalDamageTaken'], mitigation60: ['damageSelfMitigated', 'totalDamageTaken'], support30: ['totalHeal'], threeTypes: ['physicalDamageDealtToChampions', 'magicDamageDealtToChampions', 'trueDamageDealtToChampions'], oneType70: ['physicalDamageDealtToChampions', 'magicDamageDealtToChampions', 'trueDamageDealtToChampions'], alive180: ['longestTimeSpentLiving', 'kills', 'assists'], doubleKill: ['largestMultiKill'], spree3: ['largestKillingSpree'], level16: ['champLevel'], deathsBelowAverage: ['deaths', 'kills', 'assists'], topAssist: ['assists'], topTwoCc: ['timeCCingOthers'], topSupport: ['totalHeal'], always: [] }
+  if (condition in fields) keys = fields[condition]
+  if (condition === 'doubleKillV4') keys = ['doubleKills', 'largestMultiKill', 'kills', 'assists']
+  const facts = keys.map(key => [statNames[key], fmt(stat(player, key))])
+  if (/participation|alive180|deathsBelowAverage|lowDamage|roomParticipation|assistsPaceV4|takedownsPaceV4|assistStyleV4|doubleKillV4|topAssistV4/.test(condition)) {
+    facts.push(['本方总击杀', fmt(teamKills)], ['本人参团率', percent(participation(player))], ['本方平均参团率', all.length && all.every(Number.isFinite) ? percent(all.reduce((a, b) => a + b, 0) / all.length) : '未提供'], ['参团率算法', '（本人击杀＋助攻）÷本方总击杀；全队0击杀时记0'])
+  }
+  if (/shareBand|balancedTeam|closeGame|lowDamage|dpm1500V4/.test(condition) || rule?.kind === 'interaction') facts.push(['本方原始总伤害', fmt(sum('totalDamageDealtToChampions'))], ['本人原伤占比', percent(ownShare)])
+  if (condition === 'deathsBelowAverage') facts.push(['本方平均死亡次数', Number.isFinite(sum('deaths')) ? (sum('deaths') / team.length).toFixed(1) : '未提供'])
+  if (condition === 'teamAssist') facts.push(['本方总助攻', fmt(sum('assists'))], ['本方总击杀', fmt(teamKills)])
+  if (condition === 'dpm1000' || condition === 'dpm1500V4') facts.push(['对局时长', `${game.duration} 秒`], ['每分钟伤害', fmt(Math.floor(result.originalDamage * 60 / game.duration))])
+  if (/assistsPaceV4|takedownsPaceV4/.test(condition)) {
+    const count = condition === 'assistsPaceV4' ? stat(player, 'assists') : stat(player, 'kills') + stat(player, 'assists')
+    facts.push(['对局时长', `${game.duration} 秒`], ['每分钟次数', Number.isFinite(count) && game.duration > 0 ? (count * 60 / game.duration).toFixed(2) : '未提供'])
+  }
+  if (condition === 'win') facts.push(['本局结果', player.win === true ? '胜利' : player.win === false ? '失败' : '未提供'])
+  if (Number.isFinite(rule?.rate)) facts.push(['触发后的加成比例', percent(rule.rate)])
+  return facts
+}

@@ -1,0 +1,50 @@
+name: hex-off-field
+services:
+  backend:
+    build:
+      context: ..
+      dockerfile: deploy/backend.Dockerfile
+    restart: unless-stopped
+    environment:
+      ROOM_WEB_SECURE_COOKIE: "1"
+      ROOM_WEB_PUBLIC_ORIGIN: https://${SITE_DOMAIN:?Set SITE_DOMAIN in deploy/.env}
+      ROOM_WEB_REGISTRATION_CODE: ${REGISTRATION_CODE:?Set a strong invitation code}
+      ROOM_WEB_TRUST_PROXY: "1"
+    volumes:
+      - ./data:/app/data
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,noexec,nosuid
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 1g
+    cpus: 1.5
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}
+  web:
+    build:
+      context: ..
+      dockerfile: deploy/web.Dockerfile
+      args:
+        VITE_ICP_NUMBER: ${ICP_NUMBER:-}
+    restart: unless-stopped
+    depends_on: [backend]
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN:?Set SITE_DOMAIN}
+      ACME_EMAIL: ${ACME_EMAIL:?Set ACME_EMAIL}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    read_only: true
+    tmpfs:
+      - /tmp:size=32m,noexec,nosuid
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}
+volumes:
+  caddy_data:
+  caddy_config:

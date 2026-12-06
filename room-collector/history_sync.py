@@ -1,5 +1,6 @@
 """Translate completed LCU matches into the site's official history records."""
 from datetime import datetime
+import time
 from urllib.parse import quote
 
 from match_inspection import game_id_text
@@ -7,7 +8,9 @@ from match_inspection import game_id_text
 
 def fetch_recent(request, puuid):
     base = "/lol-match-history/v1/products/lol/"
-    query = "/matches?begIndex=0&endIndex=49"
+    # LCU can share the first requested range with the client's history UI.
+    # Match the UI's recent-20 range instead of warming a different-sized cache.
+    query = "/matches?begIndex=0&endIndex=19"
     try:
         payload = request(base + quote(puuid, safe="") + query)
     except Exception as error:
@@ -61,4 +64,53 @@ def pack_match(detail, summary):
         "gameMode": detail.get("gameMode") or summary.get("gameMode") or "",
         "players": out,
     }
+
+
+class HistoryResults:
+    """Sync observed completed games by ID without querying the history list."""
+
+    def __init__(self):
+        self.puuid = None
+        self.active = None
+        self.pending = {}
+        self.finished = set()
+
+    def poll(self, read, send, session, puuid, request_error):
+        if self.puuid != puuid:
+            self.__init__()
+            self.puuid = puuid
+        if not isinstance(session, dict):
+            return
+        phase = session.get("phase")
+        data = session.get("gameData")
+        game_id = game_id_text(data.get("gameId")) if isinstance(data, dict) else None
+        if game_id and phase in {"InProgress", "InGame", "Reconnect"}:
+            self.active = game_id
+        if phase in {"WaitingForStats", "PreEndOfGame", "EndOfGame", "Lobby", "None"}:
+            ended = game_id or self.active if phase in {"WaitingForStats", "PreEndOfGame", "EndOfGame"} else self.active
+            if ended and ended not in self.finished:
+                self.pending.setdefault(ended, time.monotonic() + 300)
+            self.active = None
+        for ended, deadline in list(self.pending.items()):
+            if time.monotonic() > deadline:
+                del self.pending[ended]
+                continue
+            try:
+                detail = read("/lol-match-history/v1/games/" + ended)
+                record = pack_match(detail, {"gameId": ended})
+                if (record["duration"] <= 0 or not 1 <= len(record["players"]) <= 32
+                        or detail.get("endOfGameResult") not in (None, "GameComplete")
+                        or not any(player["win"] is True for player in record["players"])
+                        or sum(player["puuid"] == puuid for player in record["players"]) != 1):
+                    continue
+                send(record)
+            except (ValueError, TypeError, KeyError, AttributeError):
+                continue
+            except request_error as error:
+                if error.status == 401:
+                    raise
+                continue
+            self.finished.add(ended)
+            del self.pending[ended]
+            print("本局战绩已同步到真实战绩。", flush=True)
 

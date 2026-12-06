@@ -16,7 +16,7 @@ from urllib.request import HTTPSHandler, HTTPRedirectHandler, ProxyHandler, Requ
 
 from match_inspection import game_id_text, print_summary, recent_match_id, summarize_match
 from local_pairing import create_pair_server
-from history_sync import fetch_recent, pack_match
+from history_sync import HistoryResults, fetch_recent, pack_match
 from room_results import RoomResults
 
 
@@ -104,9 +104,12 @@ def read_lockfile(path, active_pids):
 def read_log(path):
     try:
         with path.open("rb") as handle:
+            head = handle.read(1024 * 1024)
             size = handle.seek(0, 2)
-            handle.seek(max(0, size - 1024 * 1024))
-            text = handle.read().decode("utf-8", errors="replace").replace("\x00", "")
+            if size > len(head):
+                handle.seek(max(len(head), size - 1024 * 1024))
+                head += b"\n" + handle.read()
+            text = head.decode("utf-8", errors="replace").replace("\x00", "")
     except OSError:
         return None
     for line in reversed(text.splitlines()):
@@ -140,9 +143,9 @@ def credential_candidates(args):
     paths = [args.log] if args.log else []
     for root in roots:
         paths.extend([root / "LeagueClientUx.log", root / "Logs" / "LeagueClientUx.log"])
-        paths.extend(sorted(root.glob("*LeagueClientUx*.log"), reverse=True)[:15])
+        paths.extend(sorted(root.glob("*LeagueClientUx.log"), reverse=True)[:15])
         for directory in (root / "Logs" / "LeagueClient Logs", root / "Logs" / "LeagueClientUx Logs"):
-            paths.extend(directory.glob("*LeagueClientUx*.log"))
+            paths.extend(directory.glob("*LeagueClientUx.log"))
     for path in dict.fromkeys(paths):
         credentials = read_log(path)
         if credentials:
@@ -160,6 +163,10 @@ def identity_from(payload):
         raise CollectorError("客户端返回的游戏身份格式异常。")
     name = payload.get("gameName")
     tag = payload.get("tagLine")
+    alias = payload.get("alias")
+    if isinstance(alias, dict):
+        name = name or alias.get("gameName")
+        tag = tag or alias.get("tagLine")
     for field in ("riotId", "displayName"):
         if name and tag:
             break
@@ -190,7 +197,7 @@ def inspect_match(args):
     try:
         if match_id is None:
             history_base = "/lol-match-history/v1/products/lol/"
-            query = "/matches?begIndex=0&endIndex=49"
+            query = "/matches?begIndex=0&endIndex=19"
             try:
                 history = lcu_request(credentials, history_base + quote(identity["puuid"], safe="") + query)
             except CollectorError as error:
@@ -234,12 +241,17 @@ def try_lookup(credentials, name, tag):
         try:
             payload = lcu_request(credentials, path)
         except CollectorError as error:
-            if error.status not in (400, 404, 405):
+            if error.status not in (400, 404, 405, 422):
                 raise
             continue
         if not payload:
             continue
-        identity = identity_from(payload)
+        try:
+            identity = identity_from(payload)
+        except CollectorError:
+            # Some client versions expose an incomplete lookup route. Try the
+            # next route, but still require the full name and tag to match.
+            continue
         if identity["gameName"].lower() == name.lower() and identity["tagLine"].lower() == tag.lower():
             return identity
     return None
@@ -292,22 +304,17 @@ def pair(args):
     return config
 
 
-def bind_once(credentials, config, results):
+def bind_once(credentials, config, results, session=None, read=None):
+    if read is None:
+        read = lambda path: lcu_request(credentials, path)
     queue = web_request(config["server"], "/collector/pending", config["token"])
-    try:
-        results.poll(
-            lambda path: lcu_request(credentials, path),
-            lambda report: web_request(config["server"], "/match/report", config["token"], report),
-            queue["roomCode"], config["puuid"], CollectorError,
-        )
-    except CollectorError as error:
-        if error.status == 401:
-            raise
+    retry_message = None
     for member in queue["members"]:
         try:
             resolved = lookup(credentials, member)
         except CollectorError as error:
-            return f"已连接客户端，成员身份校验待重试。{error}"
+            retry_message = f"已连接客户端，成员身份校验待重试。{error}"
+            continue
         result = {"userId": member["userId"], "requestId": member["requestId"], "identity": resolved}
         try:
             web_request(config["server"], "/collector/identity", config["token"], result)
@@ -316,7 +323,19 @@ def bind_once(credentials, config, results):
                 raise
             continue
         print("已校验一位房间成员。" if resolved else "有一位成员的 Riot ID 查询不到。", flush=True)
-    return f"已连接客户端，房间 {queue['roomCode']}。"
+    # Resolve identities before posting a result: a newly joined teammate must
+    # already be matched when the backend snapshots the settlement roster.
+    try:
+        results.poll(
+            read,
+            lambda report: web_request(config["server"], "/match/report", config["token"], report),
+            queue["roomCode"], config["puuid"], CollectorError,
+            session=session,
+        )
+    except CollectorError as error:
+        if error.status == 401:
+            raise
+    return retry_message or f"已连接客户端，房间 {queue['roomCode']}。"
 
 
 def probe_lcu(args, credentials):
@@ -335,7 +354,17 @@ def probe_lcu(args, credentials):
     return credentials, identity
 
 
-def monitor_once(args, config, credentials, results):
+def gameflow_from_session(session):
+    if not isinstance(session, dict) or not isinstance(session.get("phase"), str):
+        return None
+    phase = session["phase"]
+    game_phases = {"GameStart", "InProgress", "InGame", "Reconnect", "WaitingForStats", "PreEndOfGame", "EndOfGame"}
+    data = session.get("gameData")
+    game_id = game_id_text(data.get("gameId")) if isinstance(data, dict) and phase in game_phases else None
+    return {"phase": phase, "gameId": game_id}
+
+
+def monitor_once(args, config, credentials, results, history_results=None):
     credentials, identity = probe_lcu(args, credentials)
     if identity is None:
         state, message = "waitingForLol", "采集器在运行，正在等待英雄联盟客户端登录。"
@@ -344,21 +373,43 @@ def monitor_once(args, config, credentials, results):
     else:
         state, message = "ready", "已连接客户端，等待此账号创建或接管房间。"
 
-    web_request(config["server"], "/collector/heartbeat", config["token"], {"status": state})
+    session = None
+    responses = {}
+
+    def read(path):
+        if path not in responses:
+            responses[path] = lcu_request(credentials, path)
+        return responses[path]
+
     if state == "ready":
         try:
-            message = bind_once(credentials, config, results)
+            session = read("/lol-gameflow/v1/session")
+        except CollectorError:
+            pass
+    web_request(config["server"], "/collector/heartbeat", config["token"], {
+        "status": state, "gameflow": gameflow_from_session(session),
+    })
+    if state == "ready":
+        try:
+            message = bind_once(credentials, config, results, session, read)
         except CollectorError as error:
             if error.status != 403:
                 raise
-    return credentials, message
+        if history_results is not None:
+            history_results.poll(
+                read,
+                lambda record: web_request(config["server"], "/collector/history", config["token"], record),
+                session, config["puuid"], CollectorError,
+            )
+    return credentials, message, gameflow_from_session(session)
 
 
 def watch(args, config):
     url = website_url(args.server or (config and config["server"]) or "http://127.0.0.1:5173")
     if config and config["server"] != url:
         config = None
-    with create_pair_server(url) as server:
+    site_origin = website_url(getattr(args, "site_origin", None) or url)
+    with create_pair_server(site_origin) as server:
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
@@ -395,26 +446,20 @@ def sync_history(credentials, config):
 def run_monitor(args, pairing, url, config):
     previous_message = None
     credentials = None
-    last_history_sync = float("-inf")
     room_results = RoomResults()
+    history_results = HistoryResults()
     while True:
         if config:
             pairing.publish("linked")
             try:
-                credentials, message = monitor_once(args, config, credentials, room_results)
+                credentials, message, _ = monitor_once(args, config, credentials, room_results, history_results)
             except CollectorError as error:
                 if error.status == 401:
                     config = None
                     room_results = RoomResults()
+                    history_results = HistoryResults()
                     pairing.publish("checking")
                 message = str(error)
-            else:
-                if credentials and message.startswith("已连接客户端") and time.monotonic() - last_history_sync >= 30:
-                    last_history_sync = time.monotonic()
-                    try:
-                        sync_history(credentials, config)
-                    except (CollectorError, ValueError):
-                        print("暂时无法同步战绩，将自动重试。", flush=True)
         else:
             credentials, identity = probe_lcu(args, credentials)
             code = pairing.take_code()
@@ -426,7 +471,6 @@ def run_monitor(args, pairing, url, config):
                     result = web_request(url, "/collector/pair", body={"code": code, "identity": identity})
                     config = {"server": url, "token": result["token"], "puuid": identity["puuid"]}
                     save_config(config)
-                    last_history_sync = float("-inf")
                     pairing.publish("linked")
                     message = "已自动连接同桌账号和英雄联盟客户端。"
                 except CollectorError as error:
@@ -443,8 +487,9 @@ def run_monitor(args, pairing, url, config):
 
 def main():
     parser = argparse.ArgumentParser(description="同桌国服身份校验采集器")
-    parser.add_argument("command", nargs="?", choices=("pair", "bind", "watch", "check", "inspect-match"), default="bind")
+    parser.add_argument("command", nargs="?", choices=("pair", "bind", "watch", "check", "inspect-match", "sync-history"), default="bind")
     parser.add_argument("--server", help="网站根地址，初次配对时使用")
+    parser.add_argument("--site-origin", help="浏览器网站根地址；本机穿透部署可与仅本机访问的 --server 分开配置")
     parser.add_argument("--league-dir", type=Path, help="LeagueClientUx.exe 所在目录")
     parser.add_argument("--lockfile", type=Path, help="指定客户端 lockfile")
     parser.add_argument("--log", type=Path, help="指定 LeagueClientUx 日志")
@@ -463,6 +508,18 @@ def main():
             pair(args)
         elif args.command == "inspect-match":
             inspect_match(args)
+        elif args.command == "sync-history":
+            config = load_config()
+            if not config:
+                raise CollectorError("请先在网页完成采集器配对。")
+            credentials, identity = connect_lcu(args)
+            if identity["puuid"] != config["puuid"]:
+                raise CollectorError("当前 LOL 账号和已配对账号不同。")
+            session = lcu_request(credentials, "/lol-gameflow/v1/session")
+            if not isinstance(session, dict) or session.get("phase") not in ("None", "Lobby"):
+                raise CollectorError("请回到客户端大厅后，再手动补同步历史战绩。")
+            sync_history(credentials, config)
+            print("最近 20 局历史战绩已补同步。")
         else:
             watch(args, load_config())
     except KeyboardInterrupt:

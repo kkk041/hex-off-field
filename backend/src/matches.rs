@@ -122,6 +122,7 @@ pub struct ReportReceipt {
 pub struct RoomGame {
     platform_id: String,
     game_id: String,
+    room_team_id: i64,
     started_at: i64,
     duration: i64,
     queue_id: Option<i64>,
@@ -156,7 +157,7 @@ pub struct RoomGameDetail {
 
 const ROOM_GAMES: &str =
     "SELECT g.platform_id, g.game_id, g.started_at, g.duration_seconds AS duration,
-    g.queue_id, g.game_mode, g.winning_team_id, r.member_snapshot, r.hex_result
+    g.queue_id, g.game_mode, g.winning_team_id, r.owner_player_team_id AS room_team_id, r.member_snapshot, r.hex_result
     FROM room_match r JOIN match g USING (platform_id, game_id) WHERE r.room_key = ?";
 
 // Simulations are generated at the moment they end.
@@ -250,12 +251,12 @@ impl Store {
         let room = find_room(&mut tx, user_id)
             .await?
             .ok_or(StoreError::RoomMissing)?;
-        Ok(sqlx::query_as(&format!(
-            "{ROOM_GAMES} {ROOM_GAME_ORDER} LIMIT 50"
-        ))
-        .bind(room.key)
-        .fetch_all(&mut *tx)
-        .await?)
+        Ok(
+            sqlx::query_as(&format!("{ROOM_GAMES} {ROOM_GAME_ORDER} LIMIT 50"))
+                .bind(room.key)
+                .fetch_all(&mut *tx)
+                .await?,
+        )
     }
 
     pub async fn room_game(
@@ -491,7 +492,13 @@ impl Store {
             }
         }
         attach_room_game(
-            &mut tx, &owner.room_key, &report, owner_team, &members, round_id, hex_result.as_deref(),
+            &mut tx,
+            &owner.room_key,
+            &report,
+            owner_team,
+            &members,
+            round_id,
+            hex_result.as_deref(),
         )
         .await?;
         tx.commit().await?;

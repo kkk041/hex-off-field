@@ -15,6 +15,7 @@
 
 .hex-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(9px, 2vw, 24px); margin: 18px auto 0; max-width: 1020px; padding: 0; list-style: none; }
 .hex-slot { display: flex; min-width: 0; flex-direction: column; gap: 8px; }
+.hex-target-note { color:#c9d7e5; font-size:12px; line-height:1.6; margin:0; }
 .hex-reveal { flex: 1; display: grid; min-width: 0; perspective: 850px; }
 .hex-rotor { position: relative; display: grid; transform-style: preserve-3d; animation: hex-deal 460ms cubic-bezier(.22, .72, .25, 1) var(--deal-delay) both; }
 .hex-rotor.hex-reroll { animation: hex-reroll 500ms cubic-bezier(.46, .1, .54, .9) both; }
@@ -33,7 +34,7 @@
 .hex-card-back::after { content: ""; position: absolute; width: 52px; aspect-ratio: 1; border: 1px solid #a99266; transform: rotate(45deg); border-radius: 5px; }
 .hex-card-back svg { width: 28px; height: 28px; }
 .hex-face {
-  --sigil: #b3c8ff;
+  --sigil: #f7d98c;
   --sigil-position: 0%;
   display: grid;
   min-height: 304px;
@@ -44,8 +45,8 @@
   background: radial-gradient(ellipse at 50% 22%, #192b3d, #0c1725 72%);
   border: 1px solid #ad9063;
 }
-.hex-face[data-category="risk"] { --sigil: #ffd39c; --sigil-position: 25%; }
-.hex-face[data-category="duel"] { --sigil: #ffbacc; --sigil-position: 50%; }
+.hex-face[data-category="risk"] { --sigil: #8ee2e4; --sigil-position: 25%; }
+.hex-face[data-category="duel"] { --sigil: #a9bfff; --sigil-position: 50%; }
 .hex-face[data-category="role"] { --sigil: #a5eadb; --sigil-position: 75%; }
 .hex-face[data-category="fun"] { --sigil: #e2c5ff; --sigil-position: 100%; }
 .hex-face-outgoing { position: absolute; inset: 0; overflow: hidden; }
@@ -57,7 +58,6 @@
   max-width: 100%;
   aspect-ratio: 1;
   margin: 0 auto;
-  background: url("./assets/hex-emblems.webp") var(--sigil-position) center / 500% 100% no-repeat;
 }
 .hex-category { color: var(--sigil); font-size: 12px; font-weight: 700; }
 .hex-face h3 { margin: 0 0 5px; font-family: "Songti SC", SimSun, serif; font-size: 23px; overflow-wrap: anywhere; }

@@ -1,0 +1,69 @@
+import copy
+import unittest
+
+from match_events import enrich_report
+
+
+def fixture():
+    players = [{"participantId": i, "teamId": 100 if i <= 5 else 200,
+                "puuid": f"p{i}", "championId": i,
+                "stats": {"totalDamageDealtToChampions": 50000 if i == 6 else 10000,
+                          "kills": 2 if i == 1 else 0, "deaths": 2 if i == 6 else 0}}
+               for i in range(1, 11)]
+    report = {"gameId": "12345", "gameDuration": 900, "players": players}
+    timeline = {"frames": [{"events": [{"type": "CHAMPION_KILL", "killerId": 1, "victimId": 6,
+                                        "timestamp": t} for t in (100000, 200000)]}]}
+    eog = {"gameId": 12345, "teams": [{"players": [{"puuid": "p1", "championId": 1,
+            "teamId": 100, "stats": {"nexusKills": 1, "nexusTakedowns": 1}}]}]}
+    return report, timeline, eog
+
+
+class MatchEventTests(unittest.TestCase):
+    def test_exact_kill_pairs_and_nexus_owner_are_preserved(self):
+        report, timeline, eog = fixture()
+        enrich_report(report, timeline, eog)
+        self.assertEqual(report["players"][0]["stats"]["hexDamageLeaderKills"], 2)
+        self.assertEqual(report["players"][1]["stats"]["hexDamageLeaderKills"], 0)
+        self.assertTrue(all(p["stats"]["hexTimelineVerified"] == 1 for p in report["players"]))
+        self.assertEqual(report["players"][0]["stats"]["nexusKills"], 1)
+
+    def test_incomplete_duplicate_or_invalid_timeline_cannot_award_commander(self):
+        for change in [lambda t: t["frames"][0]["events"].pop(),
+                       lambda t: t["frames"][0]["events"].append(copy.deepcopy(t["frames"][0]["events"][-1])),
+                       lambda t: t["frames"][0]["events"][0].update(killerId=2),
+                       lambda t: t["frames"][0]["events"][0].update(victimId=99)]:
+            report, timeline, eog = fixture()
+            change(timeline)
+            enrich_report(report, timeline, eog)
+            self.assertNotIn("hexTimelineVerified", report["players"][0]["stats"])
+            self.assertEqual(report["players"][0]["stats"]["nexusKills"], 1)
+
+    def test_old_eog_wrong_identity_and_takedown_are_not_nexus_kills(self):
+        for change in [lambda e: e.update(gameId=999),
+                       lambda e: e["teams"][0]["players"][0].update(puuid="other"),
+                       lambda e: e["teams"][0]["players"][0]["stats"].pop("nexusKills")]:
+            report, timeline, eog = fixture()
+            change(eog)
+            enrich_report(report, timeline, eog)
+            self.assertNotIn("nexusKills", report["players"][0]["stats"])
+            self.assertEqual(report["players"][0]["stats"]["hexDamageLeaderKills"], 2)
+
+    def test_tied_enemy_leaders_combine_without_counting_lower_damage_targets(self):
+        report, timeline, _ = fixture()
+        report["players"][6]["stats"]["totalDamageDealtToChampions"] = 50000
+        report["players"][5]["stats"]["deaths"] = 1
+        report["players"][6]["stats"]["deaths"] = 1
+        timeline["frames"][0]["events"][1]["victimId"] = 7
+        enrich_report(report, timeline)
+        self.assertEqual(report["players"][0]["stats"]["hexDamageLeaderKills"], 2)
+        self.assertNotIn("nexusKills", report["players"][0]["stats"])
+
+    def test_missing_evidence_is_never_invented(self):
+        report, _, _ = fixture()
+        before = copy.deepcopy(report)
+        enrich_report(report, {"frames": None}, {"gameId": 12345, "teams": None})
+        self.assertEqual(report, before)
+
+
+if __name__ == "__main__":
+    unittest.main()

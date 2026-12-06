@@ -1,312 +1,722 @@
 [
   {
-    "id": "dmg_001",
-    "category": "伤害补偿",
-    "name": "救赎者的怒火",
-    "effect": "总治疗 40% 计入伤害",
-    "detail": "加成 ≤ 原始伤害×1.0"
+    "id": "v2_convert_01",
+    "category": "转化",
+    "name": "物理余震",
+    "effect": "对英雄物理伤害的10%计入结算伤害。",
+    "detail": "加分不超过原始伤害的10%且不超过3500；缺少数据不生效。",
+    "rule": {
+      "kind": "conversion",
+      "metric": "physicalDamageDealtToChampions",
+      "rate": 0.1,
+      "cap": 0.1,
+      "absoluteCap": 3500
+    }
   },
   {
-    "id": "dmg_002",
-    "category": "伤害补偿",
-    "name": "以痛换痛",
-    "effect": "承受伤害 20% 计入",
-    "detail": "加成 ≤ 原始伤害×0.8"
+    "id": "v2_convert_02",
+    "category": "转化",
+    "name": "暖流回响",
+    "effect": "总治疗量的25%计入结算伤害。",
+    "detail": "加分不超过原始伤害的20%且不超过5000；缺少数据不生效。",
+    "rule": {
+      "kind": "conversion",
+      "metric": "totalHeal",
+      "rate": 0.25,
+      "cap": 0.2,
+      "absoluteCap": 5000
+    }
   },
   {
-    "id": "dmg_003",
-    "category": "伤害补偿",
-    "name": "控到就是输出",
-    "effect": "控制时长每秒 700 伤害",
-    "detail": "超过 180 秒的控制时长部分按 50% 折算。加成 ≤ 原始伤害×1.0"
+    "id": "v2_convert_03",
+    "category": "转化",
+    "name": "魔法尾音",
+    "effect": "对英雄魔法伤害的10%计入结算伤害。",
+    "detail": "加分不超过原始伤害的10%且不超过3500；缺少数据不生效。",
+    "rule": {
+      "kind": "conversion",
+      "metric": "magicDamageDealtToChampions",
+      "rate": 0.1,
+      "cap": 0.1,
+      "absoluteCap": 3500
+    }
   },
   {
-    "id": "dmg_004",
-    "category": "伤害补偿",
-    "name": "硬骨头的勋章",
-    "effect": "自身减免 18% 计入",
-    "detail": "加成 ≤ 原始伤害×0.7"
+    "id": "v2_convert_04",
+    "category": "转化",
+    "name": "前排工牌",
+    "effect": "承受伤害的12%计入结算伤害。",
+    "detail": "加分不超过原始伤害的20%且不超过6000；缺少数据不生效。",
+    "rule": {
+      "kind": "conversion",
+      "metric": "totalDamageTaken",
+      "rate": 0.12,
+      "cap": 0.2,
+      "absoluteCap": 6000
+    }
   },
   {
-    "id": "dmg_005",
-    "category": "伤害补偿",
-    "name": "终结者的加冕",
-    "effect": "击杀 +1200 / 助攻 +700",
-    "detail": "加成 ≤ 原始伤害×0.8"
+    "id": "v2_convert_05",
+    "category": "转化",
+    "name": "钢铁回声",
+    "effect": "自我缓和伤害的12%计入结算伤害。",
+    "detail": "加分不超过原始伤害的20%且不超过6000；缺少数据不生效。",
+    "rule": {
+      "kind": "conversion",
+      "metric": "damageSelfMitigated",
+      "rate": 0.12,
+      "cap": 0.2,
+      "absoluteCap": 6000
+    }
   },
   {
-    "id": "dmg_006",
-    "category": "伤害补偿",
-    "name": "暴击艺术家",
-    "effect": "单次最高暴击 ×2.5 计入",
-    "detail": "加成 ≤ 原始伤害×0.6"
+    "id": "v2_convert_06",
+    "category": "转化",
+    "name": "铁布衫",
+    "effect": "承受物理伤害的15%计入结算伤害。",
+    "detail": "加分不超过原始伤害的18%且不超过5000；缺少数据不生效。",
+    "rule": {
+      "kind": "conversion",
+      "metric": "physicalDamageTaken",
+      "rate": 0.15,
+      "cap": 0.18,
+      "absoluteCap": 5000
+    }
   },
   {
-    "id": "dmg_007",
-    "category": "伤害补偿",
-    "name": "奶遍全场",
-    "effect": "被治疗单位 ≥8 时治疗按 55%，否则 40%",
-    "detail": "加成 ≤ 原始伤害 × 1.0"
+    "id": "v2_convert_07",
+    "category": "转化",
+    "name": "魔法绝缘",
+    "effect": "承受魔法伤害的15%计入结算伤害。",
+    "detail": "加分不超过原始伤害的18%且不超过5000；缺少数据不生效。",
+    "rule": {
+      "kind": "conversion",
+      "metric": "magicDamageTaken",
+      "rate": 0.15,
+      "cap": 0.18,
+      "absoluteCap": 5000
+    }
   },
   {
-    "id": "dmg_008",
-    "category": "伤害补偿",
-    "name": "站到最后",
-    "effect": "最长存活每分钟 1000 伤害",
-    "detail": "加成 ≤ 原始伤害×0.5"
+    "id": "v2_convert_08",
+    "category": "转化",
+    "name": "目标打卡",
+    "effect": "对目标伤害的20%计入结算伤害。",
+    "detail": "加分不超过原始伤害的12%且不超过3500；缺少数据不生效。",
+    "rule": {
+      "kind": "conversion",
+      "metric": "damageDealtToObjectives",
+      "rate": 0.2,
+      "cap": 0.12,
+      "absoluteCap": 3500
+    }
   },
   {
-    "id": "dmg_009",
-    "category": "伤害补偿",
-    "name": "越战越勇",
-    "effect": "连杀段位折算：双杀+1500 / 三杀+4000 / 四杀+9000（取最高档，不叠加）",
-    "detail": "加成 ≤ 原始伤害×0.6"
+    "id": "v2_convert_09",
+    "category": "转化",
+    "name": "拆迁补贴",
+    "effect": "对防御塔伤害的30%计入结算伤害。",
+    "detail": "加分不超过原始伤害的15%且不超过4000；缺少数据不生效。",
+    "rule": {
+      "kind": "conversion",
+      "metric": "damageDealtToTurrets",
+      "rate": 0.3,
+      "cap": 0.15,
+      "absoluteCap": 4000
+    }
   },
   {
-    "id": "dmg_010",
-    "category": "伤害补偿",
-    "name": "攻坚手",
-    "effect": "对塔伤害 40% 计入",
-    "detail": "加成 ≤ 原始伤害×0.5"
+    "id": "v2_convert_10",
+    "category": "转化",
+    "name": "零钱罐",
+    "effect": "获得金币的20%计入结算伤害。",
+    "detail": "加分不超过原始伤害的12%且不超过3500；缺少数据不生效。",
+    "rule": {
+      "kind": "conversion",
+      "metric": "goldEarned",
+      "rate": 0.2,
+      "cap": 0.12,
+      "absoluteCap": 3500
+    }
   },
   {
-    "id": "risk_001",
-    "category": "风险博弈",
-    "name": "孤注一掷",
-    "effect": "赢 ×1.8，输 ×0.6"
+    "id": "v2_tactic_01",
+    "category": "战术",
+    "name": "稳定发挥",
+    "effect": "本局结算，伤害加6%。",
+    "detail": "仅增加自己的结算伤害。",
+    "rule": {
+      "kind": "boost",
+      "condition": "always",
+      "rate": 0.06
+    }
   },
   {
-    "id": "risk_002",
-    "category": "风险博弈",
-    "name": "命运骰",
-    "effect": "随机 ×0.7~×1.4"
+    "id": "v2_tactic_02",
+    "category": "战术",
+    "name": "助攻便当",
+    "effect": "助攻≥12，伤害加10%。",
+    "detail": "仅增加自己的结算伤害。",
+    "rule": {
+      "kind": "boost",
+      "condition": "assists12",
+      "rate": 0.1
+    }
   },
   {
-    "id": "risk_003",
-    "category": "风险博弈",
-    "name": "零命悬赏",
-    "effect": "0 死 ×1.4；每死一次 -0.12（下限 0.6）"
+    "id": "v2_tactic_03",
+    "category": "战术",
+    "name": "到场证明",
+    "effect": "参团率≥60%，伤害加12%。",
+    "detail": "仅增加自己的结算伤害。",
+    "rule": {
+      "kind": "boost",
+      "condition": "participation60",
+      "rate": 0.12
+    }
   },
   {
-    "id": "risk_004",
-    "category": "风险博弈",
-    "name": "全队之壁",
-    "effect": "全队 5 人总死亡 ≤ 45 时全队 ×1.25"
+    "id": "v2_tactic_04",
+    "category": "战术",
+    "name": "热闹参与者",
+    "effect": "击杀＋助攻≥20，伤害加10%。",
+    "detail": "仅增加自己的结算伤害。",
+    "rule": {
+      "kind": "boost",
+      "condition": "takedowns20",
+      "rate": 0.1
+    }
   },
   {
-    "id": "risk_005",
-    "category": "风险博弈",
-    "name": "大器晚成",
-    "effect": "时长 >20min ×1.25，≤20min ×0.85"
+    "id": "v2_tactic_05",
+    "category": "战术",
+    "name": "幕后搭档",
+    "effect": "助攻≥击杀，且击杀＋助攻≥10，伤害加8%。",
+    "detail": "仅增加自己的结算伤害。",
+    "rule": {
+      "kind": "boost",
+      "condition": "assistStyle",
+      "rate": 0.08
+    }
   },
   {
-    "id": "risk_006",
-    "category": "风险博弈",
-    "name": "经济领先",
-    "effect": "金币达到房间参赛者的中位数时，伤害 ×1.2，否则 ×0.9"
+    "id": "v2_tactic_06",
+    "category": "战术",
+    "name": "控场时刻",
+    "effect": "控制敌人时间≥30秒，伤害加12%。",
+    "detail": "仅增加自己的结算伤害。",
+    "rule": {
+      "kind": "boost",
+      "condition": "cc30",
+      "rate": 0.12
+    }
   },
   {
-    "id": "risk_007",
-    "category": "风险博弈",
-    "name": "杀戮机器",
-    "effect": "击杀 ≥8 ×1.4；≤2 ×0.75"
+    "id": "v2_tactic_07",
+    "category": "战术",
+    "name": "装备到位",
+    "effect": "已花金币≥获得金币的85%，伤害加8%。",
+    "detail": "仅增加自己的结算伤害。",
+    "rule": {
+      "kind": "boost",
+      "condition": "spent85",
+      "rate": 0.08
+    }
   },
   {
-    "id": "risk_008",
-    "category": "风险博弈",
-    "name": "助攻引擎",
-    "effect": "助攻 ≥12 ×1.35；≤3 ×0.8"
+    "id": "v2_tactic_08",
+    "category": "战术",
+    "name": "凯旋小礼",
+    "effect": "赢下本局，伤害加12%。",
+    "detail": "仅增加自己的结算伤害。",
+    "rule": {
+      "kind": "boost",
+      "condition": "win",
+      "rate": 0.12
+    }
   },
   {
-    "id": "risk_009",
-    "category": "风险博弈",
-    "name": "投降之耻",
-    "effect": "本队投降结束 ×0.7；否则 ×1.05"
+    "id": "v2_tactic_09",
+    "category": "战术",
+    "name": "推塔合伙人",
+    "effect": "参与推塔≥1次，伤害加10%。",
+    "detail": "仅增加自己的结算伤害。",
+    "rule": {
+      "kind": "boost",
+      "condition": "tower",
+      "rate": 0.1
+    }
   },
   {
-    "id": "risk_010",
-    "category": "风险博弈",
-    "name": "玻璃大炮",
-    "effect": "×1.45；死亡 ≥8 额外 -18000"
+    "id": "v2_tactic_10",
+    "category": "战术",
+    "name": "扛住了",
+    "effect": "承受伤害≥原始伤害，伤害加8%。",
+    "detail": "仅增加自己的结算伤害。",
+    "rule": {
+      "kind": "boost",
+      "condition": "frontline",
+      "rate": 0.08
+    }
   },
   {
-    "id": "duel_001",
-    "category": "对抗博弈",
-    "name": "全线压制",
-    "effect": "本队总伤害 > 敌方总伤害，全队有效伤害 +12%"
+    "id": "v2_tactic_11",
+    "category": "战术",
+    "name": "减压阀",
+    "effect": "缓和伤害≥承受伤害的60%（承伤需大于0），伤害加10%。",
+    "detail": "仅增加自己的结算伤害。",
+    "rule": {
+      "kind": "boost",
+      "condition": "mitigation60",
+      "rate": 0.1
+    }
   },
   {
-    "id": "duel_002",
-    "category": "对抗博弈",
-    "name": "伤害核心",
-    "effect": "你的伤害占全队 ≥28%（正常 20%）×1.30；≤10% ×0.75"
+    "id": "v2_tactic_12",
+    "category": "战术",
+    "name": "后援到场",
+    "effect": "总治疗量≥原始伤害的30%，伤害加10%。",
+    "detail": "仅增加自己的结算伤害。",
+    "rule": {
+      "kind": "boost",
+      "condition": "support30",
+      "rate": 0.1
+    }
   },
   {
-    "id": "duel_003",
-    "category": "对抗博弈",
-    "name": "对位碾压",
-    "effect": "你和敌方同英雄伤害最高者比：你更高 ×1.30，更低 ×0.85"
+    "id": "v2_tactic_13",
+    "category": "战术",
+    "name": "三色拼盘",
+    "effect": "物理、魔法、真实伤害各占原始伤害≥10%，伤害加12%。",
+    "detail": "仅增加自己的结算伤害。",
+    "rule": {
+      "kind": "boost",
+      "condition": "threeTypes",
+      "rate": 0.12
+    }
   },
   {
-    "id": "duel_004",
-    "category": "对抗博弈",
-    "name": "最少阵亡",
-    "effect": "死亡数不高于任何一名对手，且至少参与 3 次击杀时，伤害 ×1.25"
+    "id": "v2_tactic_14",
+    "category": "战术",
+    "name": "专注一招",
+    "effect": "某一种对英雄伤害占比≥70%，伤害加8%。",
+    "detail": "仅增加自己的结算伤害。",
+    "rule": {
+      "kind": "boost",
+      "condition": "oneType70",
+      "rate": 0.08
+    }
   },
   {
-    "id": "duel_005",
-    "category": "对抗博弈",
-    "name": "承伤之盾",
-    "effect": "承伤不低于任何一名对手，且本队获胜时，伤害 ×1.25"
+    "id": "v2_tactic_15",
+    "category": "战术",
+    "name": "站稳再打",
+    "effect": "最长存活≥180秒，且参团率≥40%，伤害加8%。",
+    "detail": "仅增加自己的结算伤害。",
+    "rule": {
+      "kind": "boost",
+      "condition": "alive180",
+      "rate": 0.08
+    }
   },
   {
-    "id": "duel_006",
-    "category": "对抗博弈",
-    "name": "控制锁链",
-    "effect": "本队总控制时长 > 敌方总控制时长，全队 ×1.15"
+    "id": "v2_tactic_16",
+    "category": "战术",
+    "name": "双响礼花",
+    "effect": "本局取得过双杀，伤害加10%。",
+    "detail": "仅增加自己的结算伤害。",
+    "rule": {
+      "kind": "boost",
+      "condition": "doubleKill",
+      "rate": 0.1
+    }
   },
   {
-    "id": "duel_007",
-    "category": "对抗博弈",
-    "name": "推进引擎",
-    "effect": "本队拆塔数 > 敌方拆塔数，全队 ×1.15"
+    "id": "v2_tactic_17",
+    "category": "战术",
+    "name": "连贯节奏",
+    "effect": "最高连续击杀≥3，伤害加10%。",
+    "detail": "仅增加自己的结算伤害。",
+    "rule": {
+      "kind": "boost",
+      "condition": "spree3",
+      "rate": 0.1
+    }
   },
   {
-    "id": "duel_008",
-    "category": "对抗博弈",
-    "name": "首塔先锋",
-    "effect": "参与首塔（击杀或助攻）×1.20"
+    "id": "v2_tactic_18",
+    "category": "战术",
+    "name": "熟练上岗",
+    "effect": "结束时等级≥16，伤害加8%。",
+    "detail": "仅增加自己的结算伤害。",
+    "rule": {
+      "kind": "boost",
+      "condition": "level16",
+      "rate": 0.08
+    }
   },
   {
-    "id": "duel_009",
-    "category": "对抗博弈",
-    "name": "一血猎手",
-    "effect": "一血击杀 ×1.25 / 一血助攻 ×1.12 / 均无 ×0.92"
+    "id": "v2_tactic_19",
+    "category": "战术",
+    "name": "持续输出",
+    "effect": "每分钟对英雄伤害≥1000，伤害加12%。",
+    "detail": "仅增加自己的结算伤害。",
+    "rule": {
+      "kind": "boost",
+      "condition": "dpm1000",
+      "rate": 0.12
+    }
   },
   {
-    "id": "duel_010",
-    "category": "对抗博弈",
-    "name": "逆风担当",
-    "effect": "本队落败且你的伤害不低于敌方最高伤害时，伤害 ×1.35"
+    "id": "v2_tactic_20",
+    "category": "战术",
+    "name": "返场及时",
+    "effect": "死亡次数≤本方平均，且参团率≥40%，伤害加12%。",
+    "detail": "仅增加自己的结算伤害。",
+    "rule": {
+      "kind": "boost",
+      "condition": "deathsBelowAverage",
+      "rate": 0.12
+    }
   },
   {
-    "id": "role_001",
-    "category": "角色定位",
-    "name": "辅助不背锅",
-    "effect": "含辅助标签 ×1.45"
+    "id": "v2_team_01",
+    "category": "协作",
+    "name": "势均力敌",
+    "effect": "双方全队总伤害较低一方达到较高一方的90%，伤害加10%。",
+    "detail": "仅增加自己的结算伤害。",
+    "rule": {
+      "kind": "boost",
+      "condition": "closeGame",
+      "rate": 0.1
+    }
   },
   {
-    "id": "role_002",
-    "category": "角色定位",
-    "name": "坦克之怒",
-    "effect": "坦克标签：承伤每 5000 +7%（上限 +35%）"
+    "id": "v2_team_02",
+    "category": "协作",
+    "name": "一起上桌",
+    "effect": "全队总助攻≥总击杀的1.5倍（击杀需大于0），伤害加10%。",
+    "detail": "仅增加自己的结算伤害。",
+    "rule": {
+      "kind": "boost",
+      "condition": "teamAssist",
+      "rate": 0.1
+    }
   },
   {
-    "id": "role_003",
-    "category": "角色定位",
-    "name": "法师洪流",
-    "effect": "法师标签 ×1.18"
+    "id": "v2_team_03",
+    "category": "协作",
+    "name": "均衡拼图",
+    "effect": "个人占全队原始伤害15%～25%，伤害加12%。",
+    "detail": "仅增加自己的结算伤害。",
+    "rule": {
+      "kind": "boost",
+      "condition": "shareBand",
+      "rate": 0.12
+    }
   },
   {
-    "id": "role_004",
-    "category": "角色定位",
-    "name": "战士的尊严",
-    "effect": "战士标签 ×1.10"
+    "id": "v2_team_04",
+    "category": "协作",
+    "name": "接力输出",
+    "effect": "本方至少3人各占全队原始伤害≥15%，伤害加8%。",
+    "detail": "仅增加自己的结算伤害。",
+    "rule": {
+      "kind": "boost",
+      "condition": "balancedTeam",
+      "rate": 0.08
+    }
   },
   {
-    "id": "role_005",
-    "category": "角色定位",
-    "name": "刺客的荣耀",
-    "effect": "刺客标签 ×1.12"
+    "id": "v2_team_05",
+    "category": "协作",
+    "name": "助攻领班",
+    "effect": "助攻为本方最高且≥8（并列均触发），伤害加12%。",
+    "detail": "仅增加自己的结算伤害。",
+    "rule": {
+      "kind": "boost",
+      "condition": "topAssist",
+      "rate": 0.12
+    }
   },
   {
-    "id": "role_006",
-    "category": "角色定位",
-    "name": "后期核心",
-    "effect": "时长 >20min 且本人伤害 ≥ 全队 25% ×1.35"
+    "id": "v2_team_06",
+    "category": "协作",
+    "name": "控场搭档",
+    "effect": "控制时间为本方前二且≥15秒（并列均触发），伤害加10%。",
+    "detail": "仅增加自己的结算伤害。",
+    "rule": {
+      "kind": "boost",
+      "condition": "topTwoCc",
+      "rate": 0.1
+    }
   },
   {
-    "id": "role_007",
-    "category": "角色定位",
-    "name": "前期压制",
-    "effect": "时长 ≤15min ×1.25"
+    "id": "v2_team_07",
+    "category": "协作",
+    "name": "后排补位",
+    "effect": "原始伤害为本方后两名，且参团率≥40%（并列均触发），伤害加15%。",
+    "detail": "仅增加自己的结算伤害。",
+    "rule": {
+      "kind": "boost",
+      "condition": "lowDamage",
+      "rate": 0.15
+    }
   },
   {
-    "id": "role_008",
-    "category": "角色定位",
-    "name": "等级碾压",
-    "effect": "结束等级 ≥17 ×1.18；≤13 ×0.9"
+    "id": "v2_team_08",
+    "category": "协作",
+    "name": "节奏跟上",
+    "effect": "参团率≥本方平均，且≥40%，伤害加10%。",
+    "detail": "仅增加自己的结算伤害。",
+    "rule": {
+      "kind": "boost",
+      "condition": "participationAbove",
+      "rate": 0.1
+    }
   },
   {
-    "id": "role_009",
-    "category": "角色定位",
-    "name": "连杀大师",
-    "effect": "最长连杀 ≥5 ×1.25；或多杀合计 ≥4 ×1.15（取高不叠加）"
+    "id": "v2_team_09",
+    "category": "协作",
+    "name": "守望相助",
+    "effect": "总治疗量为本方最高且≥3000（并列均触发），伤害加10%。",
+    "detail": "仅增加自己的结算伤害。",
+    "rule": {
+      "kind": "boost",
+      "condition": "topSupport",
+      "rate": 0.1
+    }
   },
   {
-    "id": "role_010",
-    "category": "角色定位",
-    "name": "一命通关",
-    "effect": "0 死亡 且 击杀+助攻 ≥10 ×1.30"
+    "id": "v2_team_10",
+    "category": "协作",
+    "name": "同频出击",
+    "effect": "至少2位同队房间成员，且他们各自参团率均≥50%，伤害加10%。",
+    "detail": "仅增加自己的结算伤害。",
+    "rule": {
+      "kind": "boost",
+      "condition": "roomParticipation",
+      "rate": 0.1
+    }
   },
   {
-    "id": "fun_001",
-    "category": "搞笑整活",
-    "name": "命运轮盘",
-    "effect": "结算时转盘：×0.7 / ×1.0 / ×1.3 各 1/3 概率"
+    "id": "v2_fun_01",
+    "category": "趣味",
+    "name": "抛个硬币",
+    "effect": "抛硬币：一半概率加12%，一半不加分。",
+    "detail": "随机结果在结算时固定，重复查看不会重抽。",
+    "rule": {
+      "kind": "fun",
+      "variant": "coin"
+    }
   },
   {
-    "id": "fun_002",
-    "category": "搞笑整活",
-    "name": "爱的供养",
-    "effect": "指定一名队友，把你原始伤害的 25% 转给他"
+    "id": "v2_fun_02",
+    "category": "趣味",
+    "name": "小小骰子",
+    "effect": "掷1～6点，每点增加2%伤害。",
+    "detail": "随机结果在结算时固定，重复查看不会重抽。",
+    "rule": {
+      "kind": "fun",
+      "variant": "dice"
+    }
   },
   {
-    "id": "fun_003",
-    "category": "搞笑整活",
-    "name": "宠物模式",
-    "effect": "指定一名队友当\"主人\"：他 ×1.15，你 ×0.90"
+    "id": "v2_fun_03",
+    "category": "趣味",
+    "name": "幸运尾号",
+    "effect": "伤害末位是0、6、8时加12%，其余加4%。",
+    "detail": "随机结果在结算时固定，重复查看不会重抽。",
+    "rule": {
+      "kind": "fun",
+      "variant": "tail"
+    }
   },
   {
-    "id": "fun_004",
-    "category": "搞笑整活",
-    "name": "复读机",
-    "effect": "你的有效伤害 = 你上一局原始伤害 × 0.85"
+    "id": "v2_fun_04",
+    "category": "趣味",
+    "name": "数字彩蛋",
+    "effect": "击杀＋助攻的个位是7时加15%，其余加5%。",
+    "detail": "随机结果在结算时固定，重复查看不会重抽。",
+    "rule": {
+      "kind": "fun",
+      "variant": "kda"
+    }
   },
   {
-    "id": "fun_005",
-    "category": "搞笑整活",
-    "name": "镜像世界",
-    "effect": "仅当敌方平均伤害 > 你的原始伤害时，你的伤害提升到敌方平均 ×0.9；否则 ×1.0"
+    "id": "v2_fun_05",
+    "category": "趣味",
+    "name": "双数派对",
+    "effect": "助攻是双数加10%，单数加5%。",
+    "detail": "随机结果在结算时固定，重复查看不会重抽。",
+    "rule": {
+      "kind": "fun",
+      "variant": "assistParity"
+    }
   },
   {
-    "id": "fun_006",
-    "category": "搞笑整活",
-    "name": "暴毙诅咒",
-    "effect": "0 死亡 ×1.35；有死亡 ×0.75"
+    "id": "v2_fun_06",
+    "category": "趣味",
+    "name": "今日锦鲤",
+    "effect": "从同队房间成员抽1位；抽中自己加12%，否则加3%。",
+    "detail": "只有自己1人时固定加6%；同牌各自开奖，不叠加。",
+    "rule": {
+      "kind": "fun",
+      "variant": "lucky"
+    }
   },
   {
-    "id": "fun_007",
-    "category": "搞笑整活",
-    "name": "全场公敌",
-    "effect": "你的击杀数全队最高 ×1.30；否则 ×0.90"
+    "id": "v2_fun_07",
+    "category": "趣味",
+    "name": "口袋盲盒",
+    "effect": "等概率开出：总治疗×20%、缓和伤害×8%、伤害加6%。",
+    "detail": "转化最多增加原始伤害的10%且不超过3000；开出的数据缺失则不加分。",
+    "rule": {
+      "kind": "fun",
+      "variant": "box"
+    }
   },
   {
-    "id": "fun_008",
-    "category": "搞笑整活",
-    "name": "随机变身",
-    "effect": "随机套用一条一/二/三类海克斯的效果"
+    "id": "v2_fun_08",
+    "category": "趣味",
+    "name": "凑个整吧",
+    "effect": "伤害补到下一个整千，最多增加原始伤害的8%。",
+    "detail": "已经整千则不加分；按向下取整后的上限补齐。",
+    "rule": {
+      "kind": "fun",
+      "variant": "round"
+    }
   },
   {
-    "id": "fun_009",
-    "category": "搞笑整活",
-    "name": "混沌模式",
-    "effect": "随机套用 `fun_001`~`fun_007` 中一条"
+    "id": "v2_fun_09",
+    "category": "趣味",
+    "name": "同桌暗号",
+    "effect": "与随机1位同队房间成员伤害末位相同加12%，否则加6%。",
+    "detail": "只有自己1人时固定加6%；不改变对方伤害。",
+    "rule": {
+      "kind": "fun",
+      "variant": "code"
+    }
   },
   {
-    "id": "fun_010",
-    "category": "搞笑整活",
-    "name": "同生共死",
-    "effect": "全队 5 人若都选了这条：全队 ×1.20；否则每人 ×0.95"
+    "id": "v2_fun_10",
+    "category": "趣味",
+    "name": "开场签文",
+    "effect": "随机抽到小吉、中吉、大吉，分别加3%、6%、9%。",
+    "detail": "随机结果在结算时固定，重复查看不会重抽。",
+    "rule": {
+      "kind": "fun",
+      "variant": "fortune"
+    }
+  },
+  {
+    "id": "v3_team_mercy",
+    "category": "协作",
+    "name": "强者的余温",
+    "effect": "若原伤不垫底，拿出自身8%伤害赠予最低者。",
+    "detail": "仅同队房间成员；并列最低平分。每人最多送4000，受赠与个人增伤共用其原伤15%额度且受赠≤4000；只扣实际赠出值。",
+    "rule": {
+      "kind": "interaction",
+      "variant": "mercy"
+    }
+  },
+  {
+    "id": "v3_team_pressure",
+    "category": "协作",
+    "name": "榜首威压",
+    "effect": "原伤独占榜首时，第3、4名各扣10%伤害。",
+    "detail": "至少4位同队房间成员；第3、4名有并列则不触发。每人最多扣4000；同牌不叠加，不重新排位。",
+    "rule": {
+      "kind": "interaction",
+      "variant": "pressure"
+    }
+  },
+  {
+    "id": "v3_fun_reverse",
+    "category": "趣味",
+    "name": "两极反转",
+    "effect": "自己的结算伤害数字倒序展示。",
+    "detail": "123456→654321，12000→00021。仅展示彩蛋，不改变真实分数与结算排名。",
+    "rule": {
+      "kind": "fun",
+      "variant": "reverseDisplay"
+    }
+  },
+  {
+    "id": "v4_tactic_commander_banner",
+    "category": "战术",
+    "name": "斩帅夺旗",
+    "effect": "斩帅或夺旗完成一项加6%，两项全成加15%。",
+    "detail": "斩帅需击杀敌方伤害王至少2次且本方独占最多；夺旗按客户端水晶击杀归属判定，不区分攻击方式。数据不足不判成功。",
+    "rule": {
+      "kind": "milestone",
+      "variant": "commanderBanner"
+    }
+  },
+  {
+    "id": "v5_team_duel",
+    "category": "协作",
+    "name": "擂台邀约",
+    "effect": "开局指定一人比伤害，败者额外受罚；若败者垫底，可参与赛后奖励。",
+    "detail": "全房唯一。比较同队房间成员的最终结算伤害，平局不加罚；对手锁定后不能更换，对手未参赛则不生效。额外惩罚内容按房间约定，基础惩罚照常承担；不改伤害。超时不会自动选择此牌。",
+    "rule": {
+      "kind": "postGame",
+      "variant": "duel"
+    }
+  },
+  {
+    "id": "v5_fun_date_tail",
+    "category": "趣味",
+    "name": "尾数通缉",
+    "effect": "伤害尾数与开局日期尾数相同者，失去本局奖励资格；最低者除外。",
+    "detail": "全房唯一。比较同队房间成员的最终结算伤害，可同时影响多人，包含持牌者；并列最低均受保护。日期按北京时间开局当天固定，跨午夜不变。不改伤害；奖励按房间约定执行。",
+    "rule": {
+      "kind": "postGame",
+      "variant": "dateTail"
+    }
+  },
+  {
+    "id": "v6_tactic_war_god",
+    "category": "战术",
+    "name": "战神",
+    "effect": "每次击杀增加原始伤害的1%，无加成上限。",
+    "detail": "只计算击杀，不含助攻；加分向下取整。",
+    "rule": {
+      "kind": "milestone",
+      "variant": "warGod"
+    }
+  },
+  {
+    "id": "v6_team_self_destruct",
+    "category": "协作",
+    "name": "自爆",
+    "effect": "随机选一位同队好友，你们各自减少5%～10%的伤害。",
+    "detail": "双方独立抽取整数比例，按原伤扣除；同队房间成员不足2人不生效，随机结果随本局固定。",
+    "rule": {
+      "kind": "interaction",
+      "variant": "selfDestruct"
+    }
+  },
+  {
+    "id": "v6_team_dive_bomb",
+    "category": "协作",
+    "name": "俯冲轰炸",
+    "effect": "自己减少10%伤害，其余同队好友各减少5%～10%。",
+    "detail": "每人独立抽取整数比例，按原伤扣除；随机结果随本局固定。",
+    "rule": {
+      "kind": "interaction",
+      "variant": "diveBomb"
+    }
+  },
+  {
+    "id": "v9_fun_underdog",
+    "category": "趣味",
+    "name": "我是弱者",
+    "effect": "",
+    "detail": "",
+    "rule": {
+      "kind": "fun",
+      "variant": "underdog"
+    }
   }
 ]

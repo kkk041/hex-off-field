@@ -1,0 +1,13 @@
+.git
+**/node_modules
+**/target
+**/dist
+**/data
+**/.env
+**/__pycache__
+**/collector.json
+*.sqlite*
+*.backup
+transfer/
+private-backups/
+deploy/backups

@@ -4,3 +4,10 @@ data/
 target/
 .env
 __pycache__/
+*.sqlite
+*.sqlite-*
+private-backups/
+deploy/backups/
+deploy/.env
+*.hexkey
+restore-key*.txt

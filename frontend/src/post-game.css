@@ -1,0 +1,11 @@
+.post-game-outcome { display:grid; gap:7px; margin-top:10px; padding:11px 13px; border:1px solid #53647c; border-radius:8px; background:#152332; }
+.post-game-badges { display:flex; flex-wrap:wrap; gap:7px; }
+.post-game-badges:empty { display:none; }
+.post-game-badges strong { display:inline-flex; padding:5px 9px; border:1px solid; border-radius:5px; font-size:12px; }
+.post-game-penalty { color:#ffd393; background:#4c331c; border-color:#b58a4c !important; }
+.post-game-restored { color:#a3e5cc; background:#193c32; border-color:#578b75 !important; }
+.post-game-blocked { color:#ffbbc7; background:#452331; border-color:#b26d80 !important; }
+.post-game-outcome p { margin:0; color:#cad6e0; font-size:12px; line-height:1.7; }
+.post-game-outcome small { color:#9aafc2; font-size:11px; }
+.post-game-chart-summary { display:grid; gap:10px; margin-top:18px; }
+.post-game-chart-summary h3 { margin:0; font-size:16px; }

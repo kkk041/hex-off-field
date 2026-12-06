@@ -1,0 +1,68 @@
+"""Optional, read-only LCU evidence for event-based cards; never infer missing events."""
+from collections import Counter
+
+
+def enrich_report(report, timeline=None, eog=None):
+    players = report["players"]
+    by_id = {p["participantId"]: p for p in players}
+    # Timeline has no game ID: callers must fetch the exact report.gameId route.
+    # Reconcile every player's kills AND deaths before accepting it as complete.
+    frames = timeline.get("frames") if isinstance(timeline, dict) else None
+    if isinstance(frames, list) and frames:
+        kills, deaths, pairs = Counter(), Counter(), Counter()
+        valid = True
+        previous = -1
+        for frame in frames:
+            if not isinstance(frame, dict) or not isinstance(frame.get("events"), list):
+                valid = False
+                break
+            for event in frame["events"]:
+                if not isinstance(event, dict):
+                    valid = False
+                    break
+                if event.get("type") != "CHAMPION_KILL":
+                    continue
+                killer, victim, timestamp = event.get("killerId"), event.get("victimId"), event.get("timestamp")
+                if (type(killer) is not int or type(victim) is not int or victim not in by_id
+                        or killer not in (0, *by_id) or type(timestamp) is not int
+                        or timestamp < previous or timestamp > (report["gameDuration"] + 10) * 1000
+                        or (killer and by_id[killer]["teamId"] == by_id[victim]["teamId"])):
+                    valid = False
+                    break
+                previous = timestamp
+                deaths[victim] += 1
+                if killer:
+                    kills[killer] += 1
+                    pairs[killer, victim] += 1
+        if valid and all(type(p["stats"].get("kills")) is int
+                         and type(p["stats"].get("deaths")) is int
+                         and kills[p["participantId"]] == p["stats"]["kills"]
+                         and deaths[p["participantId"]] == p["stats"]["deaths"] for p in players):
+            for p in players:
+                enemies = [e for e in players if e["teamId"] != p["teamId"]]
+                highest = max(e["stats"]["totalDamageDealtToChampions"] for e in enemies)
+                targets = [e["participantId"] for e in enemies if e["stats"]["totalDamageDealtToChampions"] == highest]
+                p["stats"]["hexTimelineVerified"] = 1
+                p["stats"]["hexDamageLeaderKills"] = sum(pairs[p["participantId"], target] for target in targets)
+
+    # The EOG endpoint may still refer to the PREVIOUS match. Verify its game ID
+    # and each player's PUUID/team/champion; nexusTakedowns is NOT nexusKills.
+    if not isinstance(eog, dict) or str(eog.get("gameId")) != report["gameId"]:
+        return report
+    teams = eog.get("teams")
+    if not isinstance(teams, list):
+        return report
+    for team in teams:
+        sources = team.get("players") if isinstance(team, dict) else None
+        if not isinstance(sources, list):
+            continue
+        for source in sources:
+            if not isinstance(source, dict) or not isinstance(source.get("stats"), dict):
+                continue
+            matches = [p for p in players if p["puuid"] == source.get("puuid")
+                       and p["teamId"] == source.get("teamId")
+                       and p["championId"] == source.get("championId")]
+            value = (source.get("stats") or {}).get("nexusKills")
+            if len(matches) == 1 and type(value) is int and value in (0, 1):
+                matches[0]["stats"]["nexusKills"] = value
+    return report

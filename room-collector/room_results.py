@@ -3,6 +3,7 @@ import time
 
 from history_sync import pack_match
 from match_inspection import game_id_text
+from match_events import enrich_report
 
 
 def pack_room_game(detail, game_id, room_code):
@@ -43,11 +44,12 @@ class RoomResults:
         self.pending = {}
         self.finished = set()
 
-    def poll(self, read, send, room_code, puuid, request_error):
+    def poll(self, read, send, room_code, puuid, request_error, session=None):
         if room_code != self.room_code:
             self.__init__()
             self.room_code = room_code
-        session = read("/lol-gameflow/v1/session")
+        if session is None:
+            session = read("/lol-gameflow/v1/session")
         if not isinstance(session, dict):
             return
         phase = session.get("phase")
@@ -70,6 +72,15 @@ class RoomResults:
                 report = pack_room_game(detail, ended, room_code)
                 if report is None or not any(player["puuid"] == puuid for player in report["players"]):
                     continue
+                evidence = []
+                for path in ("/lol-match-history/v1/game-timelines/" + ended,
+                             "/lol-end-of-game/v1/eog-stats-block"):
+                    try:
+                        evidence.append(read(path))
+                    except request_error:
+                        # Optional evidence must not prevent the damage result from arriving.
+                        evidence.append(None)
+                enrich_report(report, *evidence)
                 send(report)
             except (ValueError, TypeError, KeyError, AttributeError):
                 continue

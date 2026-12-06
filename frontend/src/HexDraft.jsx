@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Check, Clock3, RefreshCw, Sparkles } from 'lucide-react'
 import './hex-draft.css'
+import HexEmblem from './HexEmblem.jsx'
+import { isUniqueCard, requiresTarget } from './card-constraints.js'
 
 function useSecondsRemaining(deadlineAt, serverNow) {
   const deadline = useMemo(() => {
@@ -22,20 +24,21 @@ function useSecondsRemaining(deadlineAt, serverNow) {
 
 function CardFace({ card, outgoing = false }) {
   return <div className={`hex-face${outgoing ? ' hex-face-outgoing' : ''}`}
-    aria-hidden={outgoing || undefined} data-category={card.id.split('_')[0]}>
-    <span className="hex-emblem" aria-hidden="true" />
-    <span className="hex-category">{card.category}</span>
+    aria-hidden={outgoing || undefined} data-category={({ 转化: 'dmg', 战术: 'risk', 协作: 'duel', 趣味: 'fun' })[card.category] ?? card.id.split('_')[0]}>
+    <HexEmblem card={card} />
+    <span className="hex-category">{card.category}{isUniqueCard(card) && ' · 全房唯一'}</span>
     <h3>{card.name}</h3>
     <p>{card.effect}</p>
     {card.detail && <p className="hex-detail">{card.detail}</p>}
   </div>
 }
 
-function DraftCard({ option, slot, waiting, disabled, teammates, onPick, onRefresh }) {
+function DraftCard({ option, slot, waiting, disabled, teammates, targetLocked, onPick, onRefresh }) {
   const { card, refreshed } = option
   const [reveal, setReveal] = useState({ current: card, previous: null })
   const [target, setTarget] = useState('')
-  const needsTarget = ['fun_002', 'fun_003'].includes(card.id)
+  const strictTarget = requiresTarget(card)
+  const needsTarget = strictTarget || ['fun_002', 'fun_003'].includes(card.id)
   const targetUserId = teammates.find(member => String(member.id) === target)?.id
   if (reveal.current.id !== card.id) {
     setReveal({ current: card, previous: reveal.current })
@@ -51,11 +54,12 @@ function DraftCard({ option, slot, waiting, disabled, teammates, onPick, onRefre
           <CardFace card={card} />
         </div>
       </div>
-      {needsTarget && !!teammates.length && <select className="hex-target" aria-label={`${card.name}的队友`}
-        value={targetUserId ? target : ''} disabled={disabled} onChange={event => setTarget(event.target.value)}>
-        <option value="">选一位队友</option>
+      {needsTarget && !!teammates.length && <select className="hex-target" aria-label={`${card.name}的${strictTarget ? '挑战对手' : '队友'}`}
+        value={targetUserId ? target : ''} disabled={disabled || strictTarget && targetLocked} onChange={event => setTarget(event.target.value)}>
+        <option value="">{strictTarget ? '请选择本轮挑战对手' : '选一位队友'}</option>
         {teammates.map(member => <option value={member.id} key={member.id}>{member.nickname}</option>)}
       </select>}
+      {strictTarget && <p className="hex-target-note">{targetLocked ? '对局已开始，不能再指定对手，请选择其他牌。' : teammates.length ? '指定对手后才能锁定，选中后不可更换。' : '本轮没有可指定的队友，请选择其他牌或刷新。'}</p>}
       <div className="hex-actions">
         <button type="button" className="button quiet hex-refresh" onClick={onRefresh} disabled={disabled || refreshed}
           aria-label={`${refreshed ? '已刷新' : '刷新'} ${card.name}`}>
@@ -64,7 +68,7 @@ function DraftCard({ option, slot, waiting, disabled, teammates, onPick, onRefre
         </button>
         <button type="button" className="button secondary hex-pick"
           onClick={() => onPick(needsTarget ? targetUserId : undefined)}
-          disabled={disabled || (needsTarget && teammates.length > 0 && !targetUserId)} aria-label={`选择 ${card.name}`}>
+          disabled={disabled || strictTarget && targetLocked || ((strictTarget || needsTarget && teammates.length > 0) && !targetUserId)} aria-label={`选择 ${card.name}`}>
           选择
         </button>
       </div>
@@ -77,9 +81,11 @@ export default function HexDraft({ room, userId, isOwner, pending, error, act })
   const roundComplete = draft && draft.locked === draft.participants
   const seconds = useSecondsRemaining(roundComplete ? null : draft?.deadlineAt, draft?.serverNow)
   const selected = draft?.options[draft.selectedSlot]?.card
+  const selectedTarget = draft?.selections?.find(s => s.userId === userId)?.targetUserId
   const mayStart = isOwner && (!draft || roundComplete)
   const locked = selected || roundComplete || seconds === 0
   const teammates = room.members.filter(member => member.id !== userId && draft?.dealtUserIds?.includes(member.id))
+  const targetLocked = ['GameStart', 'InProgress', 'InGame', 'Reconnect', 'WaitingForStats', 'PreEndOfGame', 'EndOfGame'].includes(room.gameflow?.phase)
 
   function start() {
     void act('draft-start', '/rooms/draft/start', { roomCode: room.code, previousRoundId: draft?.id ?? null })
@@ -115,6 +121,7 @@ export default function HexDraft({ room, userId, isOwner, pending, error, act })
           <p>{draft.automatic ? '超时随机锁定' : '已锁定'}</p>
           <h3>{selected.name}</h3>
           <p>{selected.effect}</p>
+          {requiresTarget(selected) && <p>已指定对手：{room.members.find(m => m.id === selectedTarget)?.nickname ?? '对手已离开房间'}</p>}
           {selected.detail && <p>{selected.detail}</p>}
         </div>
       </div>}
@@ -122,15 +129,15 @@ export default function HexDraft({ room, userId, isOwner, pending, error, act })
         {!roundComplete && <div className="hex-time-track" aria-hidden="true"><span style={{ transform: `scaleX(${seconds / 60})` }} /></div>}
         <ul className="hex-options" key={draft.id} aria-label="当前海克斯">
           {draft.options.map((option, slot) => (
-            <DraftCard key={slot} option={option} slot={slot} teammates={teammates}
+            <DraftCard key={slot} option={option} slot={slot} teammates={teammates} targetLocked={targetLocked}
               waiting={pending === `draft-refresh-${slot}`} disabled={!!pending || !!locked}
               onPick={target => update('pick', slot, option.card.id, target)}
               onRefresh={() => update('refresh', slot, option.card.id)} />
           ))}
         </ul>
         <p className="hex-hint" role="status">
-          {seconds === 0 ? '时间到，正在从当前三张牌里随机补选。'
-            : '每张牌可刷新一次。超时会从当前三张牌中随机锁定。'}
+          {seconds === 0 ? '时间到，正在从无需指定对手的当前牌面里补选。'
+            : '每张牌可刷新一次。超时自动锁定，需指定对手的牌不会自动选择。'}
         </p>
       </>}
       {draft && draft.options.length === 0 && <p className="hex-hint">你将在下一轮收到牌。</p>}

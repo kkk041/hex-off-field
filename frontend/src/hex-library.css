@@ -1,0 +1,29 @@
+.library-heading { text-align:center; padding:4px 0 24px; }
+.library-heading>span { color:var(--accent); font-size:12px; letter-spacing:.1em; }
+.library-heading h1 { margin:12px 0; font-size:36px; }
+.library-heading p { color:var(--muted); font-size:14px; line-height:1.7; }
+.library-rules { display:flex; align-items:center; justify-content:center; flex-wrap:wrap; gap:16px 30px; padding:18px; border-block:1px solid var(--line); color:var(--muted); font-size:12px; }
+.library-rules strong { color:var(--accent); font-size:21px; margin-right:7px; }
+.library-tools { display:flex; align-items:center; justify-content:space-between; gap:15px; margin:26px 0 15px; }
+.library-tools nav { display:flex; gap:5px; }
+.library-tools small { font-size:11px; opacity:.7; }
+.library-tools [aria-pressed=true] { color:var(--accent); background:var(--raised); }
+.library-tools label { width:240px; }
+.library-tools input { font-size:14px; min-height:42px; }
+.library-count { color:var(--muted); font-size:12px; margin-bottom:15px; }
+.library-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:16px; }
+.library-card { --card-accent:#ebc889; display:flex; flex-direction:column; align-items:center; gap:9px; text-align:center; padding:20px 18px 24px; border:1px solid #4b493e; border-radius:12px; background:radial-gradient(ellipse at 50% 12%,#28362d80,transparent 75%),#101b28; transition:border-color .15s,transform .15s; }
+.library-card[data-category=战术] { --card-accent:#8ee2e4; border-color:#354e59; background:radial-gradient(ellipse at 50% 12%,#22485466,transparent 75%),#101b28; }
+.library-card[data-category=协作] { --card-accent:#a9bfff; border-color:#424a68; background:radial-gradient(ellipse at 50% 12%,#2d355c66,transparent 75%),#101b28; }
+.library-card[data-category=趣味] { --card-accent:#d8b4ff; border-color:#534366; background:radial-gradient(ellipse at 50% 12%,#4f2f5e66,transparent 75%),#101b28; }
+.library-card:hover { border-color:var(--card-accent); transform:translateY(-2px); }
+.library-category { color:var(--card-accent); font-size:11px; }
+.library-card h2 { font-family:SimSun,serif; font-size:22px; margin:0 0 5px; }
+.library-card p { font-size:13px; line-height:1.7; }
+.library-card small { font-size:11px; line-height:1.65; color:var(--muted); }
+.library-footnote { margin-top:25px; border:1px solid var(--line); padding:15px; border-radius:8px; font-size:13px; color:var(--muted); line-height:1.8; }
+.library-footnote summary { cursor:pointer; color:var(--ink); }
+.library-footnote p { margin-top:10px; }
+@media(max-width:1000px) { .library-grid { grid-template-columns:repeat(3,minmax(0,1fr)); } }
+@media(max-width:760px) { .library-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .library-tools { flex-wrap:wrap; } .library-tools nav { width:100%; justify-content:space-between; gap:0; } .library-tools .button { padding-inline:8px; } .library-tools label { width:100%; } .library-heading h1 { font-size:28px; } }
+@media(max-width:410px) { .library-grid { grid-template-columns:1fr; } }
