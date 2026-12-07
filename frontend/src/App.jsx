@@ -6,7 +6,8 @@ import { request } from './api.js'
 import { useCollectorConnection } from './useCollectorConnection.js'
 import History, { RoomHistory } from './History.jsx'
 import Avatar from './Avatar.jsx'
-import Room from './Room.jsx'
+import Room, { BindingInviteDialog } from './Room.jsx'
+import { targetSelectionClosed } from './card-constraints.js'
 import Admin from './Admin.jsx'
 import HexLibrary from './HexLibrary.jsx'
 import Profile from './Profile.jsx'
@@ -208,6 +209,9 @@ function LiveApp({ showHistory, historySelection, showRoomHistory, roomSelection
   const heading = useRef(null)
   const user = state?.user
   const room = state?.room
+  const bindingInvite = room?.draft?.bindingInvite
+  const incomingBinding = bindingInvite && !bindingInvite.declined && bindingInvite.targetId === user?.id
+    && !targetSelectionClosed(room?.gameflow?.phase)
   const isOwner = !!room && room.ownerId === user?.id
   const readsHistory = !!user && showHistory && !isOwner && !!(user.riotId || user.pendingRiotId)
   const collectorStatus = useCollectorConnection(isOwner ? room.code : readsHistory ? 'history' : null, state?.collectorStatus, readsHistory)
@@ -291,11 +295,14 @@ function LiveApp({ showHistory, historySelection, showRoomHistory, roomSelection
         submit={(action, body) => act(action, `/auth/${action}`, body)} />}
       {screen === 'lobby' && <Lobby code={code} setCode={setCode} pending={pending} error={settings ? null : error} act={act} clearError={clearError} heading={heading} />}
       {screen === 'room' && <Room key={room.code} room={room} user={user} pending={pending} error={settings ? null : error} syncError={syncError}
-        act={act} heading={heading} collectorStatus={collectorStatus} openSettings={openSettings} />}
+        act={act} heading={heading} collectorStatus={collectorStatus} openSettings={openSettings} clearError={clearError} incomingBinding={incomingBinding} />}
       {screen === 'history' && <History key={`history-${user.id}`} selection={historySelection} user={user} collectorStatus={collectorStatus} openSettings={openSettings} />}
       {screen === 'room-history' && <RoomHistory key={`room-history-${room.code}`} selection={roomSelection} />}
       {user && settings && <SettingsDialog key={`settings-${user.id}`} user={user} pending={pending} error={error}
         save={(riotId) => act('bind', '/profile/riot-id', { riotId })} close={closeSettings} clearError={clearError} />}
+      {incomingBinding && <BindingInviteDialog key={bindingInvite.id} invite={bindingInvite} roundId={room.draft.id}
+        sender={room.members.find(member => member.id === bindingInvite.senderId)?.nickname ?? '队友'}
+        pending={pending} error={error} act={act} />}
       {import.meta.env.VITE_ICP_NUMBER && <footer className="site-filing"><a href="https://beian.miit.gov.cn/" target="_blank" rel="noreferrer">{import.meta.env.VITE_ICP_NUMBER}</a></footer>}
     </>
   )

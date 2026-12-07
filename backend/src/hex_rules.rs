@@ -7,6 +7,8 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+pub(crate) const REMAINING_GOLD: &str = "remainingGold";
+
 #[derive(Clone, Deserialize, Serialize, Debug)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum Rule {
@@ -52,6 +54,7 @@ pub(crate) fn metric_name(key: &str) -> Option<&'static str> {
         "damageDealtToObjectives" => "对目标伤害",
         "damageDealtToTurrets" => "对防御塔伤害",
         "goldEarned" => "获得金币",
+        REMAINING_GOLD => "最后记录的剩余金币",
         _ => return None,
     })
 }
@@ -113,6 +116,8 @@ fn fun_description(key: &str) -> Option<&'static str> {
         "boxBuffed" => "等概率开出：总治疗×27%、缓和伤害×15%、伤害加8%。",
         "fortuneBuffed" => "随机抽到小吉、中吉、大吉，分别加6%、8%、11%。",
         "underdog" => "本局结算，直接增加8000伤害。",
+        "strong" => "结算时扣除自己原始对英雄伤害的30%。",
+        "previousHalf" => "用自己上一局原始对英雄伤害的50%结算本局。",
         "round" => "伤害补到下一个整千，最多增加原始伤害的8%。",
         "roundUncapped" => "伤害补到下一个整千。",
         "code" => "与随机1位同队房间成员伤害末位相同加12%，否则加6%。",
@@ -125,12 +130,27 @@ impl Rule {
     pub(crate) fn unique_key(&self) -> Option<&str> {
         match self {
             Self::PostGame { variant } => Some(variant),
-            Self::Fun { variant } if variant == "underdog" => Some("underdog"),
+            Self::Fun { variant } if matches!(variant.as_str(), "underdog" | "previousHalf") => {
+                Some(variant)
+            }
             _ => None,
         }
     }
     pub(crate) fn requires_target(&self) -> bool {
-        matches!(self, Self::PostGame { variant } if variant == "duel")
+        matches!(self, Self::PostGame { variant } if matches!(variant.as_str(), "duel" | "twin" | "hatred"))
+    }
+    pub(crate) fn requires_consent(&self) -> bool {
+        matches!(self, Self::PostGame { variant } if variant == "twin")
+    }
+    pub(crate) fn uses_previous_half(&self) -> bool {
+        matches!(self, Self::Fun { variant } if variant == "previousHalf")
+    }
+    pub(crate) fn manual_rate(&self) -> Option<i64> {
+        match self {
+            Self::Milestone { variant } if variant == "fiveItems" => Some(18),
+            Self::Milestone { variant } if variant == "noItemsEight" => Some(20),
+            _ => None,
+        }
     }
     pub(crate) fn valid(&self) -> bool {
         match self {
@@ -140,10 +160,11 @@ impl Rule {
                 cap,
                 absolute_cap,
             } => {
+                let max_rate = if metric == REMAINING_GOLD { 1.0 } else { 0.4 };
                 metric_name(metric).is_some()
                     && rate.is_finite()
                     && *rate > 0.0
-                    && *rate <= 0.4
+                    && *rate <= max_rate
                     && cap.is_finite()
                     && *cap >= 0.0
                     && *cap <= 0.4
@@ -172,13 +193,30 @@ impl Rule {
                     | "pressureRatio"
                     | "selfDestruct"
                     | "diveBomb"
+                    | "theft"
             ),
-            Self::Milestone { variant } => matches!(variant.as_str(), "commanderBanner" | "warGod"),
-            Self::PostGame { variant } => matches!(variant.as_str(), "duel" | "dateTail"),
+            Self::Milestone { variant } => {
+                matches!(variant.as_str(), "commanderBanner" | "warGod")
+                    || self.manual_rate().is_some()
+                    || crate::new_hex::description(self).is_some()
+            }
+            Self::PostGame { variant } => matches!(variant.as_str(), "duel" | "dateTail" | "twin")
+                || crate::new_hex::description(self).is_some(),
         }
     }
     pub(crate) fn describe(&self) -> (String, String) {
+        if let Some((effect, detail)) = crate::new_hex::description(self) {
+            return (effect.into(), detail.into());
+        }
         match self {
+            Self::Milestone { variant } if variant == "fiveItems" => (
+                "整局最多占用五个装备格，达标后伤害加18%。".into(),
+                "鞋子和散件都占一格。网站核对结束时的六个普通装备格，由房主根据队友的监督结果确认整局达标。".into(),
+            ),
+            Self::Milestone { variant } if variant == "noItemsEight" => (
+                "开局前8分钟不买装备，达标后伤害加20%。".into(),
+                "出门装也算，从8:00开始可以买。打满8分钟后，由房主根据队友的监督结果确认。".into(),
+            ),
             Self::Interaction { variant } if variant == "mercyUncapped" => (
                 "若原伤不垫底，赠出自身8%伤害给最低者，无上限。".into(),
                 "仅实际同队参赛的房间成员；按原始伤害确定最低者，并列最低平分。赠出多少本人就扣多少，无固定点数或受赠比例上限；多名持牌者的赠伤相加，不连锁重排。".into()),
@@ -194,9 +232,16 @@ impl Rule {
             Self::Interaction { variant } if variant == "diveBomb" => (
                 "自己减少10%伤害，其余同队好友各减少5%～10%。".into(),
                 "仅实际同队参赛的房间成员；自己固定扣原伤10%，其他人分别抽取5%～10%的整数比例，按各自原始伤害扣除。随机结果随本局固定；多张效果按原伤相加，最终不低于0。".into()),
+            Self::Interaction { variant } if variant == "theft" => (
+                "偷取每位同队房间队友原始伤害的3%，加到自己的结算伤害。".into(),
+                "每笔向下取整。队友最多扣到0，持牌者只拿实际扣掉的分数。多人持牌时同时计算，偷来的分数不会再被偷。".into()),
             Self::Fun { variant } if variant == "reverseDamage" => (
                 "将自己的结算伤害数字倒序，直接用于最终排名。".into(),
                 "所有伤害互动完成后反转一次：123456→654321，12000→21。可以增伤也可以减伤，不受常规15%增伤上限限制；原始战绩不变，赛后资格按反转后的伤害判断。".into()),
+            Self::PostGame { variant } if variant == "twin" => (
+                "邀请一名队友绑定，双方都按两人的伤害均值结算。".into(),
+                "全房唯一，队友同意后锁定。个人牌效和伤害互动算完后取均值，向下取整。若均值为本局房间最低（含并列），两人各受双倍惩罚。".into(),
+            ),
             Self::PostGame { variant } if variant == "duel" => (
                 "开局指定一人比伤害，败者额外受罚；若败者垫底，可参与赛后奖励。".into(),
                 "全房唯一。比较同队房间成员的最终结算伤害，平局不加罚；对手锁定后不能更换，对手未参赛则不生效。额外惩罚内容按房间约定，基础惩罚照常承担；不改伤害。超时不会自动选择此牌。".into()),
@@ -226,7 +271,9 @@ impl Rule {
                     metric_name(metric).unwrap_or("未知数据"),
                     rate * 100.0
                 ),
-                if *cap == 0.0 {
+                if metric == REMAINING_GOLD && *cap == 0.0 {
+                    "按赛后时间线最后一条记录的余额算，可能和结束瞬间有差。读不到余额，这局就不加伤害。".into()
+                } else if *cap == 0.0 {
                     "按转换来源×转换系数全额加分，不设原伤比例或固定点数封顶；缺少数据不生效。".into()
                 } else if *absolute_cap == 0 {
                     format!("加分不超过原始伤害的{:0.0}%，不设固定点数上限；缺少数据不生效。", cap * 100.0)
@@ -248,6 +295,8 @@ impl Rule {
                 fun_description(variant).unwrap_or("未知趣味效果").into(),
                 match variant.as_str() {
                     "underdog" => "全房唯一。作者希望选择此海克斯的人心里有数；固定加8000，只影响自己，原始战绩不变。",
+                    "strong" => "扣除的伤害向下取整，只影响持牌者的结算伤害。",
+                    "previousHalf" => "每轮全房唯一。本局实打伤害和队友牌效不计入持牌者的结算。上一局伤害取半后向下取整。查不到上一局时，本牌不生效。",
                     "box" => "转化最多增加原始伤害的10%且不超过3000；开出的数据缺失则不加分。",
                     "boxRatio" => "转化最多增加原始伤害的10%，不设固定点数上限；开出的数据缺失则不加分。",
                     "boxUncapped" | "boxBuffed" => "按抽中的百分比全额加分，无原伤比例或固定点数封顶；开出的数据缺失则不加分。",
@@ -272,7 +321,7 @@ pub(crate) fn normalize_card(card: &mut Card) -> bool {
         return false;
     }
     if (matches!(rule, Rule::Fun { .. })
-        || matches!(rule, Rule::PostGame { variant } if variant == "dateTail"))
+        || matches!(rule, Rule::PostGame { variant } if matches!(variant.as_str(), "dateTail" | "scratch")))
         != (card.category == "趣味")
     {
         return false;
@@ -286,7 +335,7 @@ pub(crate) fn normalize_card(card: &mut Card) -> bool {
     if matches!(rule, Rule::Milestone { .. }) && card.category != "战术" {
         return false;
     }
-    if matches!(rule, Rule::PostGame { variant } if variant == "duel") && card.category != "协作"
+    if matches!(rule, Rule::PostGame { variant } if !matches!(variant.as_str(), "dateTail" | "scratch")) && card.category != "协作"
     {
         return false;
     }
@@ -508,6 +557,26 @@ pub(crate) fn evaluate(
     room: &[Entrant<'_>],
 ) -> (i64, String) {
     let raw = own.player.stats[DAMAGE];
+    if let Some(result) = card.rule.as_ref().and_then(|rule| crate::new_hex::personal(rule, report, own, room)) {
+        return result;
+    }
+    if card.rule.as_ref().is_some_and(Rule::uses_previous_half) {
+        return match own.previous_damage {
+            Some(previous) => {
+                let adjusted = previous / 2;
+                (adjusted, format!("上一局原始伤害 {previous} × 50%，本局结算为 {adjusted}"))
+            }
+            None => (raw, "查不到上一局伤害，本牌未生效。".into()),
+        };
+    }
+    if matches!(&card.rule, Some(Rule::Fun { variant }) if variant == "strong") {
+        let deduction = (i128::from(raw) * 3 / 10) as i64;
+        let adjusted = raw - deduction;
+        return (
+            adjusted,
+            format!("原始伤害 {raw} × 30% 向下取整，扣除 {deduction}，剩余 {adjusted}"),
+        );
+    }
     if matches!(&card.rule, Some(Rule::Fun { variant }) if variant == "underdog") {
         let result = raw.saturating_add(8000);
         return (
@@ -521,6 +590,9 @@ pub(crate) fn evaluate(
     let Some(rule) = &card.rule else {
         return (raw, "未提供新版规则".into());
     };
+    if rule.manual_rate().is_some() {
+        return (raw, "等待房主确认挑战结果。".into());
+    }
     let p = own.player;
     let d = raw as f64;
     if matches!(rule, Rule::Milestone { variant } if variant == "warGod") {
@@ -538,6 +610,10 @@ pub(crate) fn evaluate(
     }
     let calculated: Option<(f64, String)> = (|| {
         Some(match rule {
+            Rule::PostGame { variant } if variant == "twin" => (
+                0.0,
+                "双方个人牌效和伤害互动结算后再取平均值".into(),
+            ),
             Rule::PostGame { .. } => (
                 0.0,
                 "赛后互动在最终伤害确定后统一判定，不改变伤害分数".into(),

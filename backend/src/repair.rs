@@ -4,7 +4,7 @@ use sqlx::FromRow;
 
 use crate::{
     draft::match_round,
-    matches::{MatchReport, MemberSnapshot, Player},
+    matches::{MatchReport, MemberSnapshot, Player, previous_damage},
     settlement::{Entrant, settle},
     store::Store,
 };
@@ -116,12 +116,17 @@ pub async fn missing_settlement(
             .iter()
             .find(|p| p.puuid == member.puuid && p.team_id == saved.owner_player_team_id)
             .ok_or("A saved participant is not on the recorded team.")?;
+        let prior = if hand.needs_previous_damage()? {
+            previous_damage(&mut tx, &member.puuid, report.started_at).await?
+        } else {
+            None
+        };
         entrants.push(Entrant {
             player,
             nickname: member.nickname.clone(),
             hand: Some(hand),
             user_id: member.user_id,
-            previous_damage: None,
+            previous_damage: prior,
         });
     }
     let settlement = settle(&report, &entrants).map_err(|e| format!("Settlement failed: {e:?}"))?;

@@ -93,6 +93,7 @@
 @media (max-width: 680px) {
   .hex-options { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .hex-slot { min-height: 0; flex-direction: row; align-items: stretch; }
+  .hex-slot-target { flex-direction: column; }
   .hex-face { min-height: 108px; padding: 8px; grid-template-columns: 54px minmax(0, 1fr); gap: 2px 8px; text-align: left; align-items: center; }
   .hex-emblem { grid-column: 1; grid-row: span 3; width: 54px; align-self: center; }
   .hex-face h3 { grid-column: 2; margin: 0; font-size: 17px; }
@@ -101,6 +102,8 @@
   .hex-actions { flex: 0 0 auto; align-self: center; flex-direction: column-reverse; }
   .hex-actions .button { width: 100%; min-height: 36px; padding-inline: 6px; font-size: 12px; }
   .hex-actions .hex-pick { min-width: 64px; }
+  .hex-slot-target .hex-actions { align-self: stretch; flex-direction: row; }
+  .hex-slot-target .hex-actions .button { width: auto; }
   .hex-refresh { gap: 4px; }
 }
 

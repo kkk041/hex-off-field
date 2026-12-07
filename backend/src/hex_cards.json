@@ -718,5 +718,193 @@
       "kind": "fun",
       "variant": "underdog"
     }
+  },
+  {
+    "id": "v10_fun_strong",
+    "category": "趣味",
+    "name": "我是强者",
+    "effect": "",
+    "detail": "",
+    "rule": {
+      "kind": "fun",
+      "variant": "strong"
+    }
+  },
+  {
+    "id": "v11_fun_previous_half",
+    "category": "趣味",
+    "name": "不想努力了",
+    "effect": "",
+    "detail": "",
+    "rule": {
+      "kind": "fun",
+      "variant": "previousHalf"
+    }
+  },
+  {
+    "id": "v12_team_twin",
+    "category": "协作",
+    "name": "双生花",
+    "effect": "",
+    "detail": "",
+    "rule": {
+      "kind": "postGame",
+      "variant": "twin"
+    }
+  },
+  {
+    "id": "v12_team_theft",
+    "category": "协作",
+    "name": "梁上君子",
+    "effect": "",
+    "detail": "",
+    "rule": {
+      "kind": "interaction",
+      "variant": "theft"
+    }
+  },
+  {
+    "id": "v13_convert_remaining_gold",
+    "category": "转化",
+    "name": "富得流油",
+    "effect": "",
+    "detail": "",
+    "rule": {
+      "kind": "conversion",
+      "metric": "remainingGold",
+      "rate": 1.0
+    }
+  },
+  {
+    "id": "v14_tactic_five_items",
+    "category": "战术",
+    "name": "让你一件装备",
+    "effect": "",
+    "detail": "",
+    "rule": {
+      "kind": "milestone",
+      "variant": "fiveItems"
+    }
+  },
+  {
+    "id": "v14_tactic_no_items_eight",
+    "category": "战术",
+    "name": "开摆",
+    "effect": "",
+    "detail": "",
+    "rule": {
+      "kind": "milestone",
+      "variant": "noItemsEight"
+    }
+  },
+  {
+    "id": "v15_female_kills",
+    "category": "战术",
+    "name": "那女孩靠得太近了",
+    "effect": "",
+    "detail": "",
+    "rule": {
+      "kind": "milestone",
+      "variant": "femaleKills"
+    }
+  },
+  {
+    "id": "v15_change_digit",
+    "category": "战术",
+    "name": "变数",
+    "effect": "",
+    "detail": "",
+    "rule": {
+      "kind": "milestone",
+      "variant": "changeDigit"
+    }
+  },
+  {
+    "id": "v15_average",
+    "category": "战术",
+    "name": "绝对保底",
+    "effect": "",
+    "detail": "",
+    "rule": {
+      "kind": "milestone",
+      "variant": "roomAverage"
+    }
+  },
+  {
+    "id": "v15_slow_cook",
+    "category": "战术",
+    "name": "慢炖",
+    "effect": "",
+    "detail": "",
+    "rule": {
+      "kind": "milestone",
+      "variant": "slowCook"
+    }
+  },
+  {
+    "id": "v15_quick_draw",
+    "category": "战术",
+    "name": "快枪手",
+    "effect": "",
+    "detail": "",
+    "rule": {
+      "kind": "milestone",
+      "variant": "quickDraw"
+    }
+  },
+  {
+    "id": "v15_scars",
+    "category": "战术",
+    "name": "肉身成圣",
+    "effect": "",
+    "detail": "",
+    "rule": {
+      "kind": "milestone",
+      "variant": "scars"
+    }
+  },
+  {
+    "id": "v15_television",
+    "category": "协作",
+    "name": "老师，我送的是电视机",
+    "effect": "",
+    "detail": "",
+    "rule": {
+      "kind": "postGame",
+      "variant": "television"
+    }
+  },
+  {
+    "id": "v15_hatred",
+    "category": "协作",
+    "name": "滔天恨意",
+    "effect": "",
+    "detail": "",
+    "rule": {
+      "kind": "postGame",
+      "variant": "hatred"
+    }
+  },
+  {
+    "id": "v15_scratch",
+    "category": "趣味",
+    "name": "刮刮乐",
+    "effect": "",
+    "detail": "",
+    "rule": {
+      "kind": "postGame",
+      "variant": "scratch"
+    }
+  },
+  {
+    "id": "v15_slap",
+    "category": "战术",
+    "name": "扇巴掌",
+    "effect": "",
+    "detail": "",
+    "rule": {
+      "kind": "milestone",
+      "variant": "slap"
+    }
   }
 ]

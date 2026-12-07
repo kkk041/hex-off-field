@@ -3,8 +3,8 @@ import { ArrowLeft, ArrowRight, Clock3, RefreshCw, Swords, TrendingDown } from '
 import { request } from './api.js'
 import { lowestDamageIds, lowestSettlementIds, orderedTeams, ourTeamId } from './scoreboard.js'
 import ClientMatchChart from './ClientMatchChart.jsx'
-import SettlementBoard, { LowestNotice } from './Settlement.jsx'
-import Pagination, { savedPageSize } from './Pagination.jsx'
+import SettlementBoard from './Settlement.jsx'
+import Pagination from './Pagination.jsx'
 import PostGameOutcome from './PostGameOutcome.jsx'
 import './history.css'
 
@@ -16,6 +16,10 @@ let assetRequest
 const numbers = new Intl.NumberFormat('zh-CN')
 const compact = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 2 })
 const time = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
+const matchDate = new Intl.DateTimeFormat('en-US', { month: '2-digit', day: '2-digit' })
+const shortMatchDate = startedAt => matchDate.format(startedAt).replace('/', '-')
+const roomGameKey = game => `${game.platformId}/${game.gameId}`
+const roomGameMode = game => game.platformId === 'SIMULATION' ? '模拟对局' : mode(game)
 const queueNames = { 2400: '海克斯大乱斗', 450: '极地大乱斗', 420: '单双排', 440: '灵活排位', 400: '召唤师峡谷', 490: '快速模式', 1700: '斗魂竞技场' }
 const modeNames = { KIWI: '海克斯大乱斗', ARAM: '极地大乱斗', CLASSIC: '召唤师峡谷', CHERRY: '斗魂竞技场', TFT: '云顶之弈' }
 
@@ -163,7 +167,6 @@ function TeamPanel({ id, players, assets, ours = false, knownSide = true }) {
       <h3>{name} <span>{outcome(players[0]?.win)}</span></h3>
       <div>{metricColumns.map(({ key, short }) => <span key={key}>{short} <strong>{display(totals[key], compact)}</strong></span>)}</div>
     </div>
-    {ours && lowest.size > 0 && <LowestNotice names={players.filter(p => lowest.has(p.participantId)).map(p => p.riotId || `玩家 ${p.participantId}`)} players={players.filter(p => lowest.has(p.participantId))} renderIcon={player => <AssetIcon kind="champion" id={player.championId} assets={assets} />} damage={players.find(p => lowest.has(p.participantId)).stats.totalDamageDealtToChampions} tied={lowest.size > 1} />}
     <div className="history-team-scroll" tabIndex={0} role="region" aria-label={`${name}统计表`}>
       <table className="history-team-table">
         <thead><tr><th scope="col">选手</th><th scope="col">KDA</th><th scope="col">输出 / 承伤 / 治疗</th>
@@ -189,34 +192,15 @@ function TeamPanel({ id, players, assets, ours = false, knownSide = true }) {
   </section>
 }
 
-function MatchDetail({ game, assets, heading, embedded = false, chart: sharedChart }) {
+function MatchDetail({ game, assets, heading, chart: sharedChart }) {
   const [localChart, setChart] = useState(false)
   const chart = sharedChart ?? localChart
   const sides = orderedTeams(game)
   const ownTeam = ourTeamId(game)
   const ownPlayers = sides.find(([id]) => id === ownTeam)?.[1] ?? []
   const lowest = lowestDamageIds(ownPlayers)
-  const Title = embedded ? 'h3' : 'h1'
   return <>
-    <div className="history-overview">
-      <div className="history-game-meta"><p className={game.player?.win === true ? 'history-text-win' : game.player?.win === false ? 'history-text-loss' : undefined}>{outcome(game.player?.win)}</p>
-        <Title tabIndex={heading ? -1 : undefined} ref={heading}>{mode(game)}</Title>
-        <p><Clock3 aria-hidden="true" />{time.format(game.startedAt)} · {duration(game.duration)}</p>
-      </div>
-      {sides.length === 2 && <div className="history-score" aria-label="双方击杀数">
-        {sides.map(([id, players]) => {
-          const kills = players.map(player => player.stats.kills)
-          return <div key={id} className={`history-score-side hist-team-${id}`}>
-            <span>{id === ownTeam ? '我方击杀' : ownTeam ? '敌方击杀' : `${id === '100' ? '蓝方' : '红方'}击杀`}</span>
-            <strong>{display(kills.every(Number.isFinite) ? kills.reduce((sum, value) => sum + value, 0) : null)}</strong>
-          </div>
-        })}
-      </div>}
-      {game.player && <div className="history-own-stats">
-        <h2>我的本局数据</h2>
-        <SeriesMetrics stats={game.player.stats} />
-      </div>}
-    </div>
+    {heading && <h1 ref={heading} tabIndex={-1} className="visually-hidden">{mode(game)}</h1>}
     {sharedChart == null && <div className="match-switch" role="group" aria-label="战绩查看方式">
       <button className="button secondary" aria-pressed={!chart} onClick={() => setChart(false)}>数据表</button>
       <button className="button secondary" aria-pressed={chart} onClick={() => setChart(true)}>数据图表</button>
@@ -228,18 +212,32 @@ function MatchDetail({ game, assets, heading, embedded = false, chart: sharedCha
   </>
 }
 
-function AdjustedMatch({ game, assets, chart }) {
+const hasPendingReview = game => game?.settlement?.players.some(player => player.manualReview === 'pending')
+
+function AdjustedMatch({ game, assets, chart, onReview }) {
+  const pendingReview = hasPendingReview(game)
   const players = game.settlement.players.toSorted((a, b) => b.adjustedDamage - a.adjustedDamage)
     .map(result => ({ ...game.players.find(player => player.participantId === result.participantId), result }))
   return <>
-    {chart ? <MatchChart players={players} assets={assets} adjusted ourTeam={ourTeamId(game)} lowest={lowestSettlementIds(game.settlement.players)} /> : <SettlementBoard game={game} players={players} renderIcon={player => <AssetIcon kind="champion" id={player.championId} assets={assets} />} />}
-    {chart && players.some(p => p.result.postGame) && <section className="post-game-chart-summary" aria-label="本局赛后互动"><h3>赛后互动</h3>{players.filter(p => p.result.postGame).map(p => <article key={p.participantId}><strong>{p.result.nickname}</strong><PostGameOutcome outcome={p.result.postGame} /></article>)}</section>}
+    {pendingReview && <p className="history-reading-note" role="status">还有挑战待房主确认，当前伤害为暂算结果。</p>}
+    {chart ? <MatchChart players={pendingReview ? players : players.filter(p => !p.result.excludedFromRanking)} assets={assets} adjusted ourTeam={ourTeamId(game)}
+      lowest={pendingReview ? new Set() : lowestSettlementIds(game.settlement.players)} />
+      : <SettlementBoard game={game} players={players} onReview={onReview} pendingReview={pendingReview}
+        renderIcon={player => <AssetIcon kind="champion" id={player.championId} assets={assets} />} />}
+    {chart && !pendingReview && players.some(p => p.result.postGame) && <section className="post-game-chart-summary" aria-label="本局赛后互动"><h3>赛后互动</h3>{players.filter(p => p.result.postGame).map(p => <article key={p.participantId}><strong>{p.result.nickname}</strong><PostGameOutcome outcome={p.result.postGame} excluded={p.result.excludedFromRanking} /></article>)}</section>}
   </>
 }
 
-function RoomMatchContent({ game, assets, embedded = false }) {
+function RoomMatchContent({ game, assets, reload }) {
   const [view, setView] = useState('adjusted')
   const [chart, setChart] = useState(false)
+  async function review(participantId, approved) {
+    try {
+      await request(`/rooms/matches/${roomGameKey(game)}`, { participantId, approved })
+    } finally {
+      reload()
+    }
+  }
   return <>
     <div className="match-view-toolbar">
       <div className="match-mode-segment" role="group" aria-label="伤害结算方式">
@@ -253,119 +251,164 @@ function RoomMatchContent({ game, assets, embedded = false }) {
     </div>
     {!game.settlement && <p className="history-reading-note">这局没有可用的赛前选牌记录。</p>}
     <div className="match-view-panels">
-      {game.settlement && <div className={`match-view-panel${view === 'adjusted' ? ' is-active' : ''}`} inert={view !== 'adjusted'} aria-hidden={view !== 'adjusted'}><AdjustedMatch game={game} assets={assets} chart={chart} /></div>}
-      <div className={`match-view-panel${view === 'original' || !game.settlement ? ' is-active' : ''}`} inert={view !== 'original' && !!game.settlement} aria-hidden={view !== 'original' && !!game.settlement}><MatchDetail game={game} assets={assets} embedded={embedded} chart={chart} /></div>
+      {game.settlement && <div className={`match-view-panel${view === 'adjusted' ? ' is-active' : ''}`} inert={view !== 'adjusted'} aria-hidden={view !== 'adjusted'}><AdjustedMatch game={game} assets={assets} chart={chart} onReview={review} /></div>}
+      <div className={`match-view-panel${view === 'original' || !game.settlement ? ' is-active' : ''}`} inert={view !== 'original' && !!game.settlement} aria-hidden={view !== 'original' && !!game.settlement}><MatchDetail game={game} assets={assets} chart={chart} /></div>
     </div>
   </>
 }
 
 export function LatestRoomResult({ roomCode, latestGame, gameflow }) {
-  const [data, setData] = useState(null)
-  const [failure, setFailure] = useState(null)
   const assets = useAssets()
-  const gameKey = latestGame ? `${latestGame.platformId}/${latestGame.gameId}` : null
+  const gameKey = latestGame ? roomGameKey(latestGame) : null
   const key = `${roomCode}/${gameKey}`
-  const game = data?.key === key ? data.value : null
-  const error = failure?.key === key ? failure.message : null
+  const { data: game, error, retry } = useRoomHistoryData(
+    gameKey && `/rooms/matches/${gameKey}`, { retryErrors: true },
+  )
   const preparing = ['ChampSelect', 'Matchmaking', 'ReadyCheck', 'GameStart'].includes(gameflow?.phase)
   const previous = !!latestGame && (preparing || (gameflow?.gameId && gameflow.gameId !== latestGame.gameId))
 
-  useEffect(() => {
-    if (!gameKey) return
-    const controller = new AbortController()
-    let retry
-    async function load() {
-      try {
-        const value = await request(`/rooms/matches/${gameKey}`, undefined, controller.signal)
-        if (!controller.signal.aborted) {
-          setData({ key, value })
-          setFailure(null)
-        }
-      } catch (error) {
-        if (!controller.signal.aborted) {
-          setFailure({ key, message: error.message })
-          retry = window.setTimeout(load, 3000)
-        }
-      }
-    }
-    void load()
-    return () => { controller.abort(); window.clearTimeout(retry) }
-  }, [gameKey, key])
-
-  return <section className="room-latest-result" aria-labelledby="room-result-title">
-    <header className="room-result-heading">
-      <div><p className="room-result-eyebrow">赛后数据 · 自动更新</p>
-        <h2 id="room-result-title">{previous ? '上一局赛果' : '本局赛果'}</h2></div>
-    </header>
+  return <section className="room-latest-result" aria-label={previous ? '上一局赛果' : '本局赛果'}>
     {!gameKey && <p className="history-empty" role="status">对局结束后，伤害数据和赛果会自动展现在这里。</p>}
     {error && <p className="error" role="status">{error} 正在自动重试。</p>}
     {gameKey && !game && !error && <p className="history-empty" role="status">正在同步本局赛果…</p>}
     {game && <div className="room-result-content">
       {game.platformId === 'SIMULATION' && <p className="simulation-label">模拟赛果</p>}
-      <RoomMatchContent key={key} game={game} assets={assets} embedded />
+      <RoomMatchContent key={key} game={game} assets={assets} reload={retry} />
     </div>}
   </section>
 }
 
 export function RoomHistory({ selection }) {
-  const [data, setData] = useState(null)
-  const [failure, setFailure] = useState('')
-  const [reload, setReload] = useState(0)
+  const [page, setPage] = useState(1)
+  const { data: listing, error: listError, retry: retryList } = useRoomHistoryData(
+    `/rooms/matches/page?page=${page}`, { poll: page === 1 },
+  )
+  const games = listing?.items
+  const selectedKey = selection ?? (games?.length ? roomGameKey(games[0]) : null)
+  const { data: game, error: gameError, retry: retryGame } = useRoomHistoryData(
+    selectedKey && `/rooms/matches/${selectedKey}`,
+  )
   const assets = useAssets()
   const heading = useRef(null)
-  const path = selection ? `/rooms/matches/${selection}` : '/rooms/matches'
-  const shown = data?.path === path ? data.value : null
+
+  useEffect(() => { heading.current?.focus() }, [])
+
+  function changePage(nextPage) {
+    setPage(nextPage)
+    if (selection) window.location.hash = 'room-matches'
+  }
+
+  const entry = games?.find(item => roomGameKey(item) === selectedKey)
+  const selected = game ?? entry
+  const selectedWin = entry?.win ?? game?.player?.win ?? game?.players.find(player => String(player.teamId) === ourTeamId(game))?.win
+
+  return <main id="main" className="frame workspace room-history">
+    <header className="room-history-heading">
+      <h1 tabIndex={-1} ref={heading}>房间历史</h1>
+      <a className="button quiet history-back" href="#"><ArrowLeft aria-hidden="true" />返回房间</a>
+    </header>
+    <div className="room-history-layout">
+      <div className="room-history-index">
+        {listError && <div className="room-history-feedback">
+          <p className="error" role="alert">{listError}</p>
+          <button type="button" className="button secondary" onClick={retryList}>重试</button>
+        </div>}
+        {!games && !listError && <p className="room-history-feedback" role="status">正在打开对局列表…</p>}
+        {!!games?.length && <>
+          <nav className="room-history-games" aria-label="我的房间对局">
+            <ul>
+              {games.map(item => {
+                const key = roomGameKey(item)
+                return <li key={key}>
+                  <a className="room-history-game" href={`#room-matches/${key}`}
+                    aria-current={selectedKey === key ? 'true' : undefined}
+                    data-outcome={item.win === true ? 'win' : item.win === false ? 'loss' : undefined}>
+                    <AssetIcon kind="champion" id={item.championId} assets={assets} />
+                    <span className="room-history-game-meta">
+                      <strong>{roomGameMode(item)}</strong>
+                      <time dateTime={new Date(item.startedAt).toISOString()}>{shortMatchDate(item.startedAt)}</time>
+                    </span>
+                    <span className="room-history-game-outcome">{outcome(item.win)}</span>
+                  </a>
+                </li>
+              })}
+            </ul>
+          </nav>
+          <div className="room-history-picker">
+            <label htmlFor="room-match-picker">切换对局</label>
+            <select id="room-match-picker" value={selectedKey ?? ''}
+              onChange={event => { window.location.hash = `room-matches/${event.target.value}` }}>
+              {!entry && <option value={selectedKey}>当前对局</option>}
+              {games.map(item => <option key={roomGameKey(item)} value={roomGameKey(item)}>
+                {time.format(item.startedAt)} · {assets.champion[item.championId]?.name ?? roomGameMode(item)} · {outcome(item.win)}
+              </option>)}
+            </select>
+          </div>
+          <Pagination page={listing.page} total={listing.total} changePage={changePage} />
+        </>}
+      </div>
+      <section className="room-history-detail" aria-label="对局详情">
+        {selected && <header className="room-game-context">
+          <h2>{mode(selected)}</h2>
+          {(entry || game) && <strong className={selectedWin === true ? 'history-text-win' : selectedWin === false ? 'history-text-loss' : undefined}>
+            {outcome(selectedWin)}
+          </strong>}
+          {selected.platformId === 'SIMULATION' && <span className="simulation-label">模拟赛果</span>}
+          <time dateTime={new Date(selected.startedAt).toISOString()}><Clock3 aria-hidden="true" />
+            {time.format(selected.startedAt)} · {duration(selected.duration)}
+          </time>
+        </header>}
+        {gameError && <div className="room-history-feedback"><p className="error" role="alert">{gameError}</p>
+          <button type="button" className="button secondary" onClick={retryGame}>重试</button></div>}
+        {selectedKey && !game && !gameError && <p className="room-history-feedback" role="status">正在打开赛果…</p>}
+        {games?.length === 0 && !selectedKey && <div className="history-empty">
+          <strong>你还没有这个房间的战绩</strong>
+          <p>和房间队友打完并同步后，你的对局会出现在这里。</p>
+          <a className="button secondary history-link-button" href="#history">查看真实战绩</a>
+        </div>}
+        {game && <RoomMatchContent key={selectedKey} game={game} assets={assets} reload={retryGame} />}
+      </section>
+    </div>
+  </main>
+}
+
+function useRoomHistoryData(path, { poll = false, retryErrors = false } = {}) {
+  const [data, setData] = useState(null)
+  const [failure, setFailure] = useState(null)
+  const [revision, setRevision] = useState(0)
 
   useEffect(() => {
-    heading.current?.focus({ preventScroll: true })
-    window.scrollTo(0, 0)
-  }, [selection])
-
-  useEffect(() => {
+    if (!path) return
     const controller = new AbortController()
     let timer
+    let waitingForReview = false
     async function load() {
+      let failed = false
       try {
         const value = await request(path, undefined, controller.signal)
         if (controller.signal.aborted) return
-        setFailure('')
+        waitingForReview = hasPendingReview(value)
+        setFailure(null)
         setData({ path, value })
       } catch (error) {
-        if (!controller.signal.aborted) setFailure(error.message)
+        failed = true
+        if (!controller.signal.aborted) setFailure({ path, message: error.message })
       } finally {
-        if (!selection && !controller.signal.aborted) timer = window.setTimeout(load, 3000)
+        if ((poll || waitingForReview || retryErrors && failed) && !controller.signal.aborted) {
+          timer = window.setTimeout(load, poll ? 3000 : 2000)
+        }
       }
     }
-    setFailure('')
+    setFailure(null)
     void load()
     return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [path, selection, reload])
+  }, [path, poll, retryErrors, revision])
 
-  return <main id="main" className="frame workspace room-history">
-    <a className="button quiet history-back" href={selection ? '#room-matches' : '#'}><ArrowLeft aria-hidden="true" />
-      {selection ? '房间历史战绩' : '返回房间'}
-    </a>
-    <header className="page-heading"><h1 tabIndex={-1} ref={heading}>{selection ? '对局详情' : '房间历史战绩'}</h1>
-      {shown?.platformId === 'SIMULATION' && <span className="simulation-label">模拟赛果</span>}
-    </header>
-    {failure && <div className="history-empty"><p className="error" role="alert">{failure}</p>
-      <button className="button secondary" onClick={() => setReload(value => value + 1)}>重试</button></div>}
-    {!failure && !shown && <p className="history-empty" role="status">正在打开战绩…</p>}
-    {!selection && shown && <div className="history-list room-game-list">
-      {shown.length ? shown.map(game => <a className="room-game-link" key={`${game.platformId}/${game.gameId}`}
-        href={`#room-matches/${game.platformId}/${game.gameId}`}>
-        <strong>{mode(game)}</strong>
-        {game.platformId === 'SIMULATION' && <span className="simulation-label">模拟</span>}
-        <span>{time.format(game.startedAt)} · {duration(game.duration)}</span>
-        <ArrowRight aria-hidden="true" />
-      </a>) : <div className="history-empty">
-        <strong>房间还没有赛果</strong>
-        <p>房主连上 LOL 后，接下来打完的对局会出现在这里。以前打过的对局可以去「真实战绩」看。</p>
-        <a className="button secondary history-link-button" href="#history">查看真实战绩</a>
-      </div>}
-    </div>}
-    {selection && shown && <RoomMatchContent key={selection} game={shown} assets={assets} />}
-  </main>
+  return {
+    data: data?.path === path ? data.value : null,
+    error: failure?.path === path ? failure.message : null,
+    retry: () => setRevision(value => value + 1),
+  }
 }
 
 function EmptyHistory({ user, status, openSettings }) {
@@ -402,8 +445,7 @@ export default function History({ selection, user, collectorStatus, openSettings
   const assets = useAssets()
   const heading = useRef(null)
   const [page, setPage] = useState(1)
-  const [pageSize, setPageSize] = useState(savedPageSize)
-  const path = selection ? `/history/${selection}` : `/history/page?page=${page}&pageSize=${pageSize}${queue ? `&queue=${encodeURIComponent(queue)}` : ''}`
+  const path = selection ? `/history/${selection}` : `/history/page?page=${page}${queue ? `&queue=${encodeURIComponent(queue)}` : ''}`
   const listing = records?.path === path ? records.data : null
 
   useEffect(() => {
@@ -430,8 +472,7 @@ export default function History({ selection, user, collectorStatus, openSettings
   const filters = Array.from(new Map((listing?.queues ?? records?.data.queues ?? []).map(record => [String(record.queueId), mode(record)])))
   const visible = listing?.items ?? []
   function changePage(value) { setPage(value); window.scrollTo({ top: 0, behavior: 'instant' }) }
-  function changeSize(value) { setPageSize(value); setPage(1); try { localStorage.setItem('history-page-size', String(value)) } catch { /* optional preference */ } }
-  const pagination = listing && <Pagination page={listing.page} pageSize={pageSize} total={listing.total} changePage={changePage} changeSize={changeSize} />
+  const pagination = listing && <Pagination page={listing.page} total={listing.total} changePage={changePage} />
   const selected = game && game.key === selection ? game.data : null
   const gameName = user.riotId || user.pendingRiotId
   const headingReady = !selection || !!selected

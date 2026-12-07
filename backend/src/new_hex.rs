@@ -1,0 +1,332 @@
+use std::{collections::HashSet, sync::LazyLock};
+
+use serde::Deserialize;
+
+use crate::{
+    draft::Card,
+    hex_interactions::fixed_roll,
+    hex_rules::Rule,
+    matches::{DAMAGE, MatchReport},
+    settlement::{Entrant, ResultRow},
+};
+
+#[derive(Deserialize)]
+struct GenderTable {
+    female: HashSet<i64>,
+    male: HashSet<i64>,
+}
+
+static GENDERS: LazyLock<GenderTable> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("champion_gender.json")).expect("valid champion genders")
+});
+
+pub(crate) fn description(rule: &Rule) -> Option<(&'static str, &'static str)> {
+    Some(match rule {
+        Rule::Milestone { variant } => match variant.as_str() {
+            "femaleKills" => (
+                "本局每亲手击杀敌方女性英雄1次，结算伤害增加原始伤害的1.2%，可无限叠加。",
+                "同一个英雄可以重复计数，击杀3次就加3.6%。千珏算女性英雄。双方都没有女性英雄时，触发「群雄争霸」，伤害加10%。",
+            ),
+            "changeDigit" => (
+                "随机挑一位原伤数字翻倍或减半。",
+                "每局抽一次，个位也会被抽中。减半向下取整，翻倍超过9时直接写入两位。",
+            ),
+            "roomAverage" => (
+                "取另外四位队友的原始伤害平均值，替代你的伤害。",
+                "需要五名房间成员在同一队。平均值向下取整，好友互动仍可影响结算。",
+            ),
+            "slowCook" => (
+                "每打满一分钟，伤害加0.8%。",
+                "按整分钟累计，基于原始伤害计算。",
+            ),
+            "quickDraw" => (
+                "起始加伤25%，每打满一分钟少0.8个百分点。",
+                "按原始伤害计算。加成可以降为负数，变成扣伤害。",
+            ),
+            "scars" => (
+                "用承受伤害的80%替代你的原始伤害。",
+                "基于赛后总承伤，向下取整，好友互动仍可影响结算。",
+            ),
+            "slap" => (
+                "每有1点控制得分，伤害加0.1%。",
+                "直接按赛后面板显示的控制得分计算。比如100点，就加10%原始伤害。",
+            ),
+            _ => return None,
+        },
+        Rule::PostGame { variant } => match variant.as_str() {
+            "television" => (
+                "若你垫底，从第一名转走其伤害的10%。",
+                "全房唯一。按个人牌效和伤害互动后的当时分数判定一次，并列垫底也能触发。第一名并列时随机选一位，全员同分时不触发。",
+            ),
+            "hatred" => (
+                "指定一名队友，使其局外海克斯失效，自己扣10%原伤。",
+                "全房唯一。目标实际同队参赛且带了海克斯才生效，选定后全房可见。超时不会自动选择此牌。",
+            ),
+            "scratch" => (
+                "随机一人退出本局伤害排名，保留奖励资格。",
+                "全房唯一。从同队房间成员中抽，持牌人也可能被抽到。至少两人时生效。",
+            ),
+            _ => return None,
+        },
+        _ => return None,
+    })
+}
+
+fn add_bonus(raw: i64, per_mille: i128) -> i64 {
+    (i128::from(raw) + i128::from(raw) * per_mille / 1000).clamp(0, i128::from(i64::MAX)) as i64
+}
+
+fn female_kills(report: &MatchReport, own: &Entrant<'_>, raw: i64) -> (i64, String) {
+    if report.players.len() != 10
+        || report.players.iter().any(|p| {
+            !GENDERS.male.contains(&p.champion_id) && !GENDERS.female.contains(&p.champion_id)
+        })
+    {
+        return (raw, "英雄性别资料不全，本局未判定。".into());
+    }
+    if report
+        .players
+        .iter()
+        .all(|p| GENDERS.male.contains(&p.champion_id))
+    {
+        return (
+            add_bonus(raw, 100),
+            "彩蛋「群雄争霸」触发。全局无女性英雄，伤害加10%。".into(),
+        );
+    }
+    let stats = &own.player.stats;
+    let mut total = 0i128;
+    let mut kills = 0i128;
+    for enemy in report
+        .players
+        .iter()
+        .filter(|p| p.team_id != own.player.team_id)
+    {
+        let count = i128::from(
+            *stats
+                .get(&format!("hexKillsAgainst{}", enemy.participant_id))
+                .unwrap_or(&0),
+        );
+        total += count;
+        if GENDERS.female.contains(&enemy.champion_id) {
+            kills += count;
+        }
+    }
+    // A verified zero-kill scoreboard needs no timeline evidence.
+    if stats.get("kills").copied().map(i128::from) != Some(total)
+        || (total != 0 && stats.get("hexKillBreakdownVerified") != Some(&1))
+    {
+        return (raw, "本局击杀明细不全，未追加伤害。".into());
+    }
+    (
+        add_bonus(raw, kills * 12),
+        format!("亲手击杀敌方女性英雄 {kills} 次，每次增加原始伤害的1.2%。"),
+    )
+}
+
+fn change_digit(report: &MatchReport, participant: i64, raw: i64) -> (i64, String) {
+    let digits = raw.to_string();
+    let index =
+        (fixed_roll(report, participant, 0, "digitPosition") % digits.len() as u64) as usize;
+    let digit = digits.as_bytes()[index] - b'0';
+    let doubles = fixed_roll(report, participant, 0, "digitOp").is_multiple_of(2);
+    let (sign, value) = if doubles {
+        ("×", digit * 2)
+    } else {
+        ("÷", digit / 2)
+    };
+    let changed = format!("{}{value}{}", &digits[..index], &digits[index + 1..]);
+    let adjusted = changed
+        .parse::<i128>()
+        .unwrap_or(i128::MAX)
+        .min(i128::from(i64::MAX)) as i64;
+    (
+        adjusted,
+        format!(
+            "从左数第 {} 位，{digit} {sign} 2 变为 {value}，伤害 {raw} → {adjusted}。",
+            index + 1
+        ),
+    )
+}
+
+pub(crate) fn personal(
+    rule: &Rule,
+    report: &MatchReport,
+    own: &Entrant<'_>,
+    room: &[Entrant<'_>],
+) -> Option<(i64, String)> {
+    description(rule)?;
+    let raw = own.player.stats[DAMAGE];
+    let minutes = i128::from(report.game_duration / 60);
+    let Rule::Milestone { variant } = rule else {
+        return Some((raw, "本牌在房间伤害结算时判定。".into()));
+    };
+    Some(match variant.as_str() {
+        "femaleKills" => female_kills(report, own, raw),
+        "changeDigit" => change_digit(report, own.player.participant_id, raw),
+        "roomAverage" => {
+            let peers: Vec<_> = room
+                .iter()
+                .filter(|other| {
+                    other.user_id != own.user_id && other.player.team_id == own.player.team_id
+                })
+                .collect();
+            if peers.len() != 4 {
+                (raw, "这局同队房间成员不足五人，继续使用原始伤害。".into())
+            } else {
+                let sum: i128 = peers
+                    .iter()
+                    .map(|p| i128::from(p.player.stats[DAMAGE]))
+                    .sum();
+                let average = (sum / 4) as i64;
+                (
+                    average,
+                    format!("另外四位队友的原始伤害合计 {sum}，平均 {average}。"),
+                )
+            }
+        }
+        "slowCook" => (
+            add_bonus(raw, minutes * 8),
+            format!("打满 {minutes} 分钟，每分钟加0.8%原伤。"),
+        ),
+        "quickDraw" => {
+            let rate = 250 - minutes * 8;
+            (
+                add_bonus(raw, rate),
+                format!(
+                    "打满 {minutes} 分钟，伤害变化 {:+.1}%。",
+                    rate as f64 / 10.0
+                ),
+            )
+        }
+        "scars" => match own.player.stats.get("totalDamageTaken") {
+            Some(&taken) => (
+                (i128::from(taken) * 8 / 10) as i64,
+                format!("承受伤害 {taken} × 80%，向下取整。"),
+            ),
+            None => (raw, "本局未读到承受伤害，继续使用原始伤害。".into()),
+        },
+        "slap" => match own.player.stats.get("timeCCingOthers") {
+            Some(&score) => (
+                add_bonus(raw, i128::from(score)),
+                format!("控制得分 {score}，每点加0.1%原伤。"),
+            ),
+            None => (raw, "本局未读到控制得分，未追加伤害。".into()),
+        },
+        _ => return None,
+    })
+}
+
+fn variant(card: Option<&Card>, name: &str) -> bool {
+    matches!(card.and_then(|c| c.rule.as_ref()), Some(Rule::PostGame { variant }) if variant == name)
+}
+
+pub(crate) fn hatred_target(
+    cards: &[Option<Card>],
+    entrants: &[Entrant<'_>],
+) -> Option<(usize, usize)> {
+    let source = cards
+        .iter()
+        .position(|card| variant(card.as_ref(), "hatred"))?;
+    let holder = &entrants[source];
+    let target = holder.hand?.target_user_id?;
+    let target = entrants.iter().enumerate().position(|(index, other)| {
+        index != source
+            && other.user_id == target
+            && other.player.team_id == holder.player.team_id
+            && cards[index].is_some()
+    })?;
+    Some((source, target))
+}
+
+pub(crate) fn apply_rank_effects(
+    report: &MatchReport,
+    entrants: &[Entrant<'_>],
+    rows: &mut [ResultRow],
+) {
+    if let Some(holder) = rows
+        .iter()
+        .position(|row| variant(row.card.as_ref(), "scratch"))
+    {
+        let team = entrants[holder].player.team_id;
+        let mut members: Vec<_> = (0..rows.len())
+            .filter(|&i| entrants[i].player.team_id == team)
+            .collect();
+        members.sort_by_key(|&i| rows[i].participant_id);
+        if members.len() >= 2 {
+            let target = members[(fixed_roll(report, rows[holder].participant_id, 0, "scratch")
+                % members.len() as u64) as usize];
+            let name = rows[target].nickname.clone();
+            rows[target].excluded_from_ranking = true;
+            rows[target]
+                .post_game
+                .get_or_insert_with(Default::default)
+                .reward_access = Some("restored");
+            crate::post_game::note(
+                &mut rows[target],
+                "刮刮乐抽中了你，本局仍可参与奖励。".into(),
+            );
+            if holder != target {
+                crate::post_game::note(&mut rows[holder], format!("刮刮乐抽中{name}。"));
+            }
+        }
+    }
+
+    if let Some(holder) = rows
+        .iter()
+        .position(|row| variant(row.card.as_ref(), "television"))
+    {
+        let team = entrants[holder].player.team_id;
+        let peers: Vec<_> = (0..rows.len())
+            .filter(|&i| {
+                i != holder && !rows[i].excluded_from_ranking && entrants[i].player.team_id == team
+            })
+            .collect();
+        let holder_damage = rows[holder].adjusted_damage;
+        if rows[holder].excluded_from_ranking
+            || peers
+                .iter()
+                .any(|&i| rows[i].adjusted_damage < holder_damage)
+        {
+            return;
+        }
+        let Some(top) = peers
+            .iter()
+            .map(|&i| rows[i].adjusted_damage)
+            .max()
+            .filter(|&top| top > holder_damage)
+        else {
+            return;
+        };
+        let mut leaders: Vec<_> = peers
+            .into_iter()
+            .filter(|&i| rows[i].adjusted_damage == top)
+            .collect();
+        leaders.sort_by_key(|&i| rows[i].participant_id);
+        let target = leaders[(fixed_roll(report, rows[holder].participant_id, 0, "television")
+            % leaders.len() as u64) as usize];
+        let points = (top / 10).min(i64::MAX - holder_damage);
+        rows[holder].adjusted_damage += points;
+        rows[target].adjusted_damage -= points;
+        if rows[target].display_damage.is_some() {
+            rows[target].display_damage = Some(
+                rows[target]
+                    .adjusted_damage
+                    .to_string()
+                    .chars()
+                    .rev()
+                    .collect(),
+            );
+        }
+        let source_name = rows[holder].nickname.clone();
+        let target_name = rows[target].nickname.clone();
+        crate::post_game::note(
+            &mut rows[holder],
+            format!("从当时第一名{target_name}转来 {points} 伤害。"),
+        );
+        crate::post_game::note(
+            &mut rows[target],
+            format!("电视机 · 向{source_name}转出 {points} 伤害。"),
+        );
+    }
+}

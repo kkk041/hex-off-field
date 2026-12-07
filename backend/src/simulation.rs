@@ -8,6 +8,7 @@ use serde::Deserialize;
 
 use crate::{
     draft::{Card, DraftError, LockedHand, simulation_hands},
+    hex_rules::REMAINING_GOLD,
     history::GameKey,
     matches::{
         DAMAGE, MatchReport, MemberSnapshot, Player, SIMULATION_PLATFORM, attach_room_game,
@@ -180,11 +181,14 @@ fn random_report(room_code: String, members: &[MemberSnapshot]) -> MatchReport {
     ];
     let kills: [i64; 10] = std::array::from_fn(|_| rng.random_range(2..=duration / 75));
     let mut deaths = [0; 10];
+    let mut kills_against = [[0; 10]; 10];
     // Each generated kill also counts as an opposing player's death.
     for (index, count) in kills.iter().enumerate() {
         let enemy_side = 1 - index / 5;
         for _ in 0..*count {
-            deaths[enemy_side * 5 + rng.random_range(0..5)] += 1;
+            let victim = enemy_side * 5 + rng.random_range(0..5);
+            deaths[victim] += 1;
+            kills_against[index][victim] += 1;
         }
     }
     let players = (0..10)
@@ -219,6 +223,7 @@ fn random_report(room_code: String, members: &[MemberSnapshot]) -> MatchReport {
                 ("totalHeal".to_owned(), rng.random_range(1..=22) * duration),
                 ("totalUnitsHealed".to_owned(), rng.random_range(1..=19)),
                 ("kills".to_owned(), kills),
+                ("hexKillBreakdownVerified".to_owned(), 1),
                 ("deaths".to_owned(), deaths[index]),
                 (
                     "assists".to_owned(),
@@ -228,6 +233,7 @@ fn random_report(room_code: String, members: &[MemberSnapshot]) -> MatchReport {
                     "goldEarned".to_owned(),
                     rng.random_range(10..=18) * duration,
                 ),
+                (REMAINING_GOLD.to_owned(), rng.random_range(0..=5000)),
                 (
                     "totalMinionsKilled".to_owned(),
                     rng.random_range(3..=duration / 12),
@@ -273,9 +279,13 @@ fn random_report(room_code: String, members: &[MemberSnapshot]) -> MatchReport {
             {
                 stats.insert(key.to_owned(), i64::from(multi == offset as i64 + 2));
             }
+            for (victim, &count) in kills_against[index].iter().enumerate().filter(|(_, count)| **count > 0) {
+                stats.insert(format!("hexKillsAgainst{}", victim + 1), count);
+            }
             equipment.shuffle(&mut rng);
-            for (slot, item) in equipment[..rng.random_range(3..=6)].iter().enumerate() {
-                stats.insert(format!("item{slot}"), *item);
+            let occupied_slots = rng.random_range(3..=6);
+            for (slot, &item) in equipment[..6].iter().enumerate() {
+                stats.insert(format!("item{slot}"), if slot < occupied_slots { item } else { 0 });
             }
             Player {
                 participant_id: index as i64 + 1,

@@ -1,6 +1,6 @@
 use crate::{
     draft::{CARDS, LockedHand},
-    hex_rules::{Rule, evaluate},
+    hex_rules::{REMAINING_GOLD, Rule, evaluate},
     matches::MatchReport,
     settlement::{Entrant, settle},
 };
@@ -10,7 +10,7 @@ fn report() -> MatchReport {
     let players:Vec<_>=(1..=10).map(|i|json!({"participantId":i,"puuid":format!("player-{i}"),"gameName":format!("玩家{i}"),"championId":22,"teamId":if i<=5{100}else{200},"stats":{
         "totalDamageDealtToChampions":10000,"totalHeal":8000,"totalDamageTaken":50000,"damageSelfMitigated":40000,
         "physicalDamageTaken":30000,"magicalDamageTaken":20000,"damageDealtToObjectives":4000,"damageDealtToTurrets":3000,"goldEarned":12000,
-        "kills":6,"deaths":6,"assists":15,"timeCCingOthers":35,"goldSpent":11000,"turretKills":1,
+        "kills":6,"deaths":6,"assists":15,"timeCCingOthers":35,"goldSpent":11000,"remainingGold":1800,"turretKills":1,
         "physicalDamageDealtToChampions":5000,"magicDamageDealtToChampions":4000,"trueDamageDealtToChampions":1000,
         "longestTimeSpentLiving":200,"largestMultiKill":2,"largestKillingSpree":3,"champLevel":18
     }})).collect();
@@ -540,15 +540,15 @@ fn multiple_bombs_add_raw_damage_deductions_without_compounding_or_rerolling() {
 
 #[test]
 fn all_catalog_cards_use_available_metrics_and_obey_caps() {
-    assert_eq!(CARDS.len(), 60);
-    assert_eq!(CARDS.iter().filter(|c| c.category == "趣味").count(), 13);
+    assert_eq!(CARDS.len(), 77);
+    assert_eq!(CARDS.iter().filter(|c| c.category == "趣味").count(), 16);
     assert_eq!(
         CARDS
             .iter()
             .map(|c| &c.id)
             .collect::<std::collections::BTreeSet<_>>()
             .len(),
-        60
+        77
     );
     let r = report();
     let own = Entrant {
@@ -561,6 +561,10 @@ fn all_catalog_cards_use_available_metrics_and_obey_caps() {
     for c in CARDS.iter() {
         assert!(c.rule.as_ref().unwrap().valid());
         let (value, explanation) = evaluate(c, &r, &own, std::slice::from_ref(&own));
+        if crate::new_hex::description(c.rule.as_ref().unwrap()).is_some() {
+            assert!(!explanation.is_empty(), "{}", c.name);
+            continue;
+        }
         assert!(!explanation.contains("缺少"), "{}: {}", c.name, explanation);
         let cap = if c.id == "v9_fun_underdog" {
             18000
@@ -569,9 +573,122 @@ fn all_catalog_cards_use_available_metrics_and_obey_caps() {
         } else {
             11500
         };
-        assert!((10000..=cap).contains(&value), "{}: {}", c.name, value);
+        let min = if c.id == "v10_fun_strong" { 7000 } else { 10000 };
+        assert!((min..=cap).contains(&value), "{}: {}", c.name, value);
         assert_eq!(evaluate(c, &r, &own, std::slice::from_ref(&own)).0, value);
     }
+}
+
+#[test]
+fn remaining_gold_adds_the_recorded_balance_without_a_cap_or_fallback() {
+    let card = crate::draft::catalog_card("v13_convert_remaining_gold").unwrap();
+    let mut r = report();
+    for (balance, expected) in [(Some(6000), 16000), (Some(0), 10000), (None, 10000)] {
+        r.players[0].stats.remove(REMAINING_GOLD);
+        if let Some(gold) = balance {
+            r.players[0].stats.insert(REMAINING_GOLD.into(), gold);
+        }
+        let own = Entrant {
+            player: &r.players[0],
+            nickname: "玩家".into(),
+            hand: None,
+            user_id: 1,
+            previous_damage: None,
+        };
+        let (damage, reason) = evaluate(card, &r, &own, std::slice::from_ref(&own));
+        assert_eq!(damage, expected);
+        assert_eq!(reason.contains("缺少"), balance.is_none());
+    }
+}
+
+#[test]
+fn female_kills_require_evidence_and_treat_kindred_as_female() {
+    let card = crate::draft::catalog_card("v15_female_kills").unwrap();
+    let mut game = report();
+    for player in &mut game.players {
+        player.champion_id = 86;
+    }
+    assert_eq!(score(&game, card).0, 11000);
+    game.players[5].champion_id = 203;
+    assert_eq!(score(&game, card).0, 10000);
+    let stats = &mut game.players[0].stats;
+    stats.extend([
+        ("hexKillsAgainst6".into(), 3),
+        ("hexKillsAgainst7".into(), 3),
+        ("hexKillBreakdownVerified".into(), 1),
+    ]);
+    assert_eq!(score(&game, card).0, 10360);
+}
+
+#[test]
+fn duration_damage_taken_and_control_use_the_requested_rates() {
+    let mut game = report();
+    game.game_duration = 15 * 60 + 59;
+    for (id, expected) in [
+        ("v15_slow_cook", 11200), ("v15_quick_draw", 11300),
+        ("v15_scars", 40000), ("v15_slap", 10350),
+    ] {
+        assert_eq!(score(&game, crate::draft::catalog_card(id).unwrap()).0, expected);
+    }
+    game.game_duration = 32 * 60;
+    let (damage, reason) = score(&game, crate::draft::catalog_card("v15_quick_draw").unwrap());
+    assert_eq!(damage, 9940);
+    assert!(reason.contains("-0.6%"));
+}
+
+#[test]
+fn rank_effects_remove_a_card_transfer_damage_and_exempt_one_player() {
+    let baseline = ["v15_hatred", "v9_fun_underdog", "v15_television", "v15_scratch", "v15_slap"];
+    let mut game = report();
+    for (player, damage) in game.players.iter_mut().zip([40000, 50000, 10000, 45000, 30000]) {
+        player.stats.insert(crate::matches::DAMAGE.into(), damage);
+    }
+    let hands: Vec<_> = baseline.iter().enumerate().map(|(i, id)| LockedHand {
+        user_id: i as i64 + 1, card_id: (*id).into(), automatic: false,
+        target_user_id: (i == 0).then_some(2), puuid_at_deal: None, card_json: None,
+    }).collect();
+    let entrants: Vec<_> = game.players[..5].iter().zip(&hands).map(|(player, hand)| Entrant {
+        player, nickname: format!("队员{}", hand.user_id), hand: Some(hand),
+        user_id: hand.user_id, previous_damage: None,
+    }).collect();
+    let result = settle(&game, &entrants).unwrap();
+    let scores = &result.players;
+    assert_eq!(scores[0].adjusted_damage, 36000);
+    assert!(scores[1].card_disabled);
+    assert_eq!(scores[1].card.as_ref().unwrap().id, baseline[1]);
+    assert_eq!(scores.iter().filter(|p| p.excluded_from_ranking).count(), 1);
+    let excluded = scores.iter().find(|p| p.excluded_from_ranking).unwrap();
+    assert_eq!(excluded.post_game.as_ref().unwrap().reward_access, Some("restored"));
+    assert_eq!(scores.iter().map(|p| p.adjusted_damage).sum::<i64>(), 172050);
+    if !scores[2].excluded_from_ranking {
+        assert_eq!(scores[2].adjusted_damage, if scores[1].excluded_from_ranking {14500} else {15000});
+    }
+    let average = crate::draft::catalog_card("v15_average").unwrap();
+    assert_eq!(evaluate(average, &game, &entrants[0], &entrants).0, 33750);
+}
+
+#[test]
+fn gear_challenges_require_confirmation_and_check_the_available_match_facts() {
+    use crate::match_review::{ReviewStatus, evaluate};
+
+    let mut game = report();
+    let five_items = Rule::Milestone { variant: "fiveItems".into() };
+    let no_items_eight = Rule::Milestone { variant: "noItemsEight".into() };
+    for slot in 0..7 {
+        game.players[0].stats.insert(format!("item{slot}"), 3001);
+    }
+    let check = |game: &MatchReport, rule: &Rule, decision| {
+        let (status, damage, _) = evaluate(rule, game, &game.players[0], 10_006, decision).unwrap();
+        (status, damage)
+    };
+    assert_eq!(check(&game, &five_items, Some(true)), (ReviewStatus::Ineligible, 10_006));
+    game.players[0].stats.insert("item5".into(), 0);
+    assert_eq!(check(&game, &five_items, None), (ReviewStatus::Pending, 10_006));
+    assert_eq!(check(&game, &five_items, Some(true)), (ReviewStatus::Approved, 11_807));
+    assert_eq!(check(&game, &five_items, Some(false)), (ReviewStatus::Rejected, 10_006));
+    assert_eq!(check(&game, &no_items_eight, Some(true)), (ReviewStatus::Approved, 12_007));
+    game.game_duration = 479;
+    assert_eq!(check(&game, &no_items_eight, Some(true)), (ReviewStatus::Ineligible, 10_006));
 }
 
 #[test]
@@ -854,6 +971,62 @@ fn underdog_adds_exactly_eight_thousand_even_with_zero_raw_damage() {
 }
 
 #[test]
+fn strong_deducts_only_the_holders_raw_damage() {
+    let result = interaction_result(
+        [50001, 20000, 10000, 0, i64::MAX],
+        [
+            "v10_fun_strong",
+            "v2_tactic_01",
+            "v2_tactic_01",
+            "v10_fun_strong",
+            "v10_fun_strong",
+        ],
+    );
+    assert_eq!(result.version, 10);
+    assert_eq!(result.players[0].original_damage, 50001);
+    assert_eq!(result.players[0].adjusted_damage, 35001);
+    assert_eq!(result.players[1].adjusted_damage, 21200);
+    assert_eq!(result.players[3].adjusted_damage, 0);
+    assert_eq!(
+        result.players[4].adjusted_damage,
+        (i128::from(i64::MAX) - i128::from(i64::MAX) * 3 / 10) as i64
+    );
+}
+
+#[test]
+fn previous_half_replaces_current_damage_and_ignores_incoming_damage_effects() {
+    let card_id = "v11_fun_previous_half";
+    let card = crate::draft::catalog_card(card_id).unwrap();
+    assert_eq!(card.unique_key(), Some("previousHalf"));
+    let r = report();
+    let hands = [card_id, "v6_team_dive_bomb"].map(|id| LockedHand {
+        user_id: 0,
+        card_id: id.into(),
+        automatic: false,
+        target_user_id: None,
+        puuid_at_deal: None,
+        card_json: None,
+    });
+    let mut entrants = [0, 1].map(|i| Entrant {
+        player: &r.players[i],
+        nickname: format!("玩家{}", i + 1),
+        hand: Some(&hands[i]),
+        user_id: (i + 1) as i64,
+        previous_damage: None,
+    });
+    assert_eq!(evaluate(card, &r, &entrants[0], &entrants).0, 10000);
+    entrants[0].previous_damage = Some(83_001);
+    let settled = settle(&r, &entrants).unwrap();
+    assert_eq!(settled.version, 11);
+    assert_eq!(settled.players[0].original_damage, 10000);
+    assert_eq!(settled.players[0].adjusted_damage, 41_500);
+    assert!(settled.players[0].team_effects.is_empty());
+    assert_eq!(settled.players[1].adjusted_damage, 9000);
+    entrants[0].previous_damage = Some(0);
+    assert_eq!(settle(&r, &entrants).unwrap().players[0].adjusted_damage, 0);
+}
+
+#[test]
 fn buffed_blind_box_uses_all_new_rates_without_extra_caps() {
     let card = crate::draft::catalog_card("v2_fun_07_buff_v9").unwrap();
     let mut r = report();
@@ -912,6 +1085,53 @@ fn post_result(
         })
         .collect();
     settle(&r, &entrants).unwrap()
+}
+
+#[test]
+fn theft_moves_three_percent_of_each_teammates_original_damage() {
+    let damage = [50_000, 40_003, 30_009, 20_000, 10_000];
+    let result = interaction_result(damage, [
+        "v12_team_theft", "v3_fun_reverse", "v3_fun_reverse", "v3_fun_reverse", "v3_fun_reverse",
+    ]);
+    let scores: Vec<_> = result.players.iter().map(|row| row.adjusted_damage).collect();
+    assert_eq!(scores, [53_000, 38_803, 29_109, 19_400, 9_700]);
+    assert_eq!(scores.iter().sum::<i64>(), damage.iter().sum::<i64>());
+    assert_eq!(result.players[0].team_effects.len(), 4);
+}
+
+#[test]
+fn twin_uses_both_scores_after_personal_effects_and_doubles_a_tied_minimum() {
+    let mut r = report();
+    for (player, damage) in r.players.iter_mut().zip([30_001, 50_000, 41_500, 60_000, 70_000]) {
+        player.stats.insert(crate::matches::DAMAGE.into(), damage);
+    }
+    let hands = ["v12_team_twin", "v2_tactic_01"].map(|id| LockedHand {
+        user_id: 1,
+        card_id: id.into(),
+        automatic: false,
+        target_user_id: Some(2),
+        puuid_at_deal: None,
+        card_json: None,
+    });
+    let entrants: Vec<_> = r.players[..5].iter().enumerate().map(|(i, player)| Entrant {
+        player,
+        nickname: format!("玩家{}", i + 1),
+        hand: hands.get(i),
+        user_id: i as i64 + 1,
+        previous_damage: None,
+    }).collect();
+    let settled = settle(&r, &entrants).unwrap();
+    assert_eq!(settled.version, 12);
+    for row in &settled.players[..2] {
+        assert_eq!(row.adjusted_damage, 41_500);
+        assert!(row.post_game.as_ref().unwrap().double_penalty);
+    }
+    assert_eq!(settled.players[2].adjusted_damage, 41_500);
+    assert!(settled.players[2].post_game.is_none());
+
+    let missing_partner = settle(&r, &entrants[..1]).unwrap();
+    assert_eq!(missing_partner.players[0].adjusted_damage, 30_001);
+    assert!(!missing_partner.players[0].post_game.as_ref().unwrap().double_penalty);
 }
 
 #[test]

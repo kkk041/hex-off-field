@@ -21,7 +21,7 @@ export const metricGroups = [
     ['neutralMinionsKilledTeamJungle', '击杀我方野怪'], ['neutralMinionsKilledEnemyJungle', '击杀敌方野怪'],
   ] },
   { name: '战斗表现', metrics: [
-    ['kills', '击杀'], ['deaths', '死亡'], ['assists', '助攻'], ['timeCCingOthers', '控制敌人时间（秒）'],
+    ['kills', '击杀'], ['deaths', '死亡'], ['assists', '助攻'], ['timeCCingOthers', '控制得分'],
     ['largestKillingSpree', '最长连杀'], ['largestMultiKill', '最多连续击杀'],
   ] },
 ]

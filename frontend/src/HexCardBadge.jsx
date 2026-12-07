@@ -1,6 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import HexEmblem from './HexEmblem.jsx'
+import HexCardAuthor from './HexCardAuthor.jsx'
 import { isUniqueCard } from './card-constraints.js'
 import './hex-card-badge.css'
 
@@ -33,6 +34,7 @@ export default function HexCardBadge({ card, automatic = false, iconOnly = false
     </button>
     {open && createPortal(<div ref={tooltip} id={id} role="tooltip" className="hex-card-tooltip" style={{ left: position?.left ?? 0, top: position?.top ?? 0, visibility: position ? 'visible' : 'hidden' }}>
       <header><HexEmblem card={card} /><div><span>{card.category}{isUniqueCard(card) && ' · 全房唯一'} · 局外海克斯</span><strong>{card.name}</strong></div></header><p>{card.effect}</p>{card.detail && <p className="hex-tooltip-detail">{card.detail}</p>}
+      <HexCardAuthor card={card} />
     </div>, anchor.current?.closest('dialog[open]') ?? document.body)}
   </>
 }

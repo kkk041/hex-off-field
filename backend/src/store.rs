@@ -13,6 +13,7 @@ use crate::{
     collector::{Gameflow, ObservedGameflow},
     draft::{DraftError, DraftView},
     history::GameKey,
+    matches::{RoomDamageLeaders, latest_room_game, room_damage_leaders},
 };
 
 pub(crate) const CAPACITY: i64 = 5;
@@ -34,6 +35,8 @@ pub enum StoreError {
     InvalidMatch,
     SimulationForbidden,
     InvalidSimulationRoster,
+    ReviewForbidden,
+    ReviewClosed,
     Draft(DraftError),
     Database(sqlx::Error),
 }
@@ -120,6 +123,7 @@ pub struct Room {
     members: Vec<Member>,
     draft: Option<DraftView>,
     latest_game: Option<GameKey>,
+    damage_leaders: RoomDamageLeaders,
     gameflow: Option<ObservedGameflow>,
     can_kick_members: bool,
 }
@@ -279,7 +283,8 @@ impl Store {
         let members = sqlx::query_as("SELECT u.id, u.nickname, m.joined_at, u.puuid IS NOT NULL AS identity_verified FROM members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ? ORDER BY m.id")
             .bind(room.id).fetch_all(&mut *tx).await?;
         let draft = DraftView::load(&mut tx, room.id, user_id).await?;
-        let latest_game = crate::matches::latest_room_game(&mut tx, &room.key).await?;
+        let latest_game = latest_room_game(&mut tx, &room.key).await?;
+        let damage_leaders = room_damage_leaders(&mut tx, &room.key).await?;
         let gameflow = Gameflow::load(&mut tx, room.owner_id).await?;
         tx.commit().await?;
         Ok(Some(Room {
@@ -289,6 +294,7 @@ impl Store {
             members,
             draft,
             latest_game,
+            damage_leaders,
             gameflow,
             can_kick_members: room.owner_id == user_id,
         }))

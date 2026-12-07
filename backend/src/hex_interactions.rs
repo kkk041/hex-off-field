@@ -5,7 +5,7 @@ use crate::{
 };
 use sha2::{Digest, Sha256};
 
-fn fixed_roll(report: &MatchReport, source: i64, target: i64, salt: &str) -> u64 {
+pub(crate) fn fixed_roll(report: &MatchReport, source: i64, target: i64, salt: &str) -> u64 {
     let digest = Sha256::digest(format!(
         "{}:{}:{source}:{target}:{salt}",
         report.platform_id, report.game_id
@@ -55,10 +55,51 @@ fn allocate(offers: &[(usize, i64)], capacity: i64, rows: &[ResultRow]) -> Vec<(
     values.into_iter().map(|(i, n, _)| (i, n)).collect()
 }
 
+fn apply_theft(entrants: &[Entrant<'_>], rows: &mut [ResultRow], fixed_scores: &[bool]) {
+    let thieves: Vec<_> = (0..rows.len()).filter(|&i| variant(&rows[i], "theft")).collect();
+    if thieves.is_empty() {
+        return;
+    }
+    let mut changes = vec![0i128; rows.len()];
+    for target in 0..rows.len() {
+        if fixed_scores[target] {
+            continue;
+        }
+        let amount = percent(rows[target].original_damage, 3);
+        let offers: Vec<_> = thieves.iter().copied().filter(|&source| {
+            source != target && entrants[source].player.team_id == entrants[target].player.team_id
+        }).map(|source| (source, amount)).collect();
+        for (source, taken) in allocate(&offers, rows[target].adjusted_damage, rows) {
+            if taken == 0 {
+                continue;
+            }
+            changes[source] += i128::from(taken);
+            changes[target] -= i128::from(taken);
+            let owner = rows[source].nickname.clone();
+            let teammate = rows[target].nickname.clone();
+            explain(&mut rows[source], format!("梁上君子 · 从{teammate}取得 {taken} 伤害"));
+            explain(&mut rows[target], format!("梁上君子 · 被{owner}取走 {taken} 伤害"));
+        }
+    }
+    for (row, change) in rows.iter_mut().zip(changes) {
+        row.adjusted_damage = (i128::from(row.adjusted_damage) + change)
+            .clamp(0, i128::from(i64::MAX)) as i64;
+    }
+}
+
 pub(crate) fn apply(report: &MatchReport, entrants: &[Entrant<'_>], rows: &mut [ResultRow]) {
     if report.game_duration < 300 {
         return;
     }
+    let fixed_scores: Vec<_> = entrants
+        .iter()
+        .zip(rows.iter())
+        .map(|(entrant, row)| {
+            entrant.previous_damage.is_some()
+                && row.card.as_ref().and_then(|card| card.rule.as_ref())
+                    .is_some_and(Rule::uses_previous_half)
+        })
+        .collect();
     // All targets/ranks are frozen from raw damage before any interactions.
     let mut donations = vec![0i64; rows.len()];
     let mut receipts = vec![0i64; rows.len()];
@@ -92,6 +133,9 @@ pub(crate) fn apply(report: &MatchReport, entrants: &[Entrant<'_>], rows: &mut [
         }
         peers.push(source);
         for target in peers {
+            if fixed_scores[target] {
+                continue;
+            }
             let rate = if dive && target == source {
                 10
             } else {
@@ -144,7 +188,7 @@ pub(crate) fn apply(report: &MatchReport, entrants: &[Entrant<'_>], rows: &mut [
         let targets: Vec<_> = members
             .iter()
             .copied()
-            .filter(|i| rows[*i].original_damage == lowest)
+            .filter(|i| rows[*i].original_damage == lowest && !fixed_scores[*i])
             .collect();
         let donors: Vec<_> = members
             .iter()
@@ -238,6 +282,9 @@ pub(crate) fn apply(report: &MatchReport, entrants: &[Entrant<'_>], rows: &mut [
                 continue;
             }
             for &target in &members[2..4] {
+                if fixed_scores[target] {
+                    continue;
+                }
                 let ratio_only = variant(&rows[source], "pressureRatio");
                 let deduction = percent(rows[target].original_damage, 10);
                 let amount = if ratio_only {
@@ -277,6 +324,9 @@ pub(crate) fn apply(report: &MatchReport, entrants: &[Entrant<'_>], rows: &mut [
                 row.adjusted_damage
             ));
         }
+    }
+    apply_theft(entrants, rows, &fixed_scores);
+    for row in rows.iter_mut() {
         if row
             .card
             .as_ref()

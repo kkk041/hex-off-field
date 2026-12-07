@@ -10,12 +10,18 @@ use serde::Serialize;
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Outcome {
     pub extra_penalty: bool,
+    #[serde(skip_serializing_if = "is_false")]
+    pub double_penalty: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reward_access: Option<&'static str>,
     pub notes: Vec<String>,
 }
 
-fn note(row: &mut ResultRow, message: String) {
+fn is_false(value: &bool) -> bool {
+    !value
+}
+
+pub(crate) fn note(row: &mut ResultRow, message: String) {
     row.post_game
         .get_or_insert_with(Outcome::default)
         .notes
@@ -41,10 +47,56 @@ pub(crate) fn start_date(timestamp: i64) -> (i64, i64, i64) {
     (year, month, day)
 }
 
+fn apply_twin(entrants: &[Entrant<'_>], rows: &mut [ResultRow]) {
+    let mut holders = rows.iter().enumerate().filter_map(|(i, row)| {
+        row.card.as_ref().and_then(|card| card.rule.as_ref())
+            .is_some_and(Rule::requires_consent).then_some(i)
+    });
+    let Some(holder) = holders.next() else { return };
+    if holders.next().is_some() {
+        return;
+    }
+    let team = entrants[holder].player.team_id;
+    let target = entrants[holder].hand.and_then(|hand| hand.target_user_id).and_then(|id| {
+        entrants.iter().enumerate().position(|(i, player)| {
+            i != holder && player.user_id == id && player.player.team_id == team
+        })
+    });
+    let Some(target) = target else {
+        note(&mut rows[holder], "绑定队友未同队参赛，本局按各自伤害结算。".into());
+        return;
+    };
+
+    let a = rows[holder].adjusted_damage;
+    let b = rows[target].adjusted_damage;
+    let average = ((i128::from(a) + i128::from(b)) / 2) as i64;
+    let double = !rows[holder].excluded_from_ranking && !rows[target].excluded_from_ranking
+        && !entrants.iter().zip(rows.iter()).enumerate().any(|(i, (entrant, row))| {
+            i != holder && i != target && entrant.player.team_id == team
+                && !row.excluded_from_ranking && row.adjusted_damage < average
+        });
+    let message = format!(
+        "{} · {}和{}取平均（{a} + {b}）÷ 2，双方结算伤害均为 {average}。",
+        rows[holder].card.as_ref().expect("twin holder has a card").name,
+        rows[holder].nickname,
+        rows[target].nickname
+    );
+    for i in [holder, target] {
+        let row = &mut rows[i];
+        row.adjusted_damage = average;
+        if row.display_damage.is_some() {
+            row.display_damage = Some(average.to_string().chars().rev().collect());
+        }
+        note(row, message.clone());
+        row.post_game.as_mut().unwrap().double_penalty = double;
+    }
+}
+
 pub(crate) fn apply(report: &MatchReport, entrants: &[Entrant<'_>], rows: &mut [ResultRow]) {
     if report.game_duration < 300 {
         return;
     }
+    apply_twin(entrants, rows);
     for variant in ["duel", "dateTail"] {
         let holders: Vec<_> = rows.iter().enumerate().filter_map(|(i,r)|
             matches!(r.card.as_ref().and_then(|c|c.rule.as_ref()), Some(Rule::PostGame{variant:v}) if v==variant).then_some(i)).collect();
@@ -60,11 +112,15 @@ pub(crate) fn apply(report: &MatchReport, entrants: &[Entrant<'_>], rows: &mut [
         let Some(&holder) = holders.first() else {
             continue;
         };
+        if rows[holder].excluded_from_ranking && variant == "duel" {
+            note(&mut rows[holder], "本局退出伤害对比，擂台邀约未生效。".into());
+            continue;
+        }
         let team = entrants[holder].player.team_id;
         let members: Vec<_> = entrants
             .iter()
             .enumerate()
-            .filter_map(|(i, e)| (e.player.team_id == team).then_some(i))
+            .filter_map(|(i, e)| (e.player.team_id == team && !rows[i].excluded_from_ranking).then_some(i))
             .collect();
         if members.len() < 2 {
             note(

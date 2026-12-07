@@ -76,6 +76,9 @@ pub enum DraftError {
     CatalogSmall,
     UniqueTaken,
     GameStarted,
+    InvitePending,
+    InviteUnavailable,
+    InviteRecipientOnly,
 }
 
 impl From<DraftError> for StoreError {
@@ -100,6 +103,27 @@ pub struct CardAction {
     target_user_id: Option<i64>,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BindingResponse {
+    round_id: i64,
+    invite_id: i64,
+    accept: bool,
+}
+
+#[derive(FromRow, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BindingInvite {
+    id: i64,
+    sender_id: i64,
+    target_id: i64,
+    declined: bool,
+    #[serde(skip)]
+    slot: i64,
+    #[serde(skip)]
+    card_id: String,
+}
+
 #[derive(FromRow)]
 struct Round {
     id: i64,
@@ -122,12 +146,13 @@ struct OptionView {
     refreshed: bool,
 }
 
-#[derive(FromRow)]
+#[derive(Clone, Deserialize, FromRow, Serialize)]
 pub(crate) struct LockedHand {
     pub user_id: i64,
     pub card_id: String,
     pub automatic: bool,
     pub target_user_id: Option<i64>,
+    #[serde(skip)]
     pub puuid_at_deal: Option<String>,
     #[sqlx(default)]
     pub card_json: Option<String>,
@@ -159,6 +184,7 @@ pub struct DraftView {
     options: Vec<OptionView>,
     selections: Vec<SelectionView>,
     dealt_user_ids: Vec<i64>,
+    binding_invite: Option<BindingInvite>,
     selected_slot: Option<i64>,
     automatic: bool,
 }
@@ -186,6 +212,15 @@ pub(crate) async fn saved_card(
     catalog_card(id).cloned()
 }
 impl LockedHand {
+    pub(crate) fn needs_previous_damage(&self) -> Result<bool, sqlx::Error> {
+        Ok(matches!(self.card_id.as_str(), "fun_004" | "fun_009")
+            || self
+                .card()?
+                .rule
+                .as_ref()
+                .is_some_and(crate::hex_rules::Rule::uses_previous_half))
+    }
+
     pub(crate) fn card(&self) -> Result<Card, sqlx::Error> {
         match &self.card_json {
             Some(body) => serde_json::from_str(body).map_err(|e| sqlx::Error::Decode(Box::new(e))),
@@ -299,6 +334,65 @@ async fn load_hand(
     ).bind(round_id).bind(user_id).fetch_optional(connection).await
 }
 
+async fn load_binding_invite(
+    connection: &mut SqliteConnection,
+    round_id: i64,
+) -> Result<Option<BindingInvite>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT id, sender_id, target_id, declined, slot, card_id
+         FROM hex_binding_invites WHERE round_id = ?",
+    )
+    .bind(round_id)
+    .fetch_optional(connection)
+    .await
+}
+
+async fn check_target_timing(
+    connection: &mut SqliteConnection,
+    owner_id: i64,
+) -> Result<(), StoreError> {
+    let started: bool = sqlx::query_scalar(
+        "SELECT EXISTS(
+            SELECT 1 FROM collectors c JOIN users u ON u.id = c.user_id AND u.puuid = c.puuid
+            WHERE c.user_id = ? AND c.lcu_status = 'ready' AND c.heartbeat_at > ?
+              AND json_extract(c.gameflow, '$.phase') IN
+                  ('GameStart','InProgress','InGame','Reconnect','WaitingForStats','PreEndOfGame','EndOfGame')
+        )",
+    )
+    .bind(owner_id)
+    .bind(now() - 30_000)
+    .fetch_one(connection)
+    .await?;
+    if started {
+        return Err(DraftError::GameStarted.into());
+    }
+    Ok(())
+}
+
+async fn lock_selection(
+    connection: &mut SqliteConnection,
+    round_id: i64,
+    user_id: i64,
+    slot: usize,
+    target_user_id: Option<i64>,
+    locked_at: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE hex_hands SET selected_slot = ?, locked_at = ?, target_user_id = ?,
+         puuid_at_deal = COALESCE(puuid_at_deal, (SELECT puuid FROM users WHERE id = ?))
+         WHERE round_id = ? AND user_id = ?",
+    )
+    .bind(slot as i64)
+    .bind(locked_at)
+    .bind(target_user_id)
+    .bind(user_id)
+    .bind(round_id)
+    .bind(user_id)
+    .execute(connection)
+    .await?;
+    Ok(())
+}
+
 impl DraftView {
     pub async fn load(
         connection: &mut SqliteConnection,
@@ -344,15 +438,22 @@ impl DraftView {
                 })
             })
             .collect::<Result<_, sqlx::Error>>()?;
+        let server_now = now();
+        let binding_invite = if round.deadline_at > server_now {
+            load_binding_invite(connection, round.id).await?
+        } else {
+            None
+        };
         Ok(Some(Self {
             id: round.id,
             deadline_at: round.deadline_at,
-            server_now: now(),
+            server_now,
             participants: round.participants,
             locked: round.locked,
             options,
             selections,
             dealt_user_ids,
+            binding_invite,
             selected_slot: hand.as_ref().and_then(|hand| hand.selected_slot),
             automatic: hand.is_some_and(|hand| hand.automatic),
         }))
@@ -393,8 +494,10 @@ async fn deal_round(connection: &mut SqliteConnection, room_id: i64) -> Result<(
         let mut card_pool: Vec<_> = pool
             .iter()
             .filter(|c| {
-                c.unique_key()
-                    .is_none_or(|key| (multiplayer || key == "underdog") && !reserved.contains(key))
+                c.unique_key().is_none_or(|key| {
+                    (multiplayer || matches!(key, "underdog" | "previousHalf"))
+                        && !reserved.contains(key)
+                })
             })
             .collect();
         card_pool.shuffle(&mut rand::rng());
@@ -512,11 +615,7 @@ impl Store {
         if pick {
             let card = saved_card(&mut tx, &card_id).await?;
             if card.requires_target() {
-                let started: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM collectors c JOIN users u ON u.id=c.user_id AND u.puuid=c.puuid WHERE c.user_id=? AND c.lcu_status='ready' AND c.heartbeat_at>? AND json_extract(c.gameflow,'$.phase') IN ('GameStart','InProgress','InGame','Reconnect','WaitingForStats','PreEndOfGame','EndOfGame'))")
-                    .bind(room.owner_id).bind(now()-30000).fetch_one(&mut *tx).await?;
-                if started {
-                    return Err(DraftError::GameStarted.into());
-                }
+                check_target_timing(&mut tx, room.owner_id).await?;
             }
             if card.requires_target() && target_user_id.is_none() {
                 return Err(DraftError::InvalidTarget.into());
@@ -541,19 +640,26 @@ impl Store {
                     return Err(DraftError::InvalidTarget.into());
                 }
             }
-            sqlx::query(
-                "UPDATE hex_hands SET selected_slot = ?, locked_at = ?, target_user_id = ?,
-                puuid_at_deal = COALESCE(puuid_at_deal, (SELECT puuid FROM users WHERE id = ?))
-                WHERE round_id = ? AND user_id = ?",
-            )
-            .bind(slot as i64)
-            .bind(locked_at)
-            .bind(target_user_id)
-            .bind(user_id)
-            .bind(round_id)
-            .bind(user_id)
-            .execute(&mut *tx)
-            .await?;
+            if card.rule.as_ref().is_some_and(crate::hex_rules::Rule::requires_consent) {
+                let target = target_user_id.ok_or(DraftError::InvalidTarget)?;
+                let inserted = sqlx::query(
+                    "INSERT INTO hex_binding_invites (round_id, sender_id, target_id, slot, card_id)
+                     VALUES (?, ?, ?, ?, ?)
+                     ON CONFLICT(round_id) DO UPDATE SET id=excluded.id,
+                         sender_id=excluded.sender_id, target_id=excluded.target_id,
+                         slot=excluded.slot, card_id=excluded.card_id, declined=0
+                     WHERE hex_binding_invites.declined=1",
+                )
+                .bind(round_id).bind(user_id).bind(target).bind(slot as i64).bind(&card_id)
+                .execute(&mut *tx).await?.rows_affected();
+                if inserted == 0 {
+                    return Err(DraftError::InvitePending.into());
+                }
+            } else {
+                lock_selection(&mut tx, round_id, user_id, slot, target_user_id, locked_at).await?;
+                sqlx::query("DELETE FROM hex_binding_invites WHERE round_id=? AND sender_id=?")
+                    .bind(round_id).bind(user_id).execute(&mut *tx).await?;
+            }
         } else {
             if hand.refreshed(slot) {
                 return Err(DraftError::Refreshed.into());
@@ -566,6 +672,47 @@ impl Store {
             .bind(user_id)
             .execute(&mut *tx)
             .await?;
+            sqlx::query("DELETE FROM hex_binding_invites WHERE round_id=? AND sender_id=? AND slot=?")
+                .bind(round_id).bind(user_id).bind(slot as i64).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn respond_to_binding(
+        &self,
+        user_id: i64,
+        response: BindingResponse,
+    ) -> Result<(), StoreError> {
+        let mut tx = self.room_write().await?;
+        let room = find_room(&mut tx, user_id).await?.ok_or(StoreError::RoomMissing)?;
+        let round = latest_round(&mut tx, room.id).await?.ok_or(DraftError::InviteUnavailable)?;
+        let locked_at = now();
+        if round.id != response.round_id || locked_at >= round.deadline_at {
+            return Err(DraftError::InviteUnavailable.into());
+        }
+        let invite = load_binding_invite(&mut tx, round.id)
+            .await?
+            .filter(|invite| invite.id == response.invite_id && !invite.declined)
+            .ok_or(DraftError::InviteUnavailable)?;
+        if invite.target_id != user_id {
+            return Err(DraftError::InviteRecipientOnly.into());
+        }
+        if response.accept {
+            check_target_timing(&mut tx, room.owner_id).await?;
+            let hand = load_hand(&mut tx, round.id, invite.sender_id)
+                .await?
+                .ok_or(DraftError::InviteUnavailable)?;
+            let slot = invite.slot as usize;
+            if hand.selected_slot.is_some() || hand.ids()?[hand.index(slot)] != invite.card_id {
+                return Err(DraftError::InviteUnavailable.into());
+            }
+            lock_selection(&mut tx, round.id, invite.sender_id, slot, Some(user_id), locked_at).await?;
+            sqlx::query("DELETE FROM hex_binding_invites WHERE id=?")
+                .bind(invite.id).execute(&mut *tx).await?;
+        } else {
+            sqlx::query("UPDATE hex_binding_invites SET declined=1 WHERE id=?")
+                .bind(invite.id).execute(&mut *tx).await?;
         }
         tx.commit().await?;
         Ok(())
@@ -696,7 +843,7 @@ mod unique_tests {
                 .fetch_one(&store.0)
                 .await
                 .unwrap();
-        assert_eq!(active, 59);
+        assert_eq!(active, 76);
         let retired: (String, bool) = sqlx::query_as(
             "SELECT id,enabled FROM hex_catalog WHERE family='v2_convert_08' AND current=1",
         )

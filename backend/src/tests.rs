@@ -816,7 +816,7 @@ async fn admin_permissions_versions_and_account_disable_are_enforced() {
         .json()
         .await
         .unwrap();
-    assert_eq!(overview["counts"]["cards"], 59);
+    assert_eq!(overview["counts"]["cards"], 76);
     assert!(
         overview["cards"]
             .as_array()
@@ -836,6 +836,23 @@ async fn admin_permissions_versions_and_account_disable_are_enforced() {
         .to_owned();
     assert_ne!(new_id, old["id"].as_str().unwrap());
     assert_eq!(overview["audit"].as_array().unwrap().len(), 1);
+    let retired_id = "v2_convert_08_retired_v10";
+    let public_cards: Vec<Value> = api.call("/cards", None, &cookies[1], "")
+        .await.error_for_status().unwrap().json().await.unwrap();
+    assert!(public_cards.iter().all(|card| card["enabled"] == true));
+    let library: Vec<Value> = api.call("/cards?includeDisabled=true", None, &cookies[1], "")
+        .await.error_for_status().unwrap().json().await.unwrap();
+    assert!(library.iter().any(|card| card["id"] == retired_id && card["enabled"] == false));
+    let body_sql = "SELECT body FROM hex_catalog WHERE id=? AND current=1";
+    let saved: String = sqlx::query_scalar(body_sql).bind(retired_id).fetch_one(&store.0).await.unwrap();
+    let enable_path = format!("/admin/cards/{retired_id}/enable");
+    assert_eq!(api.post(&enable_path, json!({}), &cookies[1]).await.status(), 403);
+    api.post(&enable_path, json!({}), &cookies[0]).await.error_for_status().unwrap();
+    let unchanged: String = sqlx::query_scalar(body_sql).bind(retired_id).fetch_one(&store.0).await.unwrap();
+    assert_eq!(saved, unchanged);
+    let library: Vec<Value> = api.call("/cards", None, &cookies[1], "")
+        .await.error_for_status().unwrap().json().await.unwrap();
+    assert!(library.iter().any(|card| card["id"] == retired_id && card["enabled"] == true));
     api.post(
         &format!("/admin/users/{}", guest.id),
         json!({"disabled":true}),
@@ -1269,7 +1286,7 @@ async fn room_draft_refreshes_each_slot_once_and_locks_current_cards() {
         .as_array()
         .unwrap()
         .iter()
-        .position(|o| o["card"]["rule"]["variant"] != "duel")
+        .position(|o| !matches!(o["card"]["rule"]["variant"].as_str(), Some("duel" | "twin" | "hatred")))
         .unwrap();
     let payload = json!({"roundId":id,"slot":picked_slot,"cardId":current["options"][picked_slot]["card"]["id"]});
     let locked: Value = api
@@ -1352,6 +1369,34 @@ async fn room_draft_refreshes_each_slot_once_and_locks_current_cards() {
             .len(),
         3
     );
+    let round = api.state(host).await["room"]["draft"]["id"].as_i64().unwrap();
+    sqlx::query("UPDATE hex_hands SET cards=json_set(cards, '$[0]', 'v12_team_twin') WHERE round_id=? AND user_id=?")
+        .bind(round).bind(host_id).execute(&store.0).await.unwrap();
+    let pick = json!({"roundId":round,"slot":0,"cardId":"v12_team_twin","targetUserId":guest_id});
+    assert_eq!(api.post("/rooms/draft/pick", pick.clone(), host).await.status(), 200);
+    let shared = api.state(late).await;
+    let invite = &shared["room"]["draft"]["bindingInvite"];
+    assert_eq!(invite["senderId"], *host_id);
+    assert_eq!(invite["targetId"], *guest_id);
+    assert!(shared["room"]["draft"]["selections"].as_array().unwrap().is_empty());
+
+    let mut response = json!({"roundId":round,"inviteId":invite["id"],"accept":true});
+    assert_eq!(api.post("/rooms/draft/binding", response.clone(), late).await.status(), 403);
+    response["accept"] = json!(false);
+    assert_eq!(api.post("/rooms/draft/binding", response.clone(), guest).await.status(), 200);
+    let declined = api.state(host).await;
+    assert_eq!(declined["room"]["draft"]["bindingInvite"]["declined"], true);
+    assert!(declined["room"]["draft"]["selectedSlot"].is_null());
+
+    assert_eq!(api.post("/rooms/draft/pick", pick, host).await.status(), 200);
+    response["accept"] = json!(true);
+    assert_eq!(api.post("/rooms/draft/binding", response.clone(), guest).await.status(), 409);
+    response["inviteId"] = api.state(guest).await["room"]["draft"]["bindingInvite"]["id"].clone();
+    assert_eq!(api.post("/rooms/draft/binding", response, guest).await.status(), 200);
+    let accepted = api.state(late).await;
+    assert!(accepted["room"]["draft"]["bindingInvite"].is_null());
+    assert_eq!(accepted["room"]["draft"]["selections"][0]["targetUserId"], *guest_id);
+    assert_eq!(accepted["room"]["draft"]["locked"], 1);
 }
 
 fn game(code: &Value) -> Value {
@@ -1664,6 +1709,30 @@ async fn migrate_legacy_identities_and_report_a_room_match() {
         .unwrap();
     assert_eq!(room_detail["roomTeamId"], 100);
     assert_eq!(room_detail["players"].as_array().unwrap().len(), 10);
+    for (participant, champion) in [(owner, 1), (&tokens[index - 1], 2)] {
+        let history: Vec<Value> = api
+            .call("/rooms/matches", None, participant, "")
+            .await
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0]["gameId"], report["gameId"]);
+        assert_eq!(history[0]["championId"], champion);
+        assert_eq!(history[0]["win"], true);
+    }
+    let spectator = &tokens[*admitted.iter().find(|&&i| i != index - 1).unwrap()];
+    let history: Vec<Value> = api
+        .call("/rooms/matches", None, spectator, "")
+        .await
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(history.is_empty());
     let snapshot_sql = "SELECT member_snapshot FROM room_match";
     let snapshot: String = sqlx::query_scalar(snapshot_sql)
         .fetch_one(&partial_store.0)
@@ -1775,6 +1844,29 @@ async fn migrate_legacy_identities_and_report_a_room_match() {
         .await
         .unwrap();
     assert!(unscored["settlement"].is_null());
+    for id in 301056769725_i64..301056769776 {
+        let mut extra = report.clone();
+        extra["gameId"] = json!(id.to_string());
+        assert_eq!(api.bearer("/match/report", Some(extra), &token).await.status(), 200);
+    }
+    for (query, expected_page, expected_items) in [("", 1, 10), ("?page=2", 2, 10), ("?page=99", 6, 4)] {
+        let listing: Value = api
+            .call(&format!("/rooms/matches/page{query}"), None, room_reader, "")
+            .await
+            .error_for_status()
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(listing["page"], expected_page);
+        assert_eq!(listing["total"], 54);
+        let items = listing["items"].as_array().unwrap();
+        assert_eq!(items.len(), expected_items);
+        assert!(items.iter().all(|item| item["championId"] == 2));
+        if expected_page == 6 {
+            assert_eq!(items.last().unwrap()["gameId"], report["gameId"]);
+        }
+    }
     assert_eq!(
         api.post("/rooms/leave", json!({}), owner).await.status(),
         200

@@ -22,16 +22,18 @@ export function lowestDamageIds(players) {
 }
 
 export function lowestSettlementIds(results) {
+  results = results.filter(row => !row.excludedFromRanking)
   if (results.length < 2 || !results.every(row => Number.isFinite(row.adjustedDamage) && row.adjustedDamage >= 0)) return new Set()
   const lowest = Math.min(...results.map(row => row.adjustedDamage))
   return new Set(results.filter(row => row.adjustedDamage === lowest).map(row => row.participantId))
 }
 
 export function settlementDisplayOrder(players) {
-  const ranked = players.toSorted((a, b) => b.result.adjustedDamage - a.result.adjustedDamage || a.participantId - b.participantId)
+  const ranked = players.filter(player => !player.result.excludedFromRanking)
+    .sort((a, b) => b.result.adjustedDamage - a.result.adjustedDamage || a.participantId - b.participantId)
   const lowest = lowestSettlementIds(ranked.map(player => player.result))
   const first = ranked.find(player => lowest.has(player.participantId) && player.own) ?? ranked.find(player => lowest.has(player.participantId))
   const self = ranked.find(player => player.own && player !== first)
   const pinned = [first, self].filter(Boolean)
-  return [...pinned, ...ranked.filter(player => !pinned.includes(player) && lowest.has(player.participantId)), ...ranked.filter(player => !pinned.includes(player) && !lowest.has(player.participantId))]
+  return [...pinned, ...ranked.filter(player => !pinned.includes(player) && lowest.has(player.participantId)), ...ranked.filter(player => !pinned.includes(player) && !lowest.has(player.participantId)), ...players.filter(player => player.result.excludedFromRanking)]
 }

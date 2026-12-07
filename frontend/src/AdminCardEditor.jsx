@@ -13,6 +13,7 @@ export default function CardEditor({ entry, options, close, saved }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const rule = card.rule
+  const maxRate = rule.kind !== 'conversion' ? 15 : rule.metric === 'remainingGold' ? 100 : rule.metric.endsWith('DealtToChampions') ? 20 : 40
   const key = rule.metric ?? rule.condition ?? rule.variant
   const optionKey = r => r.metric ?? r.condition ?? r.variant
   const kindOptions = [...new Map(options.filter(o => o.rule.kind === rule.kind).map(o => [optionKey(o.rule), o])).values()]
@@ -44,7 +45,7 @@ export default function CardEditor({ entry, options, close, saved }) {
         </select>
       </label>
       {['conversion', 'boost'].includes(rule.kind) && <label>{rule.kind === 'conversion' ? '转换系数（%）' : '伤害加成（%）'}
-        <input type="number" min="1" max={rule.kind === 'conversion' ? rule.metric.endsWith('DealtToChampions') ? 20 : 40 : 15} step="1" required value={Math.round(rule.rate * 100)} onChange={e => changeRule({ rate: Number(e.target.value) / 100 })} />
+        <input type="number" min="1" max={maxRate} step="1" required value={Math.round(rule.rate * 100)} onChange={e => changeRule({ rate: Number(e.target.value) / 100 })} />
       </label>}
       {rule.kind === 'conversion' && <p className="admin-hint">转换来源 × 转换系数全额计入加分，不设额外封顶。</p>}
       <div className="admin-rule-preview"><strong>结算规则</strong><p>{rule.kind === 'conversion' ? `${template?.label.replace(/的\d+%计入结算伤害。$/, '')} × ${Math.round(rule.rate * 100)}%，全额计入加分，无额外封顶。`

@@ -9,6 +9,8 @@ mod hex_rules;
 mod hex_rules_tests;
 mod history;
 mod matches;
+mod match_review;
+mod new_hex;
 mod post_game;
 mod repair;
 mod security;

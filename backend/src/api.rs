@@ -18,9 +18,13 @@ use crate::{
         CollectorStatus, Gameflow, Identity, IdentityResult, LcuStatus, PairScope, PendingRoom,
         valid_riot_id,
     },
-    draft::{CardAction, DraftError, StartDraft},
+    draft::{BindingResponse, CardAction, DraftError, StartDraft},
     history::{GameKey, HistoryMatch, MatchDetail, Summary, valid_key},
-    matches::{MatchReport, ReportReceipt, RoomGame, RoomGameDetail, SIMULATION_PLATFORM},
+    match_review::ReviewRequest,
+    matches::{
+        MatchReport, ReportReceipt, RoomGameDetail, RoomGameSummary, RoomGamesPage,
+        SIMULATION_PLATFORM,
+    },
     simulation::SimulateMatch,
     store::{self, PublicUser, ROOM_CODE_CHARS, Room, Store, StoreError, User},
 };
@@ -132,6 +136,8 @@ impl From<StoreError> for ApiError {
                 StatusCode::CONFLICT,
                 "房间人数变了，请按空位重新选择模拟队友人数。",
             ),
+            StoreError::ReviewForbidden => Self::new(StatusCode::FORBIDDEN, "只有房主可以确认挑战结果。"),
+            StoreError::ReviewClosed => Self::new(StatusCode::CONFLICT, "这张牌已经确认，或无需确认。"),
             StoreError::Draft(error) => {
                 let (status, message) = match error {
                     DraftError::OwnerOnly => (StatusCode::FORBIDDEN, "由房主发起选牌。"),
@@ -139,6 +145,9 @@ impl From<StoreError> for ApiError {
                     DraftError::Active => (StatusCode::CONFLICT, "本轮选牌还未结束。"),
                     DraftError::Stale => (StatusCode::CONFLICT, "牌面已更新，请查看当前牌。"),
                     DraftError::Closed => (StatusCode::CONFLICT, "本轮选择已经锁定。"),
+                    DraftError::InvitePending => (StatusCode::CONFLICT, "已有绑定邀请在等回应。"),
+                    DraftError::InviteUnavailable => (StatusCode::CONFLICT, "这条绑定邀请已失效。"),
+                    DraftError::InviteRecipientOnly => (StatusCode::FORBIDDEN, "请由收到邀请的队友回应。"),
                     DraftError::Refreshed => (StatusCode::CONFLICT, "这张牌已经刷新过了。"),
                     DraftError::InvalidSlot => (StatusCode::BAD_REQUEST, "请选择有效的牌位。"),
                     DraftError::InvalidTarget => {
@@ -214,6 +223,7 @@ pub(crate) fn configured_router(
         .route("/admin/games", get(admin_games))
         .route("/admin/games/{room}/{platform}/{game}", get(admin_game))
         .route("/admin/cards", post(admin_card))
+        .route("/admin/cards/{id}/enable", post(enable_admin_card))
         .route("/auth/register", post(register))
         .route("/auth/login", post(login))
         .route("/auth/logout", post(logout))
@@ -234,10 +244,12 @@ pub(crate) fn configured_router(
         .route("/rooms/leave", post(leave_room))
         .route("/rooms/kick", post(kick_member))
         .route("/rooms/matches", get(room_games))
-        .route("/rooms/matches/{platform}/{game_id}", get(room_game))
+        .route("/rooms/matches/page", get(room_games_page))
+        .route("/rooms/matches/{platform}/{game_id}", get(room_game).post(review_room_game))
         .route("/rooms/draft/start", post(start_draft))
         .route("/rooms/draft/refresh", post(refresh_card))
-        .route("/rooms/draft/pick", post(pick_card));
+        .route("/rooms/draft/pick", post(pick_card))
+        .route("/rooms/draft/binding", post(respond_to_binding));
     let api = if simulation_enabled {
         api.route("/rooms/matches/simulate", post(simulate_match))
     } else {
@@ -646,6 +658,17 @@ async fn pick_card(
     snapshot(&app, Some(user)).await
 }
 
+async fn respond_to_binding(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<BindingResponse>, JsonRejection>,
+) -> ApiResult<Json<Snapshot>> {
+    let request = json_body(body)?;
+    let user = require_user(&app, &headers).await?;
+    app.store.respond_to_binding(user.id, request).await?;
+    snapshot(&app, Some(user)).await
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PairCode {
@@ -892,21 +915,38 @@ async fn history_page(
             .await?,
     ))
 }
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CardLibraryQuery {
+    #[serde(default)]
+    include_disabled: bool,
+}
+
+#[derive(Serialize)]
+struct LibraryCard {
+    #[serde(flatten)]
+    card: crate::draft::Card,
+    enabled: bool,
+}
+
 async fn cards(
     State(app): State<App>,
     headers: HeaderMap,
-) -> ApiResult<Json<Vec<crate::draft::Card>>> {
+    Query(query): Query<CardLibraryQuery>,
+) -> ApiResult<Json<Vec<LibraryCard>>> {
     require_user(&app, &headers).await?;
-    let rows: Vec<String> = sqlx::query_scalar(
-        "SELECT body FROM hex_catalog WHERE current=1 AND enabled=1 ORDER BY family",
+    let rows: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT body,enabled FROM hex_catalog WHERE current=1 AND (enabled=1 OR ?) ORDER BY family",
     )
+    .bind(query.include_disabled)
     .fetch_all(&app.store.0)
     .await
     .map_err(StoreError::from)?;
     let cards = rows
-        .iter()
-        .map(|s| {
-            serde_json::from_str(s)
+        .into_iter()
+        .map(|(body, enabled)| {
+            serde_json::from_str(&body)
+                .map(|card| LibraryCard { card, enabled })
                 .map_err(|e| StoreError::Database(sqlx::Error::Decode(Box::new(e))))
         })
         .collect::<Result<Vec<_>, _>>()?;
@@ -932,9 +972,28 @@ async fn history_detail(
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "找不到这条战绩。"))
 }
 
-async fn room_games(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<Vec<RoomGame>>> {
+async fn room_games(
+    State(app): State<App>,
+    headers: HeaderMap,
+) -> ApiResult<Json<Vec<RoomGameSummary>>> {
     let user = require_user(&app, &headers).await?;
     Ok(Json(app.store.room_games(user.id).await?))
+}
+
+#[derive(Deserialize)]
+struct RoomGamesPageQuery {
+    page: Option<i64>,
+}
+
+async fn room_games_page(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Query(query): Query<RoomGamesPageQuery>,
+) -> ApiResult<Json<RoomGamesPage>> {
+    let user = require_user(&app, &headers).await?;
+    Ok(Json(
+        app.store.room_games_page(user.id, query.page.unwrap_or(1)).await?,
+    ))
 }
 
 async fn require_admin(app: &App, headers: &HeaderMap) -> ApiResult<User> {
@@ -1091,6 +1150,18 @@ async fn admin_card(
         Err(message) => Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, message)),
     }
 }
+async fn enable_admin_card(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let user = require_admin(&app, &headers).await?;
+    if !app.store.enable_admin_card(user.id, &id).await.map_err(StoreError::from)? {
+        return Err(ApiError::new(StatusCode::NOT_FOUND, "牌库版本已更新，请刷新后重试。"));
+    }
+    Ok(Json(serde_json::json!({"saved": true})))
+}
+
 async fn admin_account(
     State(app): State<App>,
     headers: HeaderMap,
@@ -1129,4 +1200,18 @@ async fn room_game(
         .await?
         .map(Json)
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "这个房间里没有这局战绩。"))
+}
+
+async fn review_room_game(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path((platform, game_id)): Path<(String, String)>,
+    body: Result<Json<ReviewRequest>, JsonRejection>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let user = require_user(&app, &headers).await?;
+    if !valid_key(&platform, &game_id) {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "战绩编号格式不正确。"));
+    }
+    app.store.review_match(user.id, &platform, &game_id, json_body(body)?).await?;
+    Ok(Json(serde_json::json!({"saved": true})))
 }

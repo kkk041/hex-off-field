@@ -8,7 +8,8 @@ use crate::{
     collector::collector_owner,
     draft::match_round,
     history::{GameKey, PlayerCard, PublicPlayer},
-    settlement::{Entrant, settle},
+    match_review::{ReviewContext, ReviewRequest},
+    settlement::{Entrant, settle, settle_with_reviews},
     store::{Store, StoreError, find_room, now},
 };
 
@@ -135,6 +136,27 @@ pub struct RoomGame {
     hex_result: Option<String>,
 }
 
+#[derive(FromRow, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoomGameSummary {
+    platform_id: String,
+    game_id: String,
+    room_team_id: i64,
+    started_at: i64,
+    duration: i64,
+    queue_id: Option<i64>,
+    game_mode: String,
+    champion_id: i64,
+    win: Option<bool>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct RoomGamesPage {
+    items: Vec<RoomGameSummary>,
+    total: i64,
+    page: i64,
+}
+
 #[derive(FromRow)]
 struct SavedPlayer {
     participant_id: i64,
@@ -153,6 +175,7 @@ pub struct RoomGameDetail {
     player: Option<PlayerCard>,
     players: Vec<PublicPlayer>,
     settlement: Option<Value>,
+    can_review: bool,
 }
 
 const ROOM_GAMES: &str =
@@ -160,12 +183,47 @@ const ROOM_GAMES: &str =
     g.queue_id, g.game_mode, g.winning_team_id, r.owner_player_team_id AS room_team_id, r.member_snapshot, r.hex_result
     FROM room_match r JOIN match g USING (platform_id, game_id) WHERE r.room_key = ?";
 
+const MY_ROOM_GAMES: &str = "FROM room_match r
+    JOIN match g USING (platform_id, game_id)
+    JOIN match_player p USING (platform_id, game_id)
+    WHERE r.room_key = ? AND EXISTS (
+        SELECT 1 FROM json_each(r.member_snapshot) member
+        WHERE json_extract(member.value, '$.userId') = ?
+          AND json_extract(member.value, '$.puuid') = p.puuid
+    )";
+
 // Simulations are generated at the moment they end.
 const ROOM_GAME_ORDER: &str = "ORDER BY CASE WHEN g.platform_id = 'SIMULATION'
     THEN g.started_at + g.duration_seconds * 1000 ELSE g.started_at END DESC, g.game_id DESC";
 
 fn decode<T: serde::de::DeserializeOwned>(raw: &str) -> Result<T, sqlx::Error> {
     serde_json::from_str(raw).map_err(|error| sqlx::Error::Decode(Box::new(error)))
+}
+
+pub(crate) async fn previous_damage(
+    connection: &mut SqliteConnection,
+    puuid: &str,
+    started_at: i64,
+) -> Result<Option<i64>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT damage FROM (
+            SELECT g.started_at, p.champion_damage AS damage
+            FROM match_player p JOIN match g USING (platform_id, game_id)
+            WHERE p.puuid = ? AND g.started_at < ? AND g.platform_id <> ?
+            UNION ALL
+            SELECT h.started_at, json_extract(p.value, '$.stats.totalDamageDealtToChampions')
+            FROM official_history h, json_each(h.details, '$.players') p
+            WHERE h.started_at < ? AND json_extract(p.value, '$.puuid') = ?
+        ) WHERE typeof(damage) = 'integer' AND damage >= 0
+        ORDER BY started_at DESC, damage DESC LIMIT 1",
+    )
+    .bind(puuid)
+    .bind(started_at)
+    .bind(SIMULATION_PLATFORM)
+    .bind(started_at)
+    .bind(puuid)
+    .fetch_optional(connection)
+    .await
 }
 
 pub(crate) async fn save_scoreboard(
@@ -245,18 +303,120 @@ pub(crate) async fn latest_room_game(
     .await
 }
 
+#[derive(Serialize)]
+pub(crate) struct RoomDamageLeaders {
+    highest: DamageLeaders,
+    lowest: DamageLeaders,
+}
+
+#[derive(Default, Serialize)]
+struct DamageLeaders {
+    count: i64,
+    players: Vec<String>,
+}
+
+impl DamageLeaders {
+    fn consider(&mut self, nickname: &str, count: i64) {
+        if count > self.count {
+            self.count = count;
+            self.players.clear();
+        }
+        if count > 0 && count == self.count {
+            self.players.push(nickname.to_owned());
+        }
+    }
+}
+
+pub(crate) async fn room_damage_leaders(
+    connection: &mut SqliteConnection,
+    room_key: &str,
+) -> Result<RoomDamageLeaders, sqlx::Error> {
+    // Resolve settlement rows through the saved roster, independent of current membership.
+    let totals: Vec<(String, i64, i64)> = sqlx::query_as(
+        "WITH scores AS (
+            SELECT r.platform_id, r.game_id,
+                   json_extract(member.value, '$.userId') AS user_id,
+                   json_extract(result.value, '$.adjustedDamage') AS damage
+            FROM room_match r
+            JOIN match_player p ON p.platform_id = r.platform_id AND p.game_id = r.game_id
+                AND p.team_id = r.owner_player_team_id
+            JOIN json_each(r.member_snapshot) member ON json_extract(member.value, '$.puuid') = p.puuid
+            JOIN json_each(r.hex_result, '$.players') result
+                ON json_extract(result.value, '$.participantId') = p.participant_id
+            WHERE r.room_key = ? AND r.platform_id <> ?
+              AND json_type(result.value, '$.adjustedDamage') = 'integer'
+              AND COALESCE(json_extract(result.value, '$.excludedFromRanking'), 0) = 0
+              AND json_type(r.hex_result, '$.reviewContext') IS NULL
+        ), ranked AS (
+            SELECT user_id, damage, COUNT(*) OVER game AS players,
+                   MAX(damage) OVER game AS highest, MIN(damage) OVER game AS lowest
+            FROM scores
+            WINDOW game AS (PARTITION BY platform_id, game_id)
+        )
+        SELECT u.nickname, SUM(damage = highest), SUM(damage = lowest)
+        FROM ranked JOIN users u ON u.id = ranked.user_id
+        WHERE players >= 2
+        GROUP BY u.id
+        ORDER BY u.id",
+    )
+    .bind(room_key)
+    .bind(SIMULATION_PLATFORM)
+    .fetch_all(connection)
+    .await?;
+
+    let mut leaders = RoomDamageLeaders {
+        highest: DamageLeaders::default(),
+        lowest: DamageLeaders::default(),
+    };
+    for (nickname, highest, lowest) in totals {
+        leaders.highest.consider(&nickname, highest);
+        leaders.lowest.consider(&nickname, lowest);
+    }
+    Ok(leaders)
+}
+
 impl Store {
-    pub async fn room_games(&self, user_id: i64) -> Result<Vec<RoomGame>, StoreError> {
+    pub async fn room_games(&self, user_id: i64) -> Result<Vec<RoomGameSummary>, StoreError> {
+        Ok(self.room_game_list(user_id, 1, 50).await?.items)
+    }
+
+    pub(crate) async fn room_games_page(
+        &self,
+        user_id: i64,
+        page: i64,
+    ) -> Result<RoomGamesPage, StoreError> {
+        self.room_game_list(user_id, page, 10).await
+    }
+
+    async fn room_game_list(
+        &self,
+        user_id: i64,
+        page: i64,
+        page_size: i64,
+    ) -> Result<RoomGamesPage, StoreError> {
         let mut tx = self.0.begin().await?;
         let room = find_room(&mut tx, user_id)
             .await?
             .ok_or(StoreError::RoomMissing)?;
-        Ok(
-            sqlx::query_as(&format!("{ROOM_GAMES} {ROOM_GAME_ORDER} LIMIT 50"))
-                .bind(room.key)
-                .fetch_all(&mut *tx)
-                .await?,
-        )
+        let total: i64 = sqlx::query_scalar(&format!("SELECT count(*) {MY_ROOM_GAMES}"))
+            .bind(&room.key)
+            .bind(user_id)
+            .fetch_one(&mut *tx)
+            .await?;
+        let page = page.clamp(1, ((total + page_size - 1) / page_size).max(1));
+        let items = sqlx::query_as(&format!(
+            "SELECT g.platform_id, g.game_id, r.owner_player_team_id AS room_team_id,
+                    g.started_at, g.duration_seconds AS duration, g.queue_id, g.game_mode,
+                    p.champion_id, g.winning_team_id = p.team_id AS win
+             {MY_ROOM_GAMES} {ROOM_GAME_ORDER}, g.platform_id LIMIT ? OFFSET ?"
+        ))
+        .bind(&room.key)
+        .bind(user_id)
+        .bind(page_size)
+        .bind((page - 1) * page_size)
+        .fetch_all(&mut *tx)
+        .await?;
+        Ok(RoomGamesPage { items, total, page })
     }
 
     pub async fn room_game(
@@ -272,7 +432,7 @@ impl Store {
         let game: Option<RoomGame> = sqlx::query_as(&format!(
             "{ROOM_GAMES} AND r.platform_id = ? AND r.game_id = ?"
         ))
-        .bind(room.key)
+        .bind(&room.key)
         .bind(platform)
         .bind(game_id)
         .fetch_optional(&mut *tx)
@@ -311,13 +471,72 @@ impl Store {
                 win: player.win,
                 stats: player.stats.clone(),
             });
-        let settlement = game.hex_result.as_deref().map(decode).transpose()?;
+        let mut settlement: Option<Value> = game.hex_result.as_deref().map(decode).transpose()?;
+        let can_review = settlement.as_mut().and_then(Value::as_object_mut)
+            .and_then(|value| value.remove("reviewContext")).is_some() && room.owner_id == user_id;
         Ok(Some(RoomGameDetail {
             game,
             player,
             players,
             settlement,
+            can_review,
         }))
+    }
+
+    pub(crate) async fn review_match(
+        &self,
+        user_id: i64,
+        platform: &str,
+        game_id: &str,
+        request: ReviewRequest,
+    ) -> Result<(), StoreError> {
+        let mut tx = self.room_write().await?;
+        let room = find_room(&mut tx, user_id).await?.ok_or(StoreError::RoomMissing)?;
+        if room.owner_id != user_id {
+            return Err(StoreError::ReviewForbidden);
+        }
+        let saved: Option<String> = sqlx::query_scalar(
+            "SELECT hex_result FROM room_match WHERE room_key=? AND platform_id=? AND game_id=?",
+        )
+        .bind(&room.key).bind(platform).bind(game_id).fetch_optional(&mut *tx).await?.flatten();
+        let Some(saved) = saved else { return Err(StoreError::ReviewClosed); };
+        let mut settlement: Value = decode(&saved)?;
+        let pending = settlement["players"].as_array().is_some_and(|rows| rows.iter().any(|row| {
+            row["participantId"].as_i64() == Some(request.participant_id)
+                && row["manualReview"].as_str() == Some("pending")
+        }));
+        if !pending {
+            return Err(StoreError::ReviewClosed);
+        }
+        let mut context: ReviewContext = serde_json::from_value(settlement["reviewContext"].take())
+            .map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
+        context.decisions.insert(request.participant_id, request.approved);
+        let (started_at, game_duration, game_mode, map_id, queue_id, winning_team_id) =
+            sqlx::query_as(
+                "SELECT started_at,duration_seconds,game_mode,map_id,queue_id,winning_team_id
+                 FROM match WHERE platform_id=? AND game_id=?",
+            ).bind(platform).bind(game_id).fetch_one(&mut *tx).await?;
+        let players = sqlx::query_as::<_, SavedPlayer>(
+            "SELECT participant_id,puuid,game_name,champion_id,team_id,stats_json
+             FROM match_player WHERE platform_id=? AND game_id=? ORDER BY participant_id",
+        ).bind(platform).bind(game_id).fetch_all(&mut *tx).await?.into_iter()
+            .map(Player::try_from).collect::<Result<_, _>>()?;
+        let report = MatchReport {
+            room_code: room.code,
+            platform_id: platform.into(),
+            game_id: game_id.into(),
+            started_at, game_duration, game_mode, map_id, queue_id, winning_team_id,
+            team_towers: context.team_towers,
+            players,
+        };
+        let entrants = context.entrants(&report.players)?;
+        let result = settle_with_reviews(&report, &entrants, &context.decisions)?;
+        sqlx::query("UPDATE room_match SET hex_result=? WHERE room_key=? AND platform_id=? AND game_id=?")
+            .bind(serde_json::to_string(&result).expect("serializable settlement"))
+            .bind(&room.key).bind(platform).bind(game_id)
+            .execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     pub async fn report_match(
@@ -380,19 +599,7 @@ impl Store {
             .bind(&report.game_id)
             .fetch_all(&mut *tx)
             .await?;
-            report.players = players
-                .into_iter()
-                .map(|row| {
-                    Ok(Player {
-                        participant_id: row.participant_id,
-                        puuid: row.puuid,
-                        game_name: row.game_name,
-                        champion_id: row.champion_id,
-                        team_id: row.team_id,
-                        stats: decode(&row.stats_json)?,
-                    })
-                })
-                .collect::<Result<_, sqlx::Error>>()?;
+            report.players = players.into_iter().map(Player::try_from).collect::<Result<_, _>>()?;
         }
 
         let owner_team: i64 = sqlx::query_scalar(
@@ -457,21 +664,12 @@ impl Store {
                         continue;
                     };
                     let hand = hands.iter().find(|h| h.user_id == member.user_id);
-                    let previous_damage = if hand
-                        .is_some_and(|hand| matches!(hand.card_id.as_str(), "fun_004" | "fun_009"))
-                    {
-                        sqlx::query_scalar(
-                            "SELECT damage FROM (
-                                SELECT g.started_at, p.champion_damage AS damage
-                                FROM match_player p JOIN match g USING (platform_id, game_id)
-                                WHERE p.puuid = ? AND g.started_at < ? AND g.platform_id != 'SIMULATION'
-                                UNION ALL
-                                SELECT h.started_at, CAST(json_extract(p.value, '$.stats.totalDamageDealtToChampions') AS INTEGER)
-                                FROM official_history h, json_each(h.details, '$.players') p
-                                WHERE h.started_at < ? AND json_extract(p.value, '$.puuid') = ?
-                            ) WHERE damage IS NOT NULL ORDER BY started_at DESC LIMIT 1"
-                        ).bind(&member.puuid).bind(report.started_at).bind(report.started_at).bind(&member.puuid)
-                         .fetch_optional(&mut *tx).await?
+                    let needs_previous = hand
+                        .map(|hand| hand.needs_previous_damage())
+                        .transpose()?
+                        .unwrap_or(false);
+                    let previous_damage = if needs_previous {
+                        previous_damage(&mut tx, &member.puuid, report.started_at).await?
                     } else {
                         None
                     };
@@ -503,5 +701,20 @@ impl Store {
         .await?;
         tx.commit().await?;
         Ok(ReportReceipt { duplicate: false })
+    }
+}
+
+impl TryFrom<SavedPlayer> for Player {
+    type Error = sqlx::Error;
+
+    fn try_from(row: SavedPlayer) -> Result<Self, Self::Error> {
+        Ok(Self {
+            participant_id: row.participant_id,
+            puuid: row.puuid,
+            game_name: row.game_name,
+            champion_id: row.champion_id,
+            team_id: row.team_id,
+            stats: decode(&row.stats_json)?,
+        })
     }
 }

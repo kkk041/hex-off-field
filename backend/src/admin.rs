@@ -69,6 +69,26 @@ async fn audit(
     Ok(())
 }
 impl Store {
+    pub(crate) async fn enable_admin_card(&self, actor: i64, id: &str) -> Result<bool, sqlx::Error> {
+        let mut tx = self.room_write().await?;
+        let enabled: Option<bool> = sqlx::query_scalar(
+            "SELECT enabled FROM hex_catalog WHERE id=? AND current=1",
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(enabled) = enabled else { return Ok(false) };
+        if !enabled {
+            sqlx::query("UPDATE hex_catalog SET enabled=1 WHERE id=? AND current=1")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+            audit(&mut tx, actor, "card.enable", id, json!({"enabled": true})).await?;
+        }
+        tx.commit().await?;
+        Ok(true)
+    }
+
     pub(crate) async fn bootstrap_super_admin(&self, username: &str) -> Result<bool, sqlx::Error> {
         let mut tx = self.room_write().await?;
         let existing: Option<i64> =
@@ -286,7 +306,7 @@ impl Store {
             )
         };
         let active: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM hex_catalog WHERE current=1 AND enabled=1 AND family<>? AND COALESCE(json_extract(body,'$.rule.kind'),'')<>'postGame' AND COALESCE(json_extract(body,'$.rule.variant'),'')<>'underdog'",
+            "SELECT count(*) FROM hex_catalog WHERE current=1 AND enabled=1 AND family<>? AND COALESCE(json_extract(body,'$.rule.kind'),'')<>'postGame' AND COALESCE(json_extract(body,'$.rule.variant'),'') NOT IN ('underdog', 'previousHalf')",
         )
         .bind(&family)
         .fetch_one(&mut *tx)

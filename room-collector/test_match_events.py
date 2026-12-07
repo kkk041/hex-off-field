@@ -19,6 +19,28 @@ def fixture():
 
 
 class MatchEventTests(unittest.TestCase):
+    def test_remaining_gold_comes_from_latest_valid_frame(self):
+        report, timeline, _ = fixture()
+        timeline["frames"][0].update(
+            timestamp=900000, participantFrames={
+                "1": {"currentGold": 1800, "totalGold": 11000},
+                "2": {"currentGold": 0},
+                "3": {"currentGold": -1},
+                "4": {"currentGold": True},
+            })
+        timeline["frames"].extend([
+            {"timestamp": 840000, "events": [], "participantFrames": {"1": {"currentGold": 900}}},
+            {"timestamp": 999999, "events": [], "participantFrames": {"1": {"currentGold": 5000}}},
+        ])
+        enrich_report(report, timeline)
+        self.assertEqual(report["players"][0]["stats"]["remainingGold"], 1800)
+        self.assertEqual(report["players"][1]["stats"]["remainingGold"], 0)
+        self.assertNotIn("remainingGold", report["players"][2]["stats"])
+        self.assertNotIn("remainingGold", report["players"][3]["stats"])
+        self.assertEqual(report["players"][0]["stats"]["hexDamageLeaderKills"], 2)
+        self.assertEqual(report["players"][0]["stats"]["hexKillsAgainst6"], 2)
+        self.assertEqual(report["players"][0]["stats"]["hexKillBreakdownVerified"], 1)
+
     def test_exact_kill_pairs_and_nexus_owner_are_preserved(self):
         report, timeline, eog = fixture()
         enrich_report(report, timeline, eog)
@@ -36,6 +58,7 @@ class MatchEventTests(unittest.TestCase):
             change(timeline)
             enrich_report(report, timeline, eog)
             self.assertNotIn("hexTimelineVerified", report["players"][0]["stats"])
+            self.assertNotIn("hexKillBreakdownVerified", report["players"][0]["stats"])
             self.assertEqual(report["players"][0]["stats"]["nexusKills"], 1)
 
     def test_old_eog_wrong_identity_and_takedown_are_not_nexus_kills(self):

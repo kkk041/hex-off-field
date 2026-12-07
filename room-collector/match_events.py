@@ -2,13 +2,32 @@
 from collections import Counter
 
 
+def record_remaining_gold(report, frames):
+    latest = max(
+        (frame for frame in frames if isinstance(frame, dict)
+         and type(frame.get("timestamp")) is int
+         and 0 < frame["timestamp"] <= (report["gameDuration"] + 10) * 1000),
+        key=lambda frame: frame["timestamp"],
+        default=None,
+    )
+    snapshots = latest.get("participantFrames") if latest else None
+    if not isinstance(snapshots, dict):
+        return
+    for player in report["players"]:
+        snapshot = snapshots.get(str(player["participantId"]))
+        gold = snapshot.get("currentGold") if isinstance(snapshot, dict) else None
+        if type(gold) is int and gold >= 0:
+            player["stats"]["remainingGold"] = gold
+
+
 def enrich_report(report, timeline=None, eog=None):
     players = report["players"]
     by_id = {p["participantId"]: p for p in players}
     # Timeline has no game ID: callers must fetch the exact report.gameId route.
-    # Reconcile every player's kills AND deaths before accepting it as complete.
     frames = timeline.get("frames") if isinstance(timeline, dict) else None
     if isinstance(frames, list) and frames:
+        record_remaining_gold(report, frames)
+        # Reconcile every player's kills AND deaths before awarding kill-based effects.
         kills, deaths, pairs = Counter(), Counter(), Counter()
         valid = True
         previous = -1
@@ -44,6 +63,12 @@ def enrich_report(report, timeline=None, eog=None):
                 targets = [e["participantId"] for e in enemies if e["stats"]["totalDamageDealtToChampions"] == highest]
                 p["stats"]["hexTimelineVerified"] = 1
                 p["stats"]["hexDamageLeaderKills"] = sum(pairs[p["participantId"], target] for target in targets)
+                p["stats"]["hexKillBreakdownVerified"] = 1
+                for enemy in enemies:
+                    victim = enemy["participantId"]
+                    count = pairs[p["participantId"], victim]
+                    if count:
+                        p["stats"][f"hexKillsAgainst{victim}"] = count
 
     # The EOG endpoint may still refer to the PREVIOUS match. Verify its game ID
     # and each player's PUUID/team/champion; nexusTakedowns is NOT nexusKills.

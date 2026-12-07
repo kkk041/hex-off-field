@@ -19,7 +19,7 @@ const groups = [
   ['承伤与支援', [metric('totalDamageTaken', '承受总伤害'), metric('physicalDamageTaken', '承受物理伤害'), metric('magicDamageTaken', '承受魔法伤害'), metric('trueDamageTaken', '承受真实伤害'),
     metric('damageSelfMitigated', '自我缓和伤害', '通过护甲、魔抗和减伤等抵消的伤害。'), metric('totalHeal', '总治疗量', '包含对自己和队友的治疗，不等于只治疗队友。'),
     metric('totalHealsOnTeammates', '治疗队友'), metric('totalDamageShieldedOnTeammates', '为队友提供护盾'), metric('totalUnitsHealed', '治疗单位数'),
-    metric('timeCCingOthers', '控制敌人时间', '客户端统计的控制敌方英雄时间。', 'seconds'), metric('totalTimeCrowdControlDealt', '全部控制时长', '客户端的累计控制时长，统计口径与控制敌人时间不同。', 'seconds'),
+    metric('timeCCingOthers', '控制得分', '客户端赛后面板显示的控制得分。'), metric('totalTimeCrowdControlDealt', '全部控制时长', '客户端单独统计的累计控制时长。', 'seconds'),
     metric('longestTimeSpentLiving', '最长连续存活', '', 'seconds'), metric('totalTimeSpentDead', '累计死亡时间', '', 'seconds')]],
   ['经济与视野', [metric('goldEarned', '获得金币'), metric('goldSpent', '花费金币'), metric('totalMinionsKilled', '击杀小兵'), metric('neutralMinionsKilled', '击杀野怪'),
     metric('neutralMinionsKilledTeamJungle', '己方野区野怪'), metric('neutralMinionsKilledEnemyJungle', '敌方野区野怪'), metric('visionScore', '视野得分'),
@@ -43,11 +43,13 @@ export function adminStatGroups(stats = {}) {
 }
 
 export function auditLabel(action) {
-  return { 'card.publish': '发布海克斯版本', 'account.status': '修改账号状态', 'account.permission': '修改后台权限', 'account.bootstrap_super': '初始化超级管理员' }[action] ?? '管理操作'
+  return { 'card.publish': '发布海克斯版本', 'card.enable': '重新启用海克斯', 'card.batch_disable': '按选取率停用海克斯', 'account.status': '修改账号状态', 'account.permission': '修改后台权限', 'account.bootstrap_super': '初始化超级管理员' }[action] ?? '管理操作'
 }
 
 export function auditFacts(audit) {
   const d = audit.details ?? {}
+  if (audit.action === 'card.enable') return [['抽牌池状态', '已停用', '已启用']]
+  if (audit.action === 'card.batch_disable') return [['停用的海克斯', '已启用', (d.cards ?? []).join('、')]]
   if (audit.action === 'card.publish') {
     const fields = [['海克斯名称', 'name'], ['分类', 'category'], ['效果', 'effect'], ['限制与说明', 'detail']]
     return [...fields.map(([label, key]) => [label, d.before?.[key] ?? '新增海克斯', d.after?.[key] ?? '未记录']), ['抽牌池状态', '—', d.enabled ? '已启用' : '已停用']]

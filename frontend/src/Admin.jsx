@@ -1,5 +1,6 @@
 import { Component, useState } from 'react'
 import CardEditor from './AdminCardEditor.jsx'
+import { request } from './api.js'
 import { AdminAudit, AdminEmpty, AdminError, AdminGameDetail, AdminUserDetail } from './AdminDetails.jsx'
 import { adminDate as date, adminNumber as num } from './admin-format.js'
 import { mode } from './History.jsx'
@@ -29,6 +30,8 @@ function AdminPage({ currentUser }) {
   const [notice, setNotice] = useState('')
   const [revision, setRevision] = useState(0)
   const [editor, setEditor] = useState(null)
+  const [enabling, setEnabling] = useState(false)
+  const [enableError, setEnableError] = useState('')
   const [account, setAccount] = useState(null)
   const [game, setGame] = useState(null)
   const [analyticsUser, setAnalyticsUser] = useState('')
@@ -41,8 +44,21 @@ function AdminPage({ currentUser }) {
   const listing = listResource.data
   const cards = (overview?.cards ?? []).filter(entry => (category === '全部' || entry.card.category === category) && (entry.card.name + entry.card.effect).includes(search))
   const counts = overview?.counts
+  async function enableCard(entry) {
+    setEnabling(true)
+    setEnableError('')
+    try {
+      await request(`/admin/cards/${encodeURIComponent(entry.id)}/enable`, {})
+      setNotice(`「${entry.card.name}」已重新启用`)
+      refresh()
+    } catch (error) {
+      setEnableError(error.message)
+    } finally {
+      setEnabling(false)
+    }
+  }
   function navigate(value) {
-    setTab(value); setPage(0); setQuery(''); setSearch(''); setCategory('全部'); setFilterUser(null); setNotice(''); setGame(null); setAccount(null); setEditor(null); setAnalyticsUser('')
+    setTab(value); setPage(0); setQuery(''); setSearch(''); setCategory('全部'); setFilterUser(null); setNotice(''); setEnableError(''); setGame(null); setAccount(null); setEditor(null); setAnalyticsUser('')
   }
   return <main id="main" className="frame admin-page">
     <header className="admin-heading"><div><span className="admin-eyebrow">鹅毛登顶之战 / 管理中心 · {currentUser?.isSuperAdmin ? '超级管理员' : '授权管理员'}</span><h1>后台管理</h1><p>管理海克斯、好友账号与对局结算。{currentUser?.isSuperAdmin && '账号详情中可授予或撤销后台权限。'}</p></div><button className="button secondary" onClick={refresh}>刷新数据</button></header>
@@ -54,6 +70,7 @@ function AdminPage({ currentUser }) {
     <section className="admin-module" aria-label={{ cards: '海克斯库内容', analytics: '海克斯选牌分析', users: '账号管理内容', games: '对局记录内容', audit: '操作日志内容' }[tab]} aria-busy={['users', 'games'].includes(tab) ? listResource.loading : overviewResource.loading}>
       {tab === 'analytics' && <PickAnalytics key={analyticsUser} admin initialUser={analyticsUser} revision={revision} />}
       {tab === 'cards' && overview && <>
+        {enableError && <p className="error" role="alert">{enableError}</p>}
         <div className="admin-tools"><div className="admin-categories">{categories.map(c => <button type="button" className="button quiet" key={c} aria-pressed={category === c} onClick={() => setCategory(c)}>{c}</button>)}</div>
           <label className="admin-search"><span className="visually-hidden">搜索海克斯</span><input placeholder="搜索名称或效果" value={search} onChange={e => setSearch(e.target.value)} /></label>
           <button className="button primary" onClick={() => setEditor({ card: { name: '', category: '战术', effect: '', rule: { kind: 'boost', condition: 'always', rate: .06 } }, enabled: true })}>新增海克斯</button></div>
@@ -63,6 +80,8 @@ function AdminPage({ currentUser }) {
           <div className="admin-card-meta"><span>{entry.card.category}{isUniqueCard(entry.card) && ' · 全房唯一'}</span><span>第 {entry.version} 版 · {entry.enabled ? '已启用' : '已停用'}</span></div>
           <h2>{entry.card.name}</h2><p>{entry.card.effect}</p><small>{entry.card.detail}</small>
           <button className="button quiet" aria-label={`编辑 ${entry.card.name}`} onClick={() => setEditor(entry)}>编辑规则 ↗</button>
+          {!entry.enabled && <button type="button" className="button secondary" disabled={enabling}
+            aria-label={`重新启用 ${entry.card.name}`} onClick={() => enableCard(entry)}>重新启用</button>}
         </article>)}</div> : <AdminEmpty title="没有找到匹配的海克斯">换个关键词或分类试试。</AdminEmpty>}
       </>}
       {tab === 'users' && <>
