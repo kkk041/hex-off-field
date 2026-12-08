@@ -15,11 +15,14 @@ export function calculationFacts(result, game) {
   const ownShare = sum('totalDamageDealtToChampions') > 0 ? result.originalDamage / sum('totalDamageDealtToChampions') : null
   const rule = result.appliedCard?.rule ?? result.card?.rule
   if (rule?.kind === 'interaction' && rule.variant === 'theft') return [['偷取比例', '每位同队房间队友原始伤害的3%，逐笔向下取整'], ['实际到账', '队友实际扣掉的分数，逐笔见好友互动明细']]
-  if (rule?.kind === 'postGame' && rule.variant === 'twin') return [['计算方式', '双方各自算完伤害牌效后取均值，向下取整'], ['惩罚', '均值为房间最低时，两人各受双倍惩罚']]
+  if (rule?.kind === 'postGame' && rule.variant === 'twin') return [['计算方式', '双方伤害取均值，向下取整'], ['惩罚', '均值为房间最低时，两人各受双倍惩罚']]
   if (rule?.kind === 'fun' && rule.variant === 'previousHalf') return [['结算基准', '上一局原始对英雄伤害 × 50%，向下取整']]
   if (rule?.kind === 'fun' && rule.variant === 'strong') return [['扣减比例', '原始对英雄伤害的30%'], ['取整方式', '扣除的伤害向下取整']]
   if (rule?.kind === 'fun' && rule.variant === 'underdog') return [['牌效', '固定增加8,000伤害'], ['计算方式', `${fmt(result.originalDamage)} + 8,000 = ${fmt(result.originalDamage + 8000)}`], ['选择限制', '全房唯一，普通候选与刷新候选共同去重'], ['作者寄语', '希望选择此海克斯的人心里有数']]
-  if (rule?.kind === 'milestone' && rule.variant === 'warGod') return [['击杀次数', fmt(stat(player, 'kills'))], ['每次击杀加成', '原始伤害的1%'], ['加成上限', '无上限'], ['计算方式', '原始伤害 × 击杀次数 ÷ 100，加分向下取整']]
+  if (rule?.kind === 'milestone' && ['warGod', 'warGod07'].includes(rule.variant)) {
+    const rate = rule.variant === 'warGod07' ? '0.7%' : '1%'
+    return [['击杀次数', fmt(stat(player, 'kills'))], ['每次击杀加成', `原始伤害的${rate}`], ['加成上限', '无上限'], ['计算方式', `原始伤害 × 击杀次数 × ${rate}，加分向下取整`]]
+  }
   if (rule?.kind === 'milestone' && rule.variant === 'fiveItems') {
     const slots = Array.from({ length: 6 }, (_, index) => stat(player, `item${index}`))
     return [['结束时占用格数', slots.every(Number.isFinite) ? `${slots.filter(item => item > 0).length} / 6` : '未提供'], ['达标加成', '原始伤害 × 18%']]
@@ -34,6 +37,7 @@ export function calculationFacts(result, game) {
       case 'slowCook': return [['打满分钟数', fmt(minutes)], ['加成比例', percent(minutes * .008)]]
       case 'quickDraw': return [['打满分钟数', fmt(minutes)], ['伤害变化', percent((250 - minutes * 8) / 1000)]]
       case 'scars': return [['总承受伤害', fmt(stat(player, 'totalDamageTaken'))], ['转换系数', '80%']]
+      case 'slapQuarter': return [['控制得分', fmt(stat(player, 'timeCCingOthers'))], ['每点加成', '原始伤害的0.25%']]
       case 'slap': return [['控制得分', fmt(stat(player, 'timeCCingOthers'))], ['每点加成', '原始伤害的0.1%']]
     }
   }

@@ -48,6 +48,8 @@ class MatchEventTests(unittest.TestCase):
         self.assertEqual(report["players"][1]["stats"]["hexDamageLeaderKills"], 0)
         self.assertTrue(all(p["stats"]["hexTimelineVerified"] == 1 for p in report["players"]))
         self.assertEqual(report["players"][0]["stats"]["nexusKills"], 1)
+        self.assertEqual(report["players"][0]["stats"]["hexLastKillAtMs"], 200000)
+        self.assertNotIn("hexLastKillAtMs", report["players"][1]["stats"])
 
     def test_incomplete_duplicate_or_invalid_timeline_cannot_award_commander(self):
         for change in [lambda t: t["frames"][0]["events"].pop(),
@@ -58,6 +60,7 @@ class MatchEventTests(unittest.TestCase):
             change(timeline)
             enrich_report(report, timeline, eog)
             self.assertNotIn("hexTimelineVerified", report["players"][0]["stats"])
+            self.assertNotIn("hexLastKillAtMs", report["players"][0]["stats"])
             self.assertNotIn("hexKillBreakdownVerified", report["players"][0]["stats"])
             self.assertEqual(report["players"][0]["stats"]["nexusKills"], 1)
 

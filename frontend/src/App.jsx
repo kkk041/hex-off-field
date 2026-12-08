@@ -136,7 +136,7 @@ function Auth({ pending, error, submit, clearError, requiresInvite }) {
             <label htmlFor="nickname">昵称</label>
             <input id="nickname" name="nickname" autoComplete="nickname" placeholder="房间里的朋友会看到这个名字" required maxLength={40} />
           </>}
-          {register && requiresInvite && <><label htmlFor="invite-code">注册邀请码</label><input id="invite-code" name="inviteCode" type="password" required maxLength={128} autoComplete="off" placeholder="向房主获取邀请码" /></>}
+          {register && requiresInvite && <><label htmlFor="invite-code">注册邀请码</label><input id="invite-code" name="inviteCode" type="text" inputMode="numeric" pattern="[0-9]{6}" required maxLength={6} autoComplete="off" placeholder="向超级管理员获取 6 位验证码" /></>}
           <label htmlFor="password">密码</label>
           <div className="password-field">
             <input id="password" name="password" type={showPassword ? 'text' : 'password'} required maxLength={128}
@@ -210,7 +210,7 @@ function LiveApp({ showHistory, historySelection, showRoomHistory, roomSelection
   const user = state?.user
   const room = state?.room
   const bindingInvite = room?.draft?.bindingInvite
-  const incomingBinding = bindingInvite && !bindingInvite.declined && bindingInvite.targetId === user?.id
+  const incomingBinding = bindingInvite && !bindingInvite.declined && !bindingInvite.expired && bindingInvite.targetId === user?.id
     && !targetSelectionClosed(room?.gameflow?.phase)
   const isOwner = !!room && room.ownerId === user?.id
   const readsHistory = !!user && showHistory && !isOwner && !!(user.riotId || user.pendingRiotId)
@@ -286,7 +286,7 @@ function LiveApp({ showHistory, historySelection, showRoomHistory, roomSelection
       <Header user={user} pending={pending} logout={logout} openSettings={openSettings} historyActive={screen === 'history'} adminActive={screen === 'admin'} libraryActive={screen === 'cards'} hasRoom={!!room} roomHistoryActive={screen === 'room-history'} profileActive={screen === 'profile'} />
       {screen === 'profile' && <Profile key={user.id} user={user} openSettings={openSettings} />}
       {screen === 'cards' && <HexLibrary />}
-      {screen === 'admin' && (user.isAdmin ? <Admin currentUser={user} /> : <main id="main" className="frame workspace"><p>需要管理员权限。</p><a href="#">返回房间</a></main>)}
+      {screen === 'admin' && (user.isAdmin ? <Admin currentUser={user} registrationRequiresInvite={state.registrationRequiresInvite} /> : <main id="main" className="frame workspace"><p>需要管理员权限。</p><a href="#">返回房间</a></main>)}
       {!state && <main id="main" className="frame loading" aria-live="polite">
         <p>{syncError ? '暂时打不开页面，请重试。' : '正在打开鹅毛登顶之战…'}</p>
         {syncError && <button className="button secondary" onClick={() => void refresh()}>重试</button>}

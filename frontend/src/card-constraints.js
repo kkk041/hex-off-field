@@ -1,4 +1,6 @@
-export const isUniqueCard = card => card?.rule?.kind === 'postGame' || (card?.rule?.kind === 'fun' && ['underdog', 'previousHalf'].includes(card.rule.variant))
+export const isUniqueCard = card => card?.rule?.kind === 'postGame'
+  || (card?.rule?.kind === 'fun' && ['underdog', 'previousHalf'].includes(card.rule.variant))
+  || (card?.rule?.kind === 'milestone' && card.rule.variant === 'noItemsEight')
 export const requiresConsent = card => card?.rule?.kind === 'postGame' && card.rule.variant === 'twin'
 export const requiresTarget = card => card?.rule?.kind === 'postGame' && ['duel', 'twin', 'hatred'].includes(card.rule.variant)
 export const targetLabel = card => card?.rule?.variant === 'duel' ? '挑战对手' : '队友'

@@ -29,6 +29,9 @@ export default function GameflowStatus({ gameflow, latestGame, syncError, compac
   const active = !syncError && ['GameStart', 'InProgress', 'InGame', 'Reconnect'].includes(phase)
   return <section className={`room-gameflow${compact ? ' is-compact' : ''}`} data-phase={syncError || !gameflow ? 'unknown' : phase} data-active={active || undefined} aria-label="LOL 对局状态" role="status">
     <Swords aria-hidden="true" />
-    <div><strong>{title}</strong><p>{message}</p></div>
+    <div>
+      <strong>{title}</strong>
+      <p>{message}</p>
+    </div>
   </section>
 }

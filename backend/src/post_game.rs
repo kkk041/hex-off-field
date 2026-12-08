@@ -1,5 +1,6 @@
 //! Effects on agreed post-match penalties/rewards, after all damage is final.
 use crate::{
+    city::{self, City, CityComparison},
     hex_rules::Rule,
     matches::MatchReport,
     settlement::{Entrant, ResultRow},
@@ -47,34 +48,44 @@ pub(crate) fn start_date(timestamp: i64) -> (i64, i64, i64) {
     (year, month, day)
 }
 
-fn apply_twin(entrants: &[Entrant<'_>], rows: &mut [ResultRow]) {
-    let mut holders = rows.iter().enumerate().filter_map(|(i, row)| {
-        row.card.as_ref().and_then(|card| card.rule.as_ref())
-            .is_some_and(Rule::requires_consent).then_some(i)
-    });
-    let Some(holder) = holders.next() else { return };
+fn is_twin(card: Option<&crate::draft::Card>) -> bool {
+    card.and_then(|card| card.rule.as_ref()).is_some_and(Rule::requires_consent)
+}
+
+fn apply_twin(entrants: &[Entrant<'_>], rows: &mut [ResultRow]) -> Option<(usize, usize)> {
+    let mut holders = rows.iter().enumerate()
+        .filter_map(|(i, row)| is_twin(row.card.as_ref()).then_some(i));
+    let holder = holders.next()?;
+    let partner = holders.next();
     if holders.next().is_some() {
-        return;
+        return None;
     }
+    let target_id = |i: usize| entrants[i].hand.and_then(|hand| hand.target_user_id);
     let team = entrants[holder].player.team_id;
-    let target = entrants[holder].hand.and_then(|hand| hand.target_user_id).and_then(|id| {
-        entrants.iter().enumerate().position(|(i, player)| {
-            i != holder && player.user_id == id && player.player.team_id == team
-        })
+    let target = entrants.iter().enumerate().position(|(i, entrant)| {
+        i != holder && Some(entrant.user_id) == target_id(holder) && entrant.player.team_id == team
     });
     let Some(target) = target else {
         note(&mut rows[holder], "绑定队友未同队参赛，本局按各自伤害结算。".into());
-        return;
+        if let Some(partner) = partner {
+            note(&mut rows[partner], "绑定队友未同队参赛，本局按各自伤害结算。".into());
+        }
+        return None;
     };
+    // New bindings equip both players. Old rounds may have only the inviter's card.
+    if partner.is_some() && (partner != Some(target) || target_id(target) != Some(entrants[holder].user_id)) {
+        return None;
+    }
+    if rows[target].card_disabled && entrants[target].hand.is_some_and(|hand| {
+        hand.card().is_ok_and(|card| is_twin(Some(&card)))
+    }) {
+        note(&mut rows[holder], "绑定队友的双生花已失效，本局按各自伤害结算。".into());
+        return None;
+    }
 
     let a = rows[holder].adjusted_damage;
     let b = rows[target].adjusted_damage;
     let average = ((i128::from(a) + i128::from(b)) / 2) as i64;
-    let double = !rows[holder].excluded_from_ranking && !rows[target].excluded_from_ranking
-        && !entrants.iter().zip(rows.iter()).enumerate().any(|(i, (entrant, row))| {
-            i != holder && i != target && entrant.player.team_id == team
-                && !row.excluded_from_ranking && row.adjusted_damage < average
-        });
     let message = format!(
         "{} · {}和{}取平均（{a} + {b}）÷ 2，双方结算伤害均为 {average}。",
         rows[holder].card.as_ref().expect("twin holder has a card").name,
@@ -88,15 +99,27 @@ fn apply_twin(entrants: &[Entrant<'_>], rows: &mut [ResultRow]) {
             row.display_damage = Some(average.to_string().chars().rev().collect());
         }
         note(row, message.clone());
-        row.post_game.as_mut().unwrap().double_penalty = double;
     }
+    Some((holder, target))
 }
 
-pub(crate) fn apply(report: &MatchReport, entrants: &[Entrant<'_>], rows: &mut [ResultRow]) {
+pub(crate) fn apply(report: &MatchReport, entrants: &[Entrant<'_>], rows: &mut [ResultRow], city: Option<City>) -> Option<CityComparison> {
     if report.game_duration < 300 {
-        return;
+        return city.and_then(|city| city::award(city, report.game_duration, entrants, rows));
     }
-    apply_twin(entrants, rows);
+    let twin = apply_twin(entrants, rows);
+    let city_comparison = city.and_then(|city| city::award(city, report.game_duration, entrants, rows));
+    if let Some((holder, partner)) = twin {
+        let team = entrants[holder].player.team_id;
+        let minimum = entrants.iter().zip(rows.iter())
+            .filter(|(entrant, row)| entrant.player.team_id == team && !row.excluded_from_ranking)
+            .map(|(_, row)| row.rank_key()).min();
+        if [holder, partner].iter().all(|&index| !rows[index].excluded_from_ranking && Some(rows[index].rank_key()) == minimum) {
+            for index in [holder, partner] {
+                rows[index].post_game.as_mut().unwrap().double_penalty = true;
+            }
+        }
+    }
     for variant in ["duel", "dateTail"] {
         let holders: Vec<_> = rows.iter().enumerate().filter_map(|(i,r)|
             matches!(r.card.as_ref().and_then(|c|c.rule.as_ref()), Some(Rule::PostGame{variant:v}) if v==variant).then_some(i)).collect();
@@ -131,7 +154,7 @@ pub(crate) fn apply(report: &MatchReport, entrants: &[Entrant<'_>], rows: &mut [
         }
         let minimum = members
             .iter()
-            .map(|&i| rows[i].adjusted_damage)
+            .map(|&i| rows[i].rank_key())
             .min()
             .unwrap();
         if variant == "duel" {
@@ -156,12 +179,13 @@ pub(crate) fn apply(report: &MatchReport, entrants: &[Entrant<'_>], rows: &mut [
                 "擂台邀约：{} {a} 对比 {} {b}",
                 rows[holder].nickname, rows[target].nickname
             );
-            if a == b {
+            let order = rows[holder].rank_key().cmp(&rows[target].rank_key());
+            if order.is_eq() {
                 note(&mut rows[holder], format!("{comparison}，平局，不加罚。"));
                 note(&mut rows[target], format!("{comparison}，平局，不加罚。"));
                 continue;
             }
-            let loser = if a < b { holder } else { target };
+            let loser = if order.is_lt() { holder } else { target };
             let text = format!(
                 "{comparison}，{}承担一次约定的额外惩罚。",
                 rows[loser].nickname
@@ -169,7 +193,7 @@ pub(crate) fn apply(report: &MatchReport, entrants: &[Entrant<'_>], rows: &mut [
             note(&mut rows[holder], text.clone());
             note(&mut rows[target], text);
             rows[loser].post_game.as_mut().unwrap().extra_penalty = true;
-            if rows[loser].adjusted_damage == minimum {
+            if rows[loser].rank_key() == minimum {
                 rows[loser].post_game.as_mut().unwrap().reward_access = Some("restored");
                 note(
                     &mut rows[loser],
@@ -183,14 +207,14 @@ pub(crate) fn apply(report: &MatchReport, entrants: &[Entrant<'_>], rows: &mut [
                 .iter()
                 .copied()
                 .filter(|&i| {
-                    rows[i].adjusted_damage > minimum && rows[i].adjusted_damage % 10 == digit
+                    rows[i].rank_key() > minimum && rows[i].adjusted_damage % 10 == digit
                 })
                 .collect();
             let protected: Vec<_> = members
                 .iter()
                 .copied()
                 .filter(|&i| {
-                    rows[i].adjusted_damage == minimum && rows[i].adjusted_damage % 10 == digit
+                    rows[i].rank_key() == minimum && rows[i].adjusted_damage % 10 == digit
                 })
                 .collect();
             let names = affected
@@ -230,4 +254,5 @@ pub(crate) fn apply(report: &MatchReport, entrants: &[Entrant<'_>], rows: &mut [
             }
         }
     }
+    city_comparison
 }

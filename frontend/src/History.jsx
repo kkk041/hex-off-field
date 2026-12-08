@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Clock3, RefreshCw, Swords, TrendingDown } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Castle, Clock3, RefreshCw, Swords, TrendingDown } from 'lucide-react'
 import { request } from './api.js'
-import { lowestDamageIds, lowestSettlementIds, orderedTeams, ourTeamId } from './scoreboard.js'
+import { compareSettlementResults, lowestDamageIds, lowestSettlementIds, orderedTeams, ourTeamId } from './scoreboard.js'
 import ClientMatchChart from './ClientMatchChart.jsx'
 import SettlementBoard from './Settlement.jsx'
 import Pagination from './Pagination.jsx'
 import PostGameOutcome from './PostGameOutcome.jsx'
+import { cityEvents, isCityTie } from './city-events.js'
 import './history.css'
 
 const base = 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global'
@@ -214,14 +215,48 @@ function MatchDetail({ game, assets, heading, chart: sharedChart }) {
 
 const hasPendingReview = game => game?.settlement?.players.some(player => player.manualReview === 'pending')
 
+function CityMatchNotice({ settlement, pendingReview }) {
+  if (settlement.city === 'dormVsSolo') {
+    const comparison = settlement.cityComparison
+    const solo = settlement.players.find(player => player.participantId === comparison?.soloParticipantId)
+    const dorm = settlement.players.filter(player => player.participantId !== comparison?.soloParticipantId)
+    const score = comparison && `${numbers.format(comparison.dormDamage)} : ${numbers.format(comparison.soloDamage)}`
+    const winner = comparison && (comparison.dormDamage === comparison.soloDamage ? '平局' : `${comparison.dormDamage > comparison.soloDamage ? '女生宿舍' : '公狗'}胜出`)
+    return <section className="history-city-result history-city-comparison" aria-label="城邦结算">
+      <Castle aria-hidden="true" /><strong>城邦 · {cityEvents.dormVsSolo.name}</strong>
+      {comparison ? <><span>{pendingReview ? '暂算 · ' : ''}{score} · {winner}</span>
+        <div className="history-city-formulas">
+          <span><b>女生宿舍</b>（{dorm.map(player => player.nickname).join('、')}）（{dorm.map(player => numbers.format(player.preCityDamage)).join(' + ')}）÷ {dorm.length} ≈ {numbers.format(comparison.dormDamage)}</span>
+          <span><b>公狗</b>（{solo?.nickname}）{numbers.format(solo?.preCityDamage)} × {1 + comparison.soloBonusPercent / 100} ≈ {numbers.format(comparison.soloDamage)}</span>
+        </div></> : <span>分组成员未全部参与有效伤害排名，本局按各自伤害结算。</span>}
+    </section>
+  }
+  if (settlement.city !== 'littleK') return null
+  const winner = settlement.players.find(player => player.cityAward)
+  const award = winner?.cityAward
+  let tieBreak = ''
+  if (award?.reachedAtMs != null) {
+    const minutes = Math.floor(award.reachedAtMs / 60_000)
+    const seconds = (award.reachedAtMs % 60_000 / 1000).toFixed(3).padStart(6, '0')
+    tieBreak = ` · ${minutes}:${seconds} 率先达到`
+  } else if (award?.tiedKills) {
+    tieBreak = ' · 并列时比较结算伤害，同伤害按对局席位顺序'
+  }
+  return <p className="history-city-result"><Castle aria-hidden="true" />
+    <strong>城邦 · 小K子</strong>
+    <span>{award ? `${winner.nickname} · ${award.kills} 次击杀 · ${pendingReview ? '暂列' : '本局'}第 1 名${tieBreak}` : '本局无有效击杀排名，按结算伤害排名。'}</span>
+  </p>
+}
+
 function AdjustedMatch({ game, assets, chart, onReview }) {
   const pendingReview = hasPendingReview(game)
-  const players = game.settlement.players.toSorted((a, b) => b.adjustedDamage - a.adjustedDamage)
+  const players = game.settlement.players.toSorted(compareSettlementResults)
     .map(result => ({ ...game.players.find(player => player.participantId === result.participantId), result }))
   return <>
+    <CityMatchNotice settlement={game.settlement} pendingReview={pendingReview} />
     {pendingReview && <p className="history-reading-note" role="status">还有挑战待房主确认，当前伤害为暂算结果。</p>}
     {chart ? <MatchChart players={pendingReview ? players : players.filter(p => !p.result.excludedFromRanking)} assets={assets} adjusted ourTeam={ourTeamId(game)}
-      lowest={pendingReview ? new Set() : lowestSettlementIds(game.settlement.players)} />
+      lowest={pendingReview || isCityTie(game.settlement) ? new Set() : lowestSettlementIds(game.settlement.players)} />
       : <SettlementBoard game={game} players={players} onReview={onReview} pendingReview={pendingReview}
         renderIcon={player => <AssetIcon kind="champion" id={player.championId} assets={assets} />} />}
     {chart && !pendingReview && players.some(p => p.result.postGame) && <section className="post-game-chart-summary" aria-label="本局赛后互动"><h3>赛后互动</h3>{players.filter(p => p.result.postGame).map(p => <article key={p.participantId}><strong>{p.result.nickname}</strong><PostGameOutcome outcome={p.result.postGame} excluded={p.result.excludedFromRanking} /></article>)}</section>}

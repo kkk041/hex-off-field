@@ -14,7 +14,7 @@ use crate::{
         DAMAGE, MatchReport, MemberSnapshot, Player, SIMULATION_PLATFORM, attach_room_game,
         save_scoreboard,
     },
-    settlement::{Entrant, settle},
+    settlement::{Entrant, settle_for_city},
     store::{CAPACITY, Store, StoreError, find_room, now},
 };
 
@@ -42,7 +42,7 @@ impl Store {
         if room.code != request.room_code {
             return Err(DraftError::Stale.into());
         }
-        let mut hands = simulation_hands(&mut tx, room.id, request.round_id).await?;
+        let (mut hands, city) = simulation_hands(&mut tx, room.id, request.round_id).await?;
         let roster: Vec<(i64, String)> = sqlx::query_as(
             "SELECT u.id, u.nickname FROM members m JOIN users u ON m.user_id = u.id
              WHERE m.room_id = ? ORDER BY m.id",
@@ -144,7 +144,7 @@ impl Store {
             })
             .collect();
         let result =
-            serde_json::to_string(&settle(&report, &entrants)?).expect("serializable settlement");
+            serde_json::to_string(&settle_for_city(&report, &entrants, city)?).expect("serializable settlement");
         attach_room_game(
             &mut tx,
             &room.key,

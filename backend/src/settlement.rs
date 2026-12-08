@@ -4,6 +4,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::{
+    city::{City, CityAward, CityComparison},
     draft::{Card, LEGACY_CARDS as CARDS, LockedHand},
     match_review::{self, ReviewContext, ReviewStatus},
     matches::{DAMAGE, MatchReport, Player},
@@ -24,6 +25,10 @@ pub struct ResultRow {
     pub original_damage: i64,
     pub adjusted_damage: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) city_award: Option<CityAward>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) pre_city_damage: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub display_damage: Option<String>,
     pub reason: Option<String>,
     pub team_effects: Vec<String>,
@@ -37,10 +42,20 @@ pub struct ResultRow {
     pub(crate) post_game: Option<crate::post_game::Outcome>,
 }
 
+impl ResultRow {
+    pub(crate) fn rank_key(&self) -> (bool, i64) {
+        (self.city_award.is_some(), self.adjusted_damage)
+    }
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settlement {
     pub version: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) city: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) city_comparison: Option<CityComparison>,
     pub players: Vec<ResultRow>,
     #[serde(skip_serializing_if = "Option::is_none")]
     review_context: Option<ReviewContext>,
@@ -469,17 +484,27 @@ impl Rules<'_> {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn settle(
     report: &MatchReport,
     entrants: &[Entrant<'_>],
 ) -> Result<Settlement, sqlx::Error> {
-    settle_with_reviews(report, entrants, &BTreeMap::new())
+    settle_for_city(report, entrants, None)
+}
+
+pub(crate) fn settle_for_city(
+    report: &MatchReport,
+    entrants: &[Entrant<'_>],
+    city: Option<City>,
+) -> Result<Settlement, sqlx::Error> {
+    settle_with_reviews(report, entrants, &BTreeMap::new(), city)
 }
 
 pub(crate) fn settle_with_reviews(
     report: &MatchReport,
     entrants: &[Entrant<'_>],
     decisions: &BTreeMap<i64, bool>,
+    city: Option<City>,
 ) -> Result<Settlement, sqlx::Error> {
     let mut cards: Vec<_> = entrants.iter()
         .map(|entrant| entrant.hand.map(LockedHand::card).transpose())
@@ -614,6 +639,8 @@ pub(crate) fn settle_with_reviews(
             automatic: own.hand.is_some_and(|hand| hand.automatic),
             original_damage: player.stats[DAMAGE],
             adjusted_damage: player.stats[DAMAGE],
+            city_award: None,
+            pre_city_damage: None,
             display_damage: None,
             reason: reason.map(str::to_owned),
             team_effects: Vec::new(),
@@ -668,12 +695,20 @@ pub(crate) fn settle_with_reviews(
     }
     crate::hex_interactions::apply(report, entrants, &mut rows);
     crate::new_hex::apply_rank_effects(report, entrants, &mut rows);
-    crate::post_game::apply(report, entrants, &mut rows);
+    let city_comparison = crate::post_game::apply(report, entrants, &mut rows, city);
     if let Some((_, target, card)) = removed {
         rows[target].card = Some(card);
     }
     Ok(Settlement {
-        version: if rows.iter().filter_map(|row| row.card.as_ref()?.rule.as_ref())
+        city: city.map(City::id),
+        city_comparison,
+        version: if matches!(city, Some(City::DormVsSoloReduced(..))) {
+            18
+        } else if matches!(city, Some(City::DormVsSolo(..))) {
+            17
+        } else if city.is_some() {
+            16
+        } else if rows.iter().filter_map(|row| row.card.as_ref()?.rule.as_ref())
             .any(|rule| crate::new_hex::description(rule).is_some()) {
             15
         } else if rows.iter().any(|row| row.manual_review.is_some()) {
@@ -696,7 +731,7 @@ pub(crate) fn settle_with_reviews(
             )
         }) {
             10
-        } else if rows.iter().any(|r| r.card.as_ref().is_some_and(|c| c.id.ends_with("_buff_v9") || matches!(&c.rule, Some(crate::hex_rules::Rule::Fun { variant }) if matches!(variant.as_str(), "underdog" | "boxBuffed" | "fortuneBuffed")))) {9} else if rows.iter().any(|r|r.card.as_ref().is_some_and(|c|matches!(&c.rule,Some(crate::hex_rules::Rule::Conversion{cap, ..}) if *cap==0.0) || matches!(&c.rule,Some(crate::hex_rules::Rule::Fun{variant}) if matches!(variant.as_str(),"boxUncapped"|"roundUncapped")))) {8} else if rows.iter().any(|r|r.card.as_ref().is_some_and(|c|matches!(&c.rule,Some(crate::hex_rules::Rule::Conversion{absolute_cap:0,..})) || matches!(&c.rule,Some(crate::hex_rules::Rule::Fun{variant}) if variant=="boxRatio") || matches!(&c.rule,Some(crate::hex_rules::Rule::Interaction{variant}) if matches!(variant.as_str(),"mercyUncapped"|"pressureRatio")))) {7} else if rows.iter().any(|r|r.card.as_ref().is_some_and(|c|matches!(&c.rule,Some(crate::hex_rules::Rule::Milestone{variant}) if variant=="warGod") || matches!(&c.rule,Some(crate::hex_rules::Rule::Fun{variant}) if variant=="reverseDamage") || matches!(&c.rule,Some(crate::hex_rules::Rule::Interaction{variant}) if matches!(variant.as_str(),"selfDestruct"|"diveBomb")))) {6} else if rows.iter().any(|r|r.card.as_ref().is_some_and(|c|matches!(&c.rule,Some(crate::hex_rules::Rule::PostGame{..})))) {5} else if rows.iter().any(|r|r.card.as_ref().is_some_and(|c|matches!(&c.rule,Some(crate::hex_rules::Rule::Interaction{..})) || matches!(&c.rule,Some(crate::hex_rules::Rule::Fun{variant}) if variant=="reverseDisplay"))) {3} else if rows
+        } else if rows.iter().any(|r| r.card.as_ref().is_some_and(|c| c.id.ends_with("_buff_v9") || matches!(&c.rule, Some(crate::hex_rules::Rule::Fun { variant }) if matches!(variant.as_str(), "underdog" | "boxBuffed" | "fortuneBuffed")))) {9} else if rows.iter().any(|r|r.card.as_ref().is_some_and(|c|matches!(&c.rule,Some(crate::hex_rules::Rule::Conversion{cap, ..}) if *cap==0.0) || matches!(&c.rule,Some(crate::hex_rules::Rule::Fun{variant}) if matches!(variant.as_str(),"boxUncapped"|"roundUncapped")))) {8} else if rows.iter().any(|r|r.card.as_ref().is_some_and(|c|matches!(&c.rule,Some(crate::hex_rules::Rule::Conversion{absolute_cap:0,..})) || matches!(&c.rule,Some(crate::hex_rules::Rule::Fun{variant}) if variant=="boxRatio") || matches!(&c.rule,Some(crate::hex_rules::Rule::Interaction{variant}) if matches!(variant.as_str(),"mercyUncapped"|"pressureRatio")))) {7} else if rows.iter().any(|r|r.card.as_ref().is_some_and(|c|matches!(&c.rule,Some(crate::hex_rules::Rule::Milestone{variant}) if matches!(variant.as_str(), "warGod" | "warGod07")) || matches!(&c.rule,Some(crate::hex_rules::Rule::Fun{variant}) if variant=="reverseDamage") || matches!(&c.rule,Some(crate::hex_rules::Rule::Interaction{variant}) if matches!(variant.as_str(),"selfDestruct"|"diveBomb")))) {6} else if rows.iter().any(|r|r.card.as_ref().is_some_and(|c|matches!(&c.rule,Some(crate::hex_rules::Rule::PostGame{..})))) {5} else if rows.iter().any(|r|r.card.as_ref().is_some_and(|c|matches!(&c.rule,Some(crate::hex_rules::Rule::Interaction{..})) || matches!(&c.rule,Some(crate::hex_rules::Rule::Fun{variant}) if variant=="reverseDisplay"))) {3} else if rows
             .iter()
             .any(|r| r.card.as_ref().is_some_and(|c| c.rule.is_some()))
         {
@@ -705,7 +740,7 @@ pub(crate) fn settle_with_reviews(
             1
         },
         review_context: rows.iter().any(|row| row.manual_review == Some(ReviewStatus::Pending))
-            .then(|| ReviewContext::capture(report, entrants, decisions)),
+            .then(|| ReviewContext::capture(report, entrants, decisions, city)),
         players: rows,
     })
 }

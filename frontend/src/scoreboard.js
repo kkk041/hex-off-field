@@ -21,16 +21,20 @@ export function lowestDamageIds(players) {
   return new Set(players.filter(player => player.stats.totalDamageDealtToChampions === lowest).map(player => player.participantId))
 }
 
+export function compareSettlementResults(a, b) {
+  return Number(!!b.cityAward) - Number(!!a.cityAward) || b.adjustedDamage - a.adjustedDamage
+}
+
 export function lowestSettlementIds(results) {
   results = results.filter(row => !row.excludedFromRanking)
   if (results.length < 2 || !results.every(row => Number.isFinite(row.adjustedDamage) && row.adjustedDamage >= 0)) return new Set()
-  const lowest = Math.min(...results.map(row => row.adjustedDamage))
-  return new Set(results.filter(row => row.adjustedDamage === lowest).map(row => row.participantId))
+  const lowest = results.reduce((last, row) => compareSettlementResults(last, row) < 0 ? row : last)
+  return new Set(results.filter(row => compareSettlementResults(row, lowest) === 0).map(row => row.participantId))
 }
 
 export function settlementDisplayOrder(players) {
   const ranked = players.filter(player => !player.result.excludedFromRanking)
-    .sort((a, b) => b.result.adjustedDamage - a.result.adjustedDamage || a.participantId - b.participantId)
+    .sort((a, b) => compareSettlementResults(a.result, b.result) || a.participantId - b.participantId)
   const lowest = lowestSettlementIds(ranked.map(player => player.result))
   const first = ranked.find(player => lowest.has(player.participantId) && player.own) ?? ranked.find(player => lowest.has(player.participantId))
   const self = ranked.find(player => player.own && player !== first)

@@ -1331,5 +1331,33 @@
         "absoluteCap": 0
       }
     }
+  },
+  {
+    "family": "v15_slap",
+    "card": {
+      "id": "v15_slap_r2",
+      "category": "战术",
+      "name": "扇巴掌",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "milestone",
+        "variant": "slapQuarter"
+      }
+    }
+  },
+  {
+    "family": "v6_tactic_war_god",
+    "card": {
+      "id": "v6_tactic_war_god_r2",
+      "category": "战术",
+      "name": "战神",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "milestone",
+        "variant": "warGod07"
+      }
+    }
   }
 ]

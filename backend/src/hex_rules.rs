@@ -130,6 +130,7 @@ impl Rule {
     pub(crate) fn unique_key(&self) -> Option<&str> {
         match self {
             Self::PostGame { variant } => Some(variant),
+            Self::Milestone { variant } if variant == "noItemsEight" => Some(variant),
             Self::Fun { variant } if matches!(variant.as_str(), "underdog" | "previousHalf") => {
                 Some(variant)
             }
@@ -152,6 +153,14 @@ impl Rule {
             _ => None,
         }
     }
+    fn war_god_per_mille(&self) -> Option<i128> {
+        match self {
+            Self::Milestone { variant } if variant == "warGod" => Some(10),
+            Self::Milestone { variant } if variant == "warGod07" => Some(7),
+            _ => None,
+        }
+    }
+
     pub(crate) fn valid(&self) -> bool {
         match self {
             Self::Conversion {
@@ -196,7 +205,7 @@ impl Rule {
                     | "theft"
             ),
             Self::Milestone { variant } => {
-                matches!(variant.as_str(), "commanderBanner" | "warGod")
+                variant == "commanderBanner" || self.war_god_per_mille().is_some()
                     || self.manual_rate().is_some()
                     || crate::new_hex::description(self).is_some()
             }
@@ -215,7 +224,7 @@ impl Rule {
             ),
             Self::Milestone { variant } if variant == "noItemsEight" => (
                 "开局前8分钟不买装备，达标后伤害加20%。".into(),
-                "出门装也算，从8:00开始可以买。打满8分钟后，由房主根据队友的监督结果确认。".into(),
+                "全房唯一。出门装也算，从8:00开始可以买。打满8分钟后，由房主根据队友的监督结果确认。".into(),
             ),
             Self::Interaction { variant } if variant == "mercyUncapped" => (
                 "若原伤不垫底，赠出自身8%伤害给最低者，无上限。".into(),
@@ -223,6 +232,10 @@ impl Rule {
             Self::Interaction { variant } if variant == "pressureRatio" => (
                 "原伤独占榜首时，第3、4名各扣自身原伤的10%。".into(),
                 "至少4位同队房间成员；第3、4名有并列则不触发。不设固定点数上限；同牌不叠加，不重新排位。".into()),
+            Self::Milestone { variant } if variant == "warGod07" => (
+                "每次击杀增加原始伤害的0.7%，无加成上限。".into(),
+                "只计算击杀，不含助攻。30次击杀加21%。加分向下取整，仅影响自己。".into(),
+            ),
             Self::Milestone { variant } if variant == "warGod" => (
                 "每次击杀增加原始伤害的1%，无加成上限。".into(),
                 "只计算击杀，不含助攻；例如30次击杀加30%。加分向下取整，仅影响自己。".into()),
@@ -240,7 +253,7 @@ impl Rule {
                 "所有伤害互动完成后反转一次：123456→654321，12000→21。可以增伤也可以减伤，不受常规15%增伤上限限制；原始战绩不变，赛后资格按反转后的伤害判断。".into()),
             Self::PostGame { variant } if variant == "twin" => (
                 "邀请一名队友绑定，双方都按两人的伤害均值结算。".into(),
-                "全房唯一，队友同意后锁定。个人牌效和伤害互动算完后取均值，向下取整。若均值为本局房间最低（含并列），两人各受双倍惩罚。".into(),
+                "全房唯一。队友同意后，两人都锁定双生花并替换原有海克斯。伤害互动结算后取均值，向下取整。若均值为本局房间最低（含并列），两人各受双倍惩罚。".into(),
             ),
             Self::PostGame { variant } if variant == "duel" => (
                 "开局指定一人比伤害，败者额外受罚；若败者垫底，可参与赛后奖励。".into(),
@@ -595,16 +608,24 @@ pub(crate) fn evaluate(
     }
     let p = own.player;
     let d = raw as f64;
-    if matches!(rule, Rule::Milestone { variant } if variant == "warGod") {
-        let Some(kills) = p.stats.get("kills").filter(|&&n| n >= 0) else {
+    if let Some(per_kill) = rule.war_god_per_mille() {
+        let Some(&kills) = p.stats.get("kills").filter(|&&n| n >= 0) else {
             return (raw, "缺少击杀统计，本局不加分。".into());
         };
-        let bonus = (raw as i128 * *kills as i128 / 100).min((i64::MAX - raw) as i128) as i64;
+        let total_rate = i128::from(kills) * per_kill;
+        let bonus = (i128::from(raw).saturating_mul(total_rate) / 1000)
+            .min(i128::from(i64::MAX - raw)) as i64;
         let final_damage = raw + bonus;
+        let rate_label = if per_kill == 7 { "0.7" } else { "1" };
+        let total_label = if total_rate % 10 == 0 {
+            (total_rate / 10).to_string()
+        } else {
+            format!("{}.{}", total_rate / 10, total_rate % 10)
+        };
         return (
             final_damage,
             format!(
-                "击杀{kills}次 × 1%＝加成{kills}%，无加成上限；原伤{raw}＋加分{bonus}＝{final_damage}"
+                "击杀{kills}次 × {rate_label}%＝加成{total_label}%，无加成上限；原伤{raw}＋加分{bonus}＝{final_damage}"
             ),
         );
     }

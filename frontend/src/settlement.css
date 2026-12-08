@@ -5,7 +5,7 @@
 .settlement-entry.is-lowest { border-color:#dfb75e; box-shadow:inset 5px 0 #ffcf70; background:linear-gradient(110deg,#302b1b,#14212b 65%); }
 .settlement-entry-heading { display:flex; align-items:center; gap:10px; min-width:0; }
 .settlement-position { color:#72879a; font-size:12px; font-variant-numeric:tabular-nums; }
-.settlement-person { display:grid; gap:5px; }
+.settlement-person { display:grid; min-width:0; flex:1; gap:5px; }
 .settlement-person>strong { display:flex; align-items:center; gap:5px; flex-wrap:wrap; font-size:15px; }
 .settlement-person small { padding:2px 5px; margin-left:7px; border-radius:4px; color:#c6def5; background:#294660; font-size:9px; }
 .settlement-person>.settlement-card-tag { display:inline-flex; align-items:center; gap:5px; justify-self:start; padding:4px 7px; border:1px solid #8b7549; border-radius:5px; color:#f6d995; background:#3d341f; font-size:12px; font-weight:700; }

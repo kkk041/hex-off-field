@@ -22,6 +22,7 @@ pub const ROOM_CODE_CHARS: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 #[derive(Debug)]
 pub enum StoreError {
     UsernameTaken,
+    InvalidRegistrationInvite,
     RiotIdTaken,
     SessionExpired,
     AlreadyInRoom,
@@ -158,6 +159,17 @@ async fn add_member(
     Ok(())
 }
 
+async fn insert_user<'e>(
+    executor: impl sqlx::Executor<'e, Database = Sqlite>,
+    username: &str,
+    nickname: &str,
+    hash: &str,
+) -> Result<User, StoreError> {
+    sqlx::query_as("INSERT INTO users (username, nickname, password_hash,created_at) VALUES (?, ?, ?, ?) ON CONFLICT(username) DO NOTHING RETURNING *")
+        .bind(username).bind(nickname).bind(hash).bind(now()).fetch_optional(executor).await?
+        .ok_or(StoreError::UsernameTaken)
+}
+
 impl Store {
     pub async fn open(path: &Path) -> Result<Self, Box<dyn std::error::Error>> {
         if let Some(parent) = path.parent().filter(|dir| !dir.as_os_str().is_empty()) {
@@ -205,9 +217,33 @@ impl Store {
         nickname: &str,
         hash: &str,
     ) -> Result<User, StoreError> {
-        sqlx::query_as("INSERT INTO users (username, nickname, password_hash,created_at) VALUES (?, ?, ?, ?) ON CONFLICT(username) DO NOTHING RETURNING *")
-            .bind(username).bind(nickname).bind(hash).bind(now()).fetch_optional(&self.0).await?
-            .ok_or(StoreError::UsernameTaken)
+        insert_user(&self.0, username, nickname, hash).await
+    }
+
+    pub async fn save_registration_invite(&self, code_hash: &str, expires_at: i64) -> Result<bool, StoreError> {
+        let inserted = sqlx::query("INSERT INTO registration_invites (code_hash, expires_at) VALUES (?, ?) ON CONFLICT(code_hash) DO NOTHING")
+            .bind(code_hash).bind(expires_at).execute(&self.0).await?;
+        Ok(inserted.rows_affected() == 1)
+    }
+
+    pub async fn registration_invite_active(&self, code_hash: &str) -> Result<bool, StoreError> {
+        Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM registration_invites WHERE code_hash=? AND used_at IS NULL AND expires_at>?)")
+            .bind(code_hash).bind(now()).fetch_one(&self.0).await?)
+    }
+
+    pub async fn register_with_invite(
+        &self, username: &str, nickname: &str, hash: &str, code_hash: &str,
+    ) -> Result<User, StoreError> {
+        let mut tx = self.room_write().await?;
+        let used_at = now();
+        let consumed = sqlx::query("UPDATE registration_invites SET used_at=? WHERE code_hash=? AND used_at IS NULL AND expires_at>?")
+            .bind(used_at).bind(code_hash).bind(used_at).execute(&mut *tx).await?;
+        if consumed.rows_affected() != 1 {
+            return Err(StoreError::InvalidRegistrationInvite);
+        }
+        let user = insert_user(&mut *tx, username, nickname, hash).await?;
+        tx.commit().await?;
+        Ok(user)
     }
 
     pub async fn password_hash(&self, username: &str) -> Result<Option<(i64, String)>, StoreError> {

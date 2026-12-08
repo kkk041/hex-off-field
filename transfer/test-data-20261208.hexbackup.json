@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "createdAt": "2026-12-08T15:30:39.550309+00:00",
+  "counts": {
+    "users": 8,
+    "rooms": 1,
+    "hex_hands": 393,
+    "room_match": 107,
+    "official_history": 124,
+    "hex_pick_events": 420
+  },
+  "databaseSha256": "78cc22c967d6f72b2a82debf82c560d9935e19f7688b1c85c1f2cb86277f74a8"
+}

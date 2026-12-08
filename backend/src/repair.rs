@@ -5,7 +5,7 @@ use sqlx::FromRow;
 use crate::{
     draft::match_round,
     matches::{MatchReport, MemberSnapshot, Player, previous_damage},
-    settlement::{Entrant, settle},
+    settlement::{Entrant, settle_for_city},
     store::Store,
 };
 
@@ -90,16 +90,16 @@ pub async fn missing_settlement(
     if !report.valid() {
         return Err("Stored scoreboard is incomplete; nothing was changed.".into());
     }
-    let (round_id, hands) = match_round(&mut tx, saved.room_id, report.started_at)
+    let round = match_round(&mut tx, saved.room_id, report.started_at)
         .await?
         .ok_or("No eligible unused selection round; nothing was changed.")?;
     let members: Vec<MemberSnapshot> = serde_json::from_str(&saved.member_snapshot)?;
-    if members.is_empty() || members.len() != hands.len() {
+    if members.is_empty() || members.len() != round.hands.len() {
         return Err("Saved roster and selected hands differ; nothing was changed.".into());
     }
     let mut entrants = Vec::new();
     for member in &members {
-        let hand = hands
+        let hand = round.hands
             .iter()
             .find(|h| h.user_id == member.user_id)
             .ok_or("A saved participant has no selected card.")?;
@@ -129,19 +129,19 @@ pub async fn missing_settlement(
             previous_damage: prior,
         });
     }
-    let settlement = settle(&report, &entrants).map_err(|e| format!("Settlement failed: {e:?}"))?;
+    let settlement = settle_for_city(&report, &entrants, round.city).map_err(|e| format!("Settlement failed: {e:?}"))?;
     if apply {
         let changed = sqlx::query(
             "UPDATE room_match SET hex_round_id=?,hex_result=?
              WHERE room_key=? AND platform_id=? AND game_id=? AND hex_round_id IS NULL AND hex_result IS NULL",
-        ).bind(round_id).bind(serde_json::to_string(&settlement)?).bind(&saved.room_key)
+        ).bind(round.id).bind(serde_json::to_string(&settlement)?).bind(&saved.room_key)
             .bind(platform_id).bind(game_id).execute(&mut *tx).await?.rows_affected();
         if changed != 1 {
             return Err("Game changed concurrently; repair was cancelled.".into());
         }
     }
     tx.commit().await?;
-    Ok(json!({"applied":apply,"gameId":game_id,"roundId":round_id,"settlement":settlement}))
+    Ok(json!({"applied":apply,"gameId":game_id,"roundId":round.id,"settlement":settlement}))
 }
 
 #[cfg(test)]

@@ -1,6 +1,7 @@
 mod admin;
 mod analytics;
 mod api;
+mod city;
 mod collector;
 mod draft;
 mod hex_interactions;
@@ -65,9 +66,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         origin: env::var("ROOM_WEB_PUBLIC_ORIGIN")
             .ok()
             .filter(|v| !v.is_empty()),
-        registration_code: env::var("ROOM_WEB_REGISTRATION_CODE")
-            .ok()
-            .filter(|v| !v.is_empty()),
         trust_proxy: env::var("ROOM_WEB_TRUST_PROXY").as_deref() == Ok("1"),
     };
     if config
@@ -79,14 +77,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if secure_cookie && config.origin.is_none() {
         return Err("安全 Cookie 模式需要设置 ROOM_WEB_PUBLIC_ORIGIN".into());
-    }
-    if secure_cookie
-        && config
-            .registration_code
-            .as_ref()
-            .is_some_and(|s| s.len() < 24 || s.starts_with("replace-"))
-    {
-        return Err("公网注册邀请码至少24个字符，请替换示例值".into());
     }
     let host = env::var("ROOM_WEB_HOST").unwrap_or_else(|_| "127.0.0.1".to_owned());
     let port = env::var("ROOM_WEB_PORT")

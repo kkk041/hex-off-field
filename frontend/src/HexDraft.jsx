@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Check, Clock3, RefreshCw, Sparkles } from 'lucide-react'
+import { Castle, Check, Clock3, RefreshCw, Sparkles } from 'lucide-react'
 import './hex-draft.css'
 import HexEmblem from './HexEmblem.jsx'
 import HexCardAuthor from './HexCardAuthor.jsx'
+import { cityEvents } from './city-events.js'
 import { isUniqueCard, requiresConsent, requiresTarget, targetLabel, targetSelectionClosed } from './card-constraints.js'
 
 function useSecondsRemaining(deadlineAt, serverNow) {
@@ -84,16 +85,22 @@ function DraftCard({ option, slot, waiting, disabled, teammates, targetLocked, b
 
 export default function HexDraft({ room, userId, isOwner, pending, error, act }) {
   const draft = room.draft
+  const city = cityEvents[draft?.city]
+  const solo = room.members.find(member => member.id === draft?.citySoloUserId)
+  const dorm = solo ? room.members.filter(member => member.id !== solo.id && draft.dealtUserIds?.includes(member.id)) : []
   const roundComplete = draft && draft.locked === draft.participants
   const seconds = useSecondsRemaining(roundComplete ? null : draft?.deadlineAt, draft?.serverNow)
-  const selected = draft?.options[draft.selectedSlot]?.card
-  const selectedTarget = draft?.selections?.find(s => s.userId === userId)?.targetUserId
+  const selection = draft?.selections?.find(s => s.userId === userId)
+  const selected = selection?.card
+  const selectedTarget = selection?.targetUserId
   const mayStart = isOwner && (!draft || roundComplete)
   const locked = selected || roundComplete || seconds === 0
   const teammates = room.members.filter(member => member.id !== userId && draft?.dealtUserIds?.includes(member.id))
   const targetLocked = targetSelectionClosed(room.gameflow?.phase)
   const invite = draft?.bindingInvite
-  const bindingPending = !!invite && !invite.declined
+  const bindingPending = !!invite && !invite.declined && !invite.expired
+  const sentInvite = invite?.senderId === userId
+  const receivedInvite = invite?.targetId === userId
 
   function start() {
     void act('draft-start', '/rooms/draft/start', { roomCode: room.code, previousRoundId: draft?.id ?? null })
@@ -105,6 +112,17 @@ export default function HexDraft({ room, userId, isOwner, pending, error, act })
 
   return (
     <section className="hex-draft" aria-labelledby="hex-title" data-state={selected ? 'locked' : draft ? 'dealt' : 'waiting'}>
+      {city && <aside className="hex-city-banner" aria-label={`本局城邦：${city.name}`}>
+        <Castle aria-hidden="true" />
+        <span>本局城邦已触发</span>
+        <h2>{city.name}</h2>
+        <p>{solo ? `公狗被女生宿舍孤立，因此获得 ${draft.citySoloBonusPercent ?? (draft.participants === 4 ? 25 : 35)}% 结算伤害增幅。` : city.effect}</p>
+        <small>{city.detail}</small>
+        {solo && <div className="hex-city-teams">
+          <div><strong>女生宿舍</strong><span>{dorm.map(member => member.nickname).join('、')}</span></div>
+          <div><strong>公狗</strong><span>{solo.nickname}</span></div>
+        </div>}
+      </aside>}
       <header className="hex-header">
         <div>
           <h2 id="hex-title">{draft && !selected && !roundComplete && draft.options.length ? '选一张局外海克斯' : '局外海克斯'}</h2>
@@ -126,7 +144,7 @@ export default function HexDraft({ room, userId, isOwner, pending, error, act })
       {selected && <div className="hex-result" role="status">
         <span className="hex-result-mark"><Check aria-hidden="true" /></span>
         <div>
-          <p>{draft.automatic ? '超时随机锁定' : '已锁定'}</p>
+          <p>{selection.automatic ? '超时随机锁定' : '已锁定'}</p>
           <h3>{selected.name}</h3>
           <p>{selected.effect}</p>
           {requiresTarget(selected) && <p>{requiresConsent(selected) ? '已绑定' : '已指定'} {room.members.find(m => m.id === selectedTarget)?.nickname ?? '队友已离开房间'}</p>}
@@ -135,8 +153,9 @@ export default function HexDraft({ room, userId, isOwner, pending, error, act })
         <HexCardAuthor card={selected} />
       </div>}
       {!selected && !!draft?.options.length && <>
-        {invite?.senderId === userId && !targetLocked && <p className="hex-hint" role="status">
-          {invite.declined ? '队友拒绝了绑定邀请，你可以重新邀请或选择其他牌。' : '已发出绑定邀请，选择其他牌可以撤回。'}
+        {sentInvite && bindingPending && !targetLocked && <p className="hex-hint" role="status">已发出双生花邀请，选择其他牌可以撤回。</p>}
+        {(sentInvite || receivedInvite) && (invite.declined || invite.expired) && <p className="hex-hint" role="status">
+          {invite.declined ? sentInvite ? '队友已拒绝双生花邀请。' : '你已拒绝双生花邀请。' : '双生花邀请已超时。'}请继续选择你的海克斯。
         </p>}
         {!roundComplete && <div className="hex-time-track" aria-hidden="true"><span style={{ transform: `scaleX(${seconds / 60})` }} /></div>}
         <ul className="hex-options" key={draft.id} aria-label="当前海克斯">

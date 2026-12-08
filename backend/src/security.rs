@@ -12,7 +12,6 @@ use std::{
 #[derive(Clone, Default)]
 pub(crate) struct Config {
     pub origin: Option<String>,
-    pub registration_code: Option<String>,
     pub trust_proxy: bool,
 }
 
@@ -60,7 +59,9 @@ impl Limits {
             .unwrap_or_else(|| "local".into());
         let path = request.uri().path();
         let (bucket, max, seconds) = if path.ends_with("/auth/register") {
-            ("register", 5, 3600)
+            // Bound total guesses even when requests come from multiple addresses.
+            return self.allow(format!("{ip}:register"), 5, Duration::from_secs(300))
+                && self.allow("register:all".into(), 60, Duration::from_secs(300));
         } else if path.ends_with("/auth/login") {
             ("login", 15, 300)
         } else if path.contains("/admin") {

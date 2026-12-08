@@ -198,3 +198,10 @@
 .match-display-segment button[aria-pressed=true] { background:#2a4357; color:#eef4f6; }
 .match-view-toolbar button:disabled { opacity:.45; cursor:default; }
 @media(max-width:600px) { .match-view-toolbar { gap:8px; } .match-view-toolbar button { min-height:36px; padding-inline:10px; font-size:11px; } .match-mode-segment,.match-display-segment { padding:3px; gap:0; } }
+
+.history-city-result { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 12px 0; padding: 12px 16px; border: 1px solid #8c6b41; border-radius: 9px; background: #2c242b; color: #f7d98c; }
+.history-city-result svg { width: 17px; height: 17px; }
+.history-city-result span { color: #f1e4cf; font-size: 13px; }
+
+.history-city-comparison { flex-wrap: wrap; }
+.history-city-formulas { flex: 1 0 100%; display: grid; gap: 4px; overflow-wrap: anywhere; }

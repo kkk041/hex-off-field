@@ -8,7 +8,6 @@ services:
     environment:
       ROOM_WEB_SECURE_COOKIE: "1"
       ROOM_WEB_PUBLIC_ORIGIN: https://${SITE_DOMAIN:?Set SITE_DOMAIN in deploy/.env}
-      ROOM_WEB_REGISTRATION_CODE: ${REGISTRATION_CODE:?Set a strong invitation code}
       ROOM_WEB_TRUST_PROXY: "1"
     volumes:
       - ./data:/app/data

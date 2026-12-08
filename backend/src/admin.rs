@@ -1,4 +1,5 @@
 use crate::{
+    city::{self, CitySettings},
     draft::Card,
     store::{Store, now},
 };
@@ -69,6 +70,32 @@ async fn audit(
     Ok(())
 }
 impl Store {
+    pub(crate) async fn save_city_settings(
+        &self, actor: i64, id: &str, after: CitySettings,
+    ) -> Result<Option<CitySettings>, sqlx::Error> {
+        let mut tx = self.room_write().await?;
+        let before = city::settings(&mut *tx, id).await?;
+        if after.enabled {
+            let other_total: i64 = sqlx::query_scalar(
+                "SELECT COALESCE(SUM(probability), 0) FROM city_settings WHERE enabled=1 AND id<>?",
+            ).bind(id).fetch_one(&mut *tx).await?;
+            if other_total + i64::from(after.probability) > 100 {
+                return Ok(None);
+            }
+        }
+        if after != before {
+            sqlx::query("UPDATE city_settings SET enabled=?, probability=? WHERE id=?")
+                .bind(after.enabled)
+                .bind(after.probability)
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+            audit(&mut tx, actor, "city.settings", id, json!({"before":before,"after":after})).await?;
+        }
+        tx.commit().await?;
+        Ok(Some(after))
+    }
+
     pub(crate) async fn enable_admin_card(&self, actor: i64, id: &str) -> Result<bool, sqlx::Error> {
         let mut tx = self.room_write().await?;
         let enabled: Option<bool> = sqlx::query_scalar(
@@ -306,7 +333,7 @@ impl Store {
             )
         };
         let active: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM hex_catalog WHERE current=1 AND enabled=1 AND family<>? AND COALESCE(json_extract(body,'$.rule.kind'),'')<>'postGame' AND COALESCE(json_extract(body,'$.rule.variant'),'') NOT IN ('underdog', 'previousHalf')",
+            "SELECT count(*) FROM hex_catalog WHERE current=1 AND enabled=1 AND family<>? AND COALESCE(json_extract(body,'$.rule.kind'),'')<>'postGame' AND COALESCE(json_extract(body,'$.rule.variant'),'') NOT IN ('underdog', 'previousHalf', 'noItemsEight')",
         )
         .bind(&family)
         .fetch_one(&mut *tx)

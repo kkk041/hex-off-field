@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    city::City,
     draft::LockedHand,
     hex_rules::Rule,
     matches::{MatchReport, Player},
@@ -30,6 +31,8 @@ pub(crate) struct ReviewRequest {
 pub(crate) struct ReviewContext {
     pub team_towers: Option<[i64; 2]>,
     pub decisions: BTreeMap<i64, bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub city: Option<City>,
     entrants: Vec<ReviewEntrant>,
 }
 
@@ -47,10 +50,12 @@ impl ReviewContext {
         report: &MatchReport,
         entrants: &[Entrant<'_>],
         decisions: &BTreeMap<i64, bool>,
+        city: Option<City>,
     ) -> Self {
         Self {
             team_towers: report.team_towers,
             decisions: decisions.clone(),
+            city,
             entrants: entrants
                 .iter()
                 .map(|entrant| ReviewEntrant {

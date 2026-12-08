@@ -13,3 +13,13 @@
 .hex-card-tooltip header strong { color:#f5d891; font-size:19px; }
 .hex-card-tooltip p { font-size:13px; line-height:1.8; margin:0; }
 .hex-card-tooltip .hex-tooltip-detail { margin-top:10px; padding-top:10px; border-top:1px solid #3e5361; color:#b6cbd9; font-size:12px; }
+
+.hex-city-pair { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; width:min(100%,208px); }
+.hex-city-pair > .hex-card-badge,
+.hex-city-pair > .hex-card-unselected,
+.hex-city-pair > .room-member-state,
+.hex-city-role { box-sizing:border-box; width:100%; height:34px; min-width:0; border-radius:6px; font-family:inherit; font-size:12px; font-weight:700; }
+.hex-city-pair > .hex-card-badge > span:not(.hex-emblem) { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.hex-city-pair > .hex-card-unselected { display:flex; align-items:center; }
+.hex-city-role { display:grid; place-items:center; padding:0 3px; border:1px solid #5c657f; color:#d8dcf2; background:#252f47; white-space:nowrap; }
+.hex-city-role[data-solo=true] { border-color:#9b784e; color:#ffe0a0; background:#3b2c20; }

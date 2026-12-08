@@ -1,5 +1,6 @@
-import { Component, useState } from 'react'
+import { Component, useEffect, useState } from 'react'
 import CardEditor from './AdminCardEditor.jsx'
+import AdminCities from './AdminCities.jsx'
 import { request } from './api.js'
 import { AdminAudit, AdminEmpty, AdminError, AdminGameDetail, AdminUserDetail } from './AdminDetails.jsx'
 import { adminDate as date, adminNumber as num } from './admin-format.js'
@@ -20,7 +21,63 @@ class AdminBoundary extends Component {
   }
 }
 
-function AdminPage({ currentUser }) {
+function RegistrationInvite() {
+  const [invite, setInvite] = useState(null)
+  const [seconds, setSeconds] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState('')
+  const [error, setError] = useState('')
+  useEffect(() => {
+    if (!invite) return
+    function tick() { setSeconds(Math.max(0, Math.ceil((invite.deadline - performance.now()) / 1000))) }
+    tick()
+    const timer = window.setInterval(tick, 250)
+    return () => window.clearInterval(timer)
+  }, [invite])
+
+  async function generate() {
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const result = await request('/admin/registration-invites', {})
+      const remaining = result.expiresAt - result.serverNow
+      setSeconds(Math.max(0, Math.ceil(remaining / 1000)))
+      setInvite({ code: result.code, deadline: performance.now() + remaining })
+    } catch (failure) {
+      setError(failure.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(invite.code)
+      setNotice('已复制邀请码')
+    } catch {
+      setNotice('复制失败，请手动选中邀请码复制。')
+    }
+  }
+
+  const active = invite && seconds > 0
+  return <div className="admin-invite">
+    <div><h2>注册邀请码</h2><p>6 位数字，5 分钟内可注册一次。</p></div>
+    <div className="admin-invite-actions">
+      {active && <>
+        <code>{invite.code}</code>
+        <span aria-label="邀请码剩余时间">{Math.floor(seconds / 60)}:{String(seconds % 60).padStart(2, '0')}</span>
+        <button type="button" className="button quiet" onClick={copy}>复制</button>
+      </>}
+      {invite && !active && <span role="status">已过期，请生成新码。</span>}
+      <button type="button" className="button primary" disabled={busy} onClick={generate}>{busy ? '正在生成…' : '生成邀请码'}</button>
+    </div>
+    {notice && <p role="status">{notice}</p>}
+    {error && <p className="error" role="alert">{error}</p>}
+  </div>
+}
+
+function AdminPage({ currentUser, registrationRequiresInvite }) {
   const [tab, setTab] = useState('cards')
   const [category, setCategory] = useState('全部')
   const [search, setSearch] = useState('')
@@ -63,11 +120,12 @@ function AdminPage({ currentUser }) {
   return <main id="main" className="frame admin-page">
     <header className="admin-heading"><div><span className="admin-eyebrow">鹅毛登顶之战 / 管理中心 · {currentUser?.isSuperAdmin ? '超级管理员' : '授权管理员'}</span><h1>后台管理</h1><p>管理海克斯、好友账号与对局结算。{currentUser?.isSuperAdmin && '账号详情中可授予或撤销后台权限。'}</p></div><button className="button secondary" onClick={refresh}>刷新数据</button></header>
     {counts && <div className="admin-metrics">{[['注册账号', counts.users], ['房间对局', counts.games], ['个人战绩', counts.history], ['启用海克斯', counts.cards], ['趣味占比', `${counts.cards ? Math.round(counts.fun / counts.cards * 100) : 0}%`]].map(([label, value]) => <div key={label}><span>{label}</span><strong>{typeof value === 'number' ? num(value) : value}</strong></div>)}</div>}
-    <nav className="admin-tabs" aria-label="后台模块">{[['cards', '海克斯库'], ['analytics', '选牌分析'], ['users', '账号管理'], ['games', '对局记录'], ['audit', '操作日志']].map(([value, label]) => <button type="button" className="button quiet" key={value} aria-pressed={tab === value} onClick={() => navigate(value)}>{label}</button>)}</nav>
+    <nav className="admin-tabs" aria-label="后台模块">{[['cards', '海克斯库'], ['cities', '城邦管理'], ['analytics', '选牌分析'], ['users', '账号管理'], ['games', '对局记录'], ['audit', '操作日志']].map(([value, label]) => <button type="button" className="button quiet" key={value} aria-pressed={tab === value} onClick={() => navigate(value)}>{label}</button>)}</nav>
     {notice && <p className="admin-notice" role="status">{notice}</p>}
     {overviewResource.error && <AdminError error={overviewResource.error} retry={overviewResource.retry} />}
     {overviewResource.loading && <p className="admin-feedback" role="status">正在读取管理概览与牌库…</p>}
-    <section className="admin-module" aria-label={{ cards: '海克斯库内容', analytics: '海克斯选牌分析', users: '账号管理内容', games: '对局记录内容', audit: '操作日志内容' }[tab]} aria-busy={['users', 'games'].includes(tab) ? listResource.loading : overviewResource.loading}>
+    <section className="admin-module" aria-label={{ cards: '海克斯库内容', cities: '城邦管理内容', analytics: '海克斯选牌分析', users: '账号管理内容', games: '对局记录内容', audit: '操作日志内容' }[tab]} aria-busy={tab === 'cities' ? undefined : ['users', 'games'].includes(tab) ? listResource.loading : overviewResource.loading}>
+      {tab === 'cities' && <AdminCities revision={revision} onSaved={() => { refresh(); setNotice('城邦设置已保存，下次抽取时生效。') }} />}
       {tab === 'analytics' && <PickAnalytics key={analyticsUser} admin initialUser={analyticsUser} revision={revision} />}
       {tab === 'cards' && overview && <>
         {enableError && <p className="error" role="alert">{enableError}</p>}
@@ -85,6 +143,7 @@ function AdminPage({ currentUser }) {
         </article>)}</div> : <AdminEmpty title="没有找到匹配的海克斯">换个关键词或分类试试。</AdminEmpty>}
       </>}
       {tab === 'users' && <>
+        {currentUser?.isSuperAdmin && registrationRequiresInvite && <RegistrationInvite />}
         <form className="admin-tools" onSubmit={e => { e.preventDefault(); setPage(0); setQuery(search) }}><label className="admin-search"><span className="visually-hidden">搜索账号</span><input placeholder="账号、昵称或游戏名" value={search} onChange={e => setSearch(e.target.value)} /></label><button className="button secondary">搜索</button>{query && <button type="button" className="button quiet" onClick={() => { setSearch(''); setQuery(''); setPage(0) }}>清除筛选</button>}</form>
         {listing?.items?.length > 0 && <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>账号 / 昵称</th><th>游戏昵称与标签</th><th>状态</th><th>房间对局</th><th>最近登录</th><th>操作</th></tr></thead><tbody>{listing.items.map(u => <tr key={u.id}><td><strong>{u.nickname}</strong><small>{u.username}</small></td><td>{u.riotId ?? u.pendingRiotId ?? '未绑定'}</td><td>{u.isSuperAdmin ? '超级管理员' : u.isAdmin ? '授权管理员' : u.disabled ? '已停用' : '正常'}</td><td>{num(u.games)}</td><td>{date(u.lastLoginAt)}</td><td><button className="button quiet" onClick={() => setAccount(u)}>查看详情</button></td></tr>)}</tbody></table></div>}
         {listing && !listing.items?.length && <AdminEmpty title={query ? '没有找到匹配的账号' : page ? '这一页暂无账号' : '还没有注册账号'}>{query ? '换个关键词，或清除筛选后查看全部账号。' : '账号注册后会显示在这里。'}</AdminEmpty>}
@@ -107,6 +166,6 @@ function AdminPage({ currentUser }) {
   </main>
 }
 
-export default function Admin({ currentUser }) {
-  return <AdminBoundary><AdminPage currentUser={currentUser} /></AdminBoundary>
+export default function Admin({ currentUser, registrationRequiresInvite }) {
+  return <AdminBoundary><AdminPage currentUser={currentUser} registrationRequiresInvite={registrationRequiresInvite} /></AdminBoundary>
 }

@@ -1,12 +1,14 @@
 use std::{sync::LazyLock, time::Duration};
 
-use rand::seq::SliceRandom;
+use rand::seq::{IndexedRandom, SliceRandom};
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, SqliteConnection};
 
-use crate::store::{Store, StoreError, find_room, now};
+use crate::{city::{self, City}, store::{Store, StoreError, find_room, now}};
 
 const ROUND_MS: i64 = 60_000;
+const BINDING_RESPONSE_MS: i64 = 10_000;
+const BINDING_PICK_MS: i64 = 30_000;
 const SLOTS: usize = 3;
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -77,6 +79,7 @@ pub enum DraftError {
     UniqueTaken,
     GameStarted,
     InvitePending,
+    InviteTooLate,
     InviteUnavailable,
     InviteRecipientOnly,
 }
@@ -118,6 +121,7 @@ struct BindingInvite {
     sender_id: i64,
     target_id: i64,
     declined: bool,
+    expired: bool,
     #[serde(skip)]
     slot: i64,
     #[serde(skip)]
@@ -127,7 +131,11 @@ struct BindingInvite {
 #[derive(FromRow)]
 struct Round {
     id: i64,
+    little_k: bool,
+    city_solo_user_id: Option<i64>,
+    reduced_city_bonus: bool,
     deadline_at: i64,
+    original_deadline_at: Option<i64>,
     participants: i64,
     locked: i64,
 }
@@ -137,6 +145,7 @@ struct Hand {
     cards: String,
     refreshed: i64,
     selected_slot: Option<i64>,
+    binding_card_id: Option<String>,
     automatic: bool,
 }
 
@@ -158,9 +167,9 @@ pub(crate) struct LockedHand {
     pub card_json: Option<String>,
 }
 
-const SELECT_LOCKED: &str = "SELECT h.user_id, json_extract(h.cards, '$[' || (
+const SELECT_LOCKED: &str = "SELECT h.user_id, COALESCE(h.binding_card_id, json_extract(h.cards, '$[' || (
     h.selected_slot + CASE WHEN h.refreshed & (1 << h.selected_slot) != 0 THEN 3 ELSE 0 END
-    ) || ']') AS card_id, h.automatic, h.target_user_id, h.puuid_at_deal
+    ) || ']')) AS card_id, h.automatic, h.target_user_id, h.puuid_at_deal
     FROM hex_hands h";
 
 #[derive(Serialize)]
@@ -177,6 +186,12 @@ struct SelectionView {
 #[serde(rename_all = "camelCase")]
 pub struct DraftView {
     id: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    city: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    city_solo_user_id: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    city_solo_bonus_percent: Option<i64>,
     deadline_at: i64,
     server_now: i64,
     participants: i64,
@@ -242,15 +257,21 @@ async fn hydrate(
     Ok(())
 }
 
+pub(crate) struct MatchedRound {
+    pub id: i64,
+    pub hands: Vec<LockedHand>,
+    pub city: Option<City>,
+}
+
 pub(crate) async fn match_round(
     connection: &mut SqliteConnection,
     room_id: i64,
     started_at: i64,
-) -> Result<Option<(i64, Vec<LockedHand>)>, sqlx::Error> {
-    let round: Option<(i64, i64)> = sqlx::query_as(
-        "SELECT id, deadline_at FROM hex_rounds WHERE room_id = ? AND deadline_at - 60000 <= ? ORDER BY id DESC LIMIT 1"
+) -> Result<Option<MatchedRound>, sqlx::Error> {
+    let round: Option<(i64, i64, bool, Option<i64>, bool)> = sqlx::query_as(
+        "SELECT id, deadline_at, little_k, city_solo_user_id, reduced_city_bonus FROM hex_rounds WHERE room_id = ? AND COALESCE(original_deadline_at, deadline_at) - 60000 <= ? ORDER BY id DESC LIMIT 1"
     ).bind(room_id).bind(started_at).fetch_optional(&mut *connection).await?;
-    let Some((round_id, deadline_at)) = round else {
+    let Some((round_id, deadline_at, little_k, solo, reduced)) = round else {
         return Ok(None);
     };
     // LCU's match timestamp can precede the end of the visible selection timer.
@@ -264,7 +285,9 @@ pub(crate) async fn match_round(
     if unavailable {
         return Ok(None);
     }
-    Ok(Some((round_id, locked_hands(connection, round_id).await?)))
+    let hands = locked_hands(connection, round_id).await?;
+    let city = City::for_round(little_k, solo, hands.len() as i64, reduced);
+    Ok(Some(MatchedRound { id: round_id, hands, city }))
 }
 
 async fn locked_hands(
@@ -272,7 +295,7 @@ async fn locked_hands(
     round_id: i64,
 ) -> Result<Vec<LockedHand>, sqlx::Error> {
     let mut hands = sqlx::query_as(&format!(
-        "{SELECT_LOCKED} WHERE h.round_id = ? AND h.selected_slot IS NOT NULL ORDER BY h.user_id"
+        "{SELECT_LOCKED} WHERE h.round_id = ? AND (h.selected_slot IS NOT NULL OR h.binding_card_id IS NOT NULL) ORDER BY h.user_id"
     ))
     .bind(round_id)
     .fetch_all(&mut *connection)
@@ -282,6 +305,10 @@ async fn locked_hands(
 }
 
 impl Hand {
+    fn is_locked(&self) -> bool {
+        self.selected_slot.is_some() || self.binding_card_id.is_some()
+    }
+
     fn ids(&self) -> Result<[String; 2 * SLOTS], sqlx::Error> {
         serde_json::from_str(&self.cards).map_err(|err| sqlx::Error::Decode(Box::new(err)))
     }
@@ -300,9 +327,9 @@ async fn latest_round(
     room_id: i64,
 ) -> Result<Option<Round>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT r.id, r.deadline_at,
+        "SELECT r.id, r.deadline_at, r.little_k, r.city_solo_user_id, r.original_deadline_at, r.reduced_city_bonus,
             (SELECT COUNT(*) FROM hex_hands WHERE round_id = r.id) AS participants,
-            (SELECT COUNT(*) FROM hex_hands WHERE round_id = r.id AND selected_slot IS NOT NULL) AS locked
+            (SELECT COUNT(*) FROM hex_hands WHERE round_id = r.id AND (selected_slot IS NOT NULL OR binding_card_id IS NOT NULL)) AS locked
          FROM hex_rounds r WHERE r.room_id = ? ORDER BY r.id DESC LIMIT 1"
     ).bind(room_id).fetch_optional(connection).await
 }
@@ -311,7 +338,7 @@ pub(crate) async fn simulation_hands(
     connection: &mut SqliteConnection,
     room_id: i64,
     round_id: i64,
-) -> Result<Vec<LockedHand>, StoreError> {
+) -> Result<(Vec<LockedHand>, Option<City>), StoreError> {
     let round = latest_round(connection, room_id)
         .await?
         .ok_or(DraftError::Stale)?;
@@ -321,7 +348,7 @@ pub(crate) async fn simulation_hands(
     if round.locked != round.participants {
         return Err(DraftError::Active.into());
     }
-    Ok(locked_hands(connection, round_id).await?)
+    Ok((locked_hands(connection, round_id).await?, City::for_round(round.little_k, round.city_solo_user_id, round.participants, round.reduced_city_bonus)))
 }
 
 async fn load_hand(
@@ -330,7 +357,7 @@ async fn load_hand(
     user_id: i64,
 ) -> Result<Option<Hand>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT cards, refreshed, selected_slot, automatic FROM hex_hands WHERE round_id = ? AND user_id = ?"
+        "SELECT cards, refreshed, selected_slot, binding_card_id, automatic FROM hex_hands WHERE round_id = ? AND user_id = ?"
     ).bind(round_id).bind(user_id).fetch_optional(connection).await
 }
 
@@ -339,9 +366,10 @@ async fn load_binding_invite(
     round_id: i64,
 ) -> Result<Option<BindingInvite>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT id, sender_id, target_id, declined, slot, card_id
+        "SELECT id, sender_id, target_id, declined, slot, card_id, COALESCE(expires_at <= ?, 0) AS expired
          FROM hex_binding_invites WHERE round_id = ?",
     )
+    .bind(now())
     .bind(round_id)
     .fetch_optional(connection)
     .await
@@ -416,7 +444,8 @@ impl DraftView {
         }
         let mut locked_hands: Vec<LockedHand> = sqlx::query_as(&format!(
             "{SELECT_LOCKED} JOIN members m ON h.user_id = m.user_id
-             WHERE h.round_id = ? AND m.room_id = ? AND h.selected_slot IS NOT NULL ORDER BY m.id"
+             WHERE h.round_id = ? AND m.room_id = ?
+               AND (h.selected_slot IS NOT NULL OR h.binding_card_id IS NOT NULL) ORDER BY m.id"
         ))
         .bind(round.id)
         .bind(room_id)
@@ -444,8 +473,12 @@ impl DraftView {
         } else {
             None
         };
+        let city = City::for_round(round.little_k, round.city_solo_user_id, round.participants, round.reduced_city_bonus);
         Ok(Some(Self {
             id: round.id,
+            city: city.map(City::id),
+            city_solo_user_id: city.and_then(City::solo_user_id),
+            city_solo_bonus_percent: city.and_then(City::solo_bonus_percent),
             deadline_at: round.deadline_at,
             server_now,
             participants: round.participants,
@@ -465,11 +498,41 @@ async fn deal_round(connection: &mut SqliteConnection, room_id: i64) -> Result<(
         .bind(room_id)
         .fetch_all(&mut *connection)
         .await?;
+    // Reopening an unused draft keeps its city. A new game gets a new roll.
+    let previous: Option<(i64, bool, Option<i64>, bool)> = sqlx::query_as(
+        "SELECT r.id, r.little_k, r.city_solo_user_id, r.reduced_city_bonus FROM hex_rounds r WHERE r.room_id=?
+          AND r.id=(SELECT max(id) FROM hex_rounds WHERE room_id=r.room_id)
+          AND NOT EXISTS(SELECT 1 FROM room_match WHERE hex_round_id=r.id)",
+    ).bind(room_id).fetch_optional(&mut *connection).await?;
+    let participants = members.len() as i64;
+    let solo = if participants >= 4 { members.choose(&mut rand::rng()).copied() } else { None };
+    // Consume the test draw in the same transaction that creates an eligible draft.
+    let forced = solo.is_some() && consume_test_draw(connection, room_id).await?;
+    let city = if forced {
+        solo.map(|id| City::DormVsSoloReduced(id, participants))
+    } else if let Some((previous_id, little_k, solo, reduced)) = previous {
+        let solo = if solo.is_some() {
+            let previous_members: Vec<i64> = sqlx::query_scalar("SELECT user_id FROM hex_hands WHERE round_id=? ORDER BY user_id")
+                .bind(previous_id).fetch_all(&mut *connection).await?;
+            members.sort_unstable();
+            solo.filter(|_| members == previous_members)
+        } else {
+            None
+        };
+        City::for_round(little_k, solo, participants, reduced)
+    } else {
+        let little_k = city::settings(&mut *connection, city::LITTLE_K_ID).await?;
+        let dorm = city::settings(&mut *connection, city::DORM_VS_SOLO_ID).await?;
+        city::draw(rand::random_range(0..100), little_k, dorm, solo, participants)
+    };
     let round_id: i64 = sqlx::query_scalar(
-        "INSERT INTO hex_rounds (room_id, deadline_at) VALUES (?, ?) RETURNING id",
+        "INSERT INTO hex_rounds (room_id, deadline_at, little_k, city_solo_user_id, reduced_city_bonus) VALUES (?, ?, ?, ?, ?) RETURNING id",
     )
     .bind(room_id)
     .bind(now() + ROUND_MS)
+    .bind(city == Some(City::LittleK))
+    .bind(city.and_then(City::solo_user_id))
+    .bind(matches!(city, Some(City::DormVsSoloReduced(..))))
     .fetch_one(&mut *connection)
     .await?;
     let bodies: Vec<String> = sqlx::query_scalar(
@@ -495,7 +558,7 @@ async fn deal_round(connection: &mut SqliteConnection, room_id: i64) -> Result<(
             .iter()
             .filter(|c| {
                 c.unique_key().is_none_or(|key| {
-                    (multiplayer || matches!(key, "underdog" | "previousHalf"))
+                    (multiplayer || matches!(key, "underdog" | "previousHalf" | "noItemsEight"))
                         && !reserved.contains(key)
                 })
             })
@@ -528,7 +591,16 @@ async fn deal_round(connection: &mut SqliteConnection, room_id: i64) -> Result<(
     Ok(())
 }
 
-// Reuse a prepared, unused hand; repeated heartbeats and reconnects never redeal it.
+async fn consume_test_draw(connection: &mut SqliteConnection, room_id: i64) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query("DELETE FROM city_test_draws WHERE room_id=?")
+        .bind(room_id)
+        .execute(connection)
+        .await?;
+    Ok(result.rows_affected() != 0)
+}
+
+// Reuse a prepared, unused hand. A queued test can attach to an eligible prepared round.
+// If its roster predates the fourth player joining, deal to the current roster at champ select.
 pub(crate) async fn auto_draft(
     connection: &mut SqliteConnection,
     hash: &str,
@@ -544,7 +616,27 @@ pub(crate) async fn auto_draft(
                 .fetch_one(&mut *connection)
                 .await?;
         if !consumed {
-            return Ok(());
+            let test_pending: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM city_test_draws WHERE room_id=?)",
+            ).bind(room_id).fetch_one(&mut *connection).await?;
+            if !test_pending {
+                return Ok(());
+            }
+            let members: Vec<i64> = sqlx::query_scalar("SELECT user_id FROM members WHERE room_id=? ORDER BY user_id")
+                .bind(room_id).fetch_all(&mut *connection).await?;
+            if members.len() < 4 {
+                return Ok(());
+            }
+            let dealt: Vec<i64> = sqlx::query_scalar("SELECT user_id FROM hex_hands WHERE round_id=? ORDER BY user_id")
+                .bind(round.id).fetch_all(&mut *connection).await?;
+            if members == dealt {
+                let solo = members[rand::random_range(0..members.len())];
+                if consume_test_draw(connection, room_id).await? {
+                    sqlx::query("UPDATE hex_rounds SET little_k=0, city_solo_user_id=?, reduced_city_bonus=1 WHERE id=?")
+                        .bind(solo).bind(round.id).execute(&mut *connection).await?;
+                }
+                return Ok(());
+            }
         }
     }
     deal_round(connection, room_id).await
@@ -606,7 +698,7 @@ impl Store {
             .await?
             .ok_or(DraftError::NotDealt)?;
         let locked_at = now();
-        if hand.selected_slot.is_some() || locked_at >= round.deadline_at {
+        if hand.is_locked() || locked_at >= round.deadline_at {
             return Err(DraftError::Closed.into());
         }
         if hand.ids()?[hand.index(slot)] != card_id {
@@ -642,15 +734,29 @@ impl Store {
             }
             if card.rule.as_ref().is_some_and(crate::hex_rules::Rule::requires_consent) {
                 let target = target_user_id.ok_or(DraftError::InvalidTarget)?;
+                let expires_at = (round.deadline_at - BINDING_PICK_MS)
+                    .max(locked_at + BINDING_RESPONSE_MS);
+                let required_deadline = expires_at + BINDING_PICK_MS;
+                if round.deadline_at < required_deadline {
+                    if round.original_deadline_at.is_some() {
+                        return Err(DraftError::InviteTooLate.into());
+                    }
+                    sqlx::query("UPDATE hex_rounds SET original_deadline_at=deadline_at, deadline_at=? WHERE id=?")
+                        .bind(required_deadline)
+                        .bind(round_id)
+                        .execute(&mut *tx)
+                        .await?;
+                }
                 let inserted = sqlx::query(
-                    "INSERT INTO hex_binding_invites (round_id, sender_id, target_id, slot, card_id)
-                     VALUES (?, ?, ?, ?, ?)
+                    "INSERT INTO hex_binding_invites (round_id, sender_id, target_id, slot, card_id, expires_at)
+                     VALUES (?, ?, ?, ?, ?, ?)
                      ON CONFLICT(round_id) DO UPDATE SET id=excluded.id,
                          sender_id=excluded.sender_id, target_id=excluded.target_id,
-                         slot=excluded.slot, card_id=excluded.card_id, declined=0
-                     WHERE hex_binding_invites.declined=1",
+                         slot=excluded.slot, card_id=excluded.card_id, expires_at=excluded.expires_at, declined=0
+                     WHERE hex_binding_invites.declined=1 OR hex_binding_invites.expires_at<=?",
                 )
                 .bind(round_id).bind(user_id).bind(target).bind(slot as i64).bind(&card_id)
+                .bind(expires_at).bind(locked_at)
                 .execute(&mut *tx).await?.rows_affected();
                 if inserted == 0 {
                     return Err(DraftError::InvitePending.into());
@@ -693,7 +799,7 @@ impl Store {
         }
         let invite = load_binding_invite(&mut tx, round.id)
             .await?
-            .filter(|invite| invite.id == response.invite_id && !invite.declined)
+            .filter(|invite| invite.id == response.invite_id && !invite.declined && !invite.expired)
             .ok_or(DraftError::InviteUnavailable)?;
         if invite.target_id != user_id {
             return Err(DraftError::InviteRecipientOnly.into());
@@ -704,13 +810,37 @@ impl Store {
                 .await?
                 .ok_or(DraftError::InviteUnavailable)?;
             let slot = invite.slot as usize;
-            if hand.selected_slot.is_some() || hand.ids()?[hand.index(slot)] != invite.card_id {
+            if hand.is_locked() || hand.ids()?[hand.index(slot)] != invite.card_id {
+                return Err(DraftError::InviteUnavailable.into());
+            }
+            let recipient = sqlx::query(
+                "UPDATE hex_hands SET binding_card_id = ?, locked_at = ?, target_user_id = ?, automatic = 0,
+                 puuid_at_deal = COALESCE(puuid_at_deal, (SELECT puuid FROM users WHERE id = ?))
+                 WHERE round_id = ? AND user_id = ? AND binding_card_id IS NULL",
+            )
+            .bind(&invite.card_id)
+            .bind(locked_at)
+            .bind(invite.sender_id)
+            .bind(user_id)
+            .bind(round.id)
+            .bind(user_id)
+            .execute(&mut *tx)
+            .await?;
+            if recipient.rows_affected() != 1 {
                 return Err(DraftError::InviteUnavailable.into());
             }
             lock_selection(&mut tx, round.id, invite.sender_id, slot, Some(user_id), locked_at).await?;
             sqlx::query("DELETE FROM hex_binding_invites WHERE id=?")
                 .bind(invite.id).execute(&mut *tx).await?;
         } else {
+            // Older invitations share the round timer. Give them the same manual pick window.
+            if round.deadline_at < locked_at + BINDING_PICK_MS {
+                sqlx::query("UPDATE hex_rounds SET original_deadline_at=COALESCE(original_deadline_at, deadline_at), deadline_at=? WHERE id=?")
+                    .bind(locked_at + BINDING_PICK_MS)
+                    .bind(round.id)
+                    .execute(&mut *tx)
+                    .await?;
+            }
             sqlx::query("UPDATE hex_binding_invites SET declined=1 WHERE id=?")
                 .bind(invite.id).execute(&mut *tx).await?;
         }
@@ -734,20 +864,21 @@ pub(crate) async fn settle_expired(store: &Store) -> Result<(), sqlx::Error> {
     let deadline = now();
     let pending: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM hex_hands h JOIN hex_rounds r ON r.id = h.round_id
-         WHERE h.selected_slot IS NULL AND r.deadline_at <= ?)",
+         WHERE h.selected_slot IS NULL AND h.binding_card_id IS NULL AND r.deadline_at <= ?)",
     )
     .bind(deadline)
     .fetch_one(&store.0)
     .await?;
     if pending {
         let mut tx = store.room_write().await?;
-        let expired: Vec<(i64,i64,String,i64,i64)> = sqlx::query_as("SELECT h.round_id,h.user_id,h.cards,h.refreshed,r.deadline_at FROM hex_hands h JOIN hex_rounds r ON r.id=h.round_id WHERE h.selected_slot IS NULL AND r.deadline_at<=? ORDER BY h.round_id,h.user_id")
+        let expired: Vec<(i64,i64,String,i64,i64)> = sqlx::query_as("SELECT h.round_id,h.user_id,h.cards,h.refreshed,r.deadline_at FROM hex_hands h JOIN hex_rounds r ON r.id=h.round_id WHERE h.selected_slot IS NULL AND h.binding_card_id IS NULL AND r.deadline_at<=? ORDER BY h.round_id,h.user_id")
             .bind(deadline).fetch_all(&mut *tx).await?;
         for (round_id, user_id, cards, refreshed, locked_at) in expired {
             let hand = Hand {
                 cards,
                 refreshed,
                 selected_slot: None,
+                binding_card_id: None,
                 automatic: false,
             };
             let ids = hand.ids()?;
@@ -769,7 +900,7 @@ pub(crate) async fn settle_expired(store: &Store) -> Result<(), sqlx::Error> {
             let slot = *slots.first().ok_or_else(|| {
                 sqlx::Error::Protocol("No valid card for automatic selection".into())
             })?;
-            sqlx::query("UPDATE hex_hands SET selected_slot=?,automatic=1,locked_at=?,target_user_id=NULL WHERE round_id=? AND user_id=? AND selected_slot IS NULL")
+            sqlx::query("UPDATE hex_hands SET selected_slot=?,automatic=1,locked_at=?,target_user_id=NULL WHERE round_id=? AND user_id=? AND selected_slot IS NULL AND binding_card_id IS NULL")
                 .bind(slot as i64).bind(locked_at).bind(round_id).bind(user_id).execute(&mut *tx).await?;
         }
         tx.commit().await?;
@@ -781,6 +912,49 @@ pub(crate) async fn settle_expired(store: &Store) -> Result<(), sqlx::Error> {
 mod unique_tests {
     use super::*;
     use std::collections::HashMap;
+
+    #[tokio::test]
+    async fn queued_city_waits_for_a_fourth_member_and_preserves_its_draw_on_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("city-test.sqlite")).await.unwrap();
+        let mut users = Vec::new();
+        for index in 0..4 {
+            let name = format!("city_player_{index}");
+            users.push(store.register(&name, &name, "test").await.unwrap().id);
+        }
+        let owner = users[0];
+        store.create_room(owner).await.unwrap();
+        let (room_id, code): (i64, String) = sqlx::query_as("SELECT id, code FROM rooms WHERE owner_id=?")
+            .bind(owner).fetch_one(&store.0).await.unwrap();
+        for &user in &users[1..3] {
+            store.join_room(user, &code).await.unwrap();
+        }
+        sqlx::query("UPDATE city_settings SET enabled=0").execute(&store.0).await.unwrap();
+        sqlx::query("INSERT INTO city_test_draws VALUES (?)").bind(room_id).execute(&store.0).await.unwrap();
+
+        let mut tx = store.room_write().await.unwrap();
+        deal_round(&mut tx, room_id).await.unwrap();
+        let three = DraftView::load(&mut tx, room_id, owner).await.unwrap().unwrap();
+        assert_eq!(three.participants, 3);
+        assert_eq!(three.city_solo_user_id, None);
+        tx.commit().await.unwrap();
+
+        store.join_room(users[3], &code).await.unwrap();
+        let mut tx = store.room_write().await.unwrap();
+        deal_round(&mut tx, room_id).await.unwrap();
+        let four = DraftView::load(&mut tx, room_id, owner).await.unwrap().unwrap();
+        assert_eq!(four.participants, 4);
+        assert_eq!(four.city, Some(city::DORM_VS_SOLO_ID));
+        assert_eq!(four.city_solo_bonus_percent, Some(20));
+        assert!(users.contains(&four.city_solo_user_id.unwrap()));
+        let pending: i64 = sqlx::query_scalar("SELECT count(*) FROM city_test_draws WHERE room_id=?")
+            .bind(room_id).fetch_one(&mut *tx).await.unwrap();
+        assert_eq!(pending, 0);
+        deal_round(&mut tx, room_id).await.unwrap();
+        let reopened = DraftView::load(&mut tx, room_id, owner).await.unwrap().unwrap();
+        assert_eq!(reopened.city_solo_user_id, four.city_solo_user_id);
+        assert_eq!(reopened.city_solo_bonus_percent, Some(20));
+    }
 
     #[tokio::test]
     async fn retired_objective_card_leaves_future_deals_but_preserves_existing_hands() {
@@ -1186,9 +1360,15 @@ mod unique_tests {
     }
 
     #[tokio::test]
-    async fn underdog_rejects_concurrent_duplicate_picks_and_remains_unique_on_timeout() {
+    async fn personal_unique_cards_reject_duplicate_picks_and_remain_unique_on_timeout() {
+        for card_id in ["v9_fun_underdog", "v14_tactic_no_items_eight"] {
+            assert_unique_personal_pick(card_id).await;
+        }
+    }
+
+    async fn assert_unique_personal_pick(card_id: &str) {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(&dir.path().join("underdog.sqlite"))
+        let store = Store::open(&dir.path().join("unique-personal.sqlite"))
             .await
             .unwrap();
         let a = store.register("weak_a", "甲", "test").await.unwrap();
@@ -1215,7 +1395,7 @@ mod unique_tests {
             .await
             .unwrap();
         let forced = serde_json::to_string(&[
-            "v9_fun_underdog",
+            card_id,
             "v2_tactic_01",
             "v2_tactic_02",
             "v2_tactic_03",
@@ -1232,7 +1412,7 @@ mod unique_tests {
         let pick = || CardAction {
             round_id,
             slot: 0,
-            card_id: "v9_fun_underdog".into(),
+            card_id: card_id.into(),
             target_user_id: None,
         };
         let (first, second) = tokio::join!(
@@ -1257,7 +1437,7 @@ mod unique_tests {
         assert_eq!(
             locked
                 .iter()
-                .filter(|h| h.card_id == "v9_fun_underdog")
+                .filter(|h| h.card_id == card_id)
                 .count(),
             1
         );

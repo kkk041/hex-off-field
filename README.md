@@ -106,5 +106,5 @@ python room-collector/collector.py inspect-match --queue-id 2400
 
 第一次购买阿里云、注册域名、备案、解析、开启 HTTPS 与连接本机采集器，见[从零上线指南](docs/上线指南.md)。`deploy/` 提供双容器 Docker Compose、Caddy 自动证书、持久化数据库及在线备份脚本。
 
-自行部署时执行 `npm run build` 和 `cargo build --release --locked`，同域名将 `/api` 反代至 Rust。公网设置 `ROOM_WEB_SECURE_COOKIE=1` 与 `ROOM_WEB_PUBLIC_ORIGIN=https://你的域名`，用 `ROOM_WEB_REGISTRATION_CODE` 配置邀请码。启用安全模式后，接口按来源 IP 限流并验证浏览器 POST Origin。只有后端端口完全隔离、由可信反向代理接入时才设置 `ROOM_WEB_TRUST_PROXY=1`。`ROOM_WEB_DB` 指向持久化 SQLite；默认监听 `127.0.0.1:8787`。
+自行部署时执行 `npm run build` 和 `cargo build --release --locked`，同域名将 `/api` 反代至 Rust。公网设置 `ROOM_WEB_SECURE_COOKIE=1` 与 `ROOM_WEB_PUBLIC_ORIGIN=https://你的域名`，超级管理员可在「后台管理 → 账号管理」生成 6 位注册邀请码，5 分钟内可使用一次。启用安全模式后，接口按来源 IP 限流并验证浏览器 POST Origin。只有后端端口完全隔离、由可信反向代理接入时才设置 `ROOM_WEB_TRUST_PROXY=1`。`ROOM_WEB_DB` 指向持久化 SQLite；默认监听 `127.0.0.1:8787`。
 

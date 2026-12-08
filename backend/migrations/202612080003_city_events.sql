@@ -1,0 +1,1 @@
+ALTER TABLE hex_rounds ADD COLUMN little_k INTEGER NOT NULL DEFAULT 0 CHECK (little_k IN (0, 1));

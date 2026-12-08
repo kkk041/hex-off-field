@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUpRight, Check, Copy, Crown, LogOut, Plus, Skull, Sparkles, UsersRound, X } from 'lucide-react'
+import { ArrowUpRight, Castle, Check, Copy, LogOut, Plus, Sparkles, UsersRound, X } from 'lucide-react'
 import Avatar from './Avatar.jsx'
 import HexDraft from './HexDraft.jsx'
 import HexEmblem from './HexEmblem.jsx'
@@ -7,6 +7,7 @@ import HexCardAuthor from './HexCardAuthor.jsx'
 import HexCardBadge from './HexCardBadge.jsx'
 import { requiresConsent, requiresTarget, targetSelectionClosed } from './card-constraints.js'
 import GameflowStatus from './GameflowStatus.jsx'
+import { cityEvents } from './city-events.js'
 import { LatestRoomResult } from './History.jsx'
 import './room.css'
 
@@ -38,7 +39,7 @@ export function BindingInviteDialog({ invite, roundId, sender, pending, error, a
     aria-describedby="binding-invite-effect" onCancel={event => event.preventDefault()}>
     <div className="identity-content">
       <h2 id="binding-invite-title">{sender}邀请你绑定</h2>
-      <p id="binding-invite-effect">「双生花」会把你们两人的伤害取平均，作为双方的结算伤害。并列最低也算，两人各受双倍惩罚。</p>
+      <p id="binding-invite-effect">接受后，你们都会锁定「双生花」，已选的牌会被替换。双方按伤害均值结算。若均值为房间最低（含并列），两人各受双倍惩罚。拒绝后可继续自己选牌。</p>
       {error?.action === 'draft-binding' && <p className="error" role="alert">{error.message}</p>}
       <div className="identity-actions">
         <button type="button" className="button quiet" disabled={!!pending} onClick={() => respond(false)}>拒绝</button>
@@ -52,14 +53,19 @@ export function BindingInviteDialog({ invite, roundId, sender, pending, error, a
 
 function RoomTargets({ members, selections, invite }) {
   const names = new Map(members.map(member => [member.id, member.nickname]))
-  const targets = [...selections.values()].filter(choice => choice.targetUserId != null)
+  const targets = [...selections.values()].filter(choice => {
+    if (choice.targetUserId == null) return false
+    if (!requiresConsent(choice.card)) return true
+    const partner = selections.get(choice.targetUserId)
+    return !requiresConsent(partner?.card) || partner.targetUserId !== choice.userId || choice.userId < partner.userId
+  })
   if (!invite && !targets.length) return null
 
   return <section className="room-targets" aria-label="本轮指定关系">
     <h3>本轮指定关系</h3>
     <ul>
       {invite && <li>
-        <strong>双生花 <span>{invite.declined ? '已拒绝' : '等待回应'}</span></strong>
+        <strong>双生花 <span>{invite.declined ? '已拒绝' : invite.expired ? '已超时' : '等待回应'}</span></strong>
         <p>{names.get(invite.senderId)} 邀请 {names.get(invite.targetId)}</p>
       </li>}
       {targets.map(({ userId, targetUserId, card }) => <li key={userId}>
@@ -70,22 +76,20 @@ function RoomTargets({ members, selections, invite }) {
   </section>
 }
 
-function RoomDamageLeaders({ leaders }) {
-  return <section className="room-damage-leaders" aria-label="房间历史伤害纪录">
-    {[
-      { key: 'highest', title: '拿最高伤害最多', Icon: Crown },
-      { key: 'lowest', title: '拿最低伤害最多', Icon: Skull },
-    ].map(({ key, title, Icon }) => {
-      const result = leaders?.[key]
-      return <div className="room-damage-record" data-rank={key} key={key}>
-        <span className="room-damage-icon"><Icon aria-hidden="true" /></span>
-        <div className="room-damage-person">
-          <h2>{title}</h2>
-          <strong>{result?.players.join('、') || '暂无纪录'}</strong>
-        </div>
-        {!!result?.count && <span className="room-damage-count"><b>{result.count}</b> 次</span>}
-      </div>
-    })}
+function RoomCityBanner({ draft }) {
+  const city = cityEvents[draft?.city]
+  const isDorm = draft?.city === 'dormVsSolo'
+  const bonus = draft?.citySoloBonusPercent ?? (draft?.participants === 4 ? 25 : 35)
+  const title = city?.name ?? (draft ? '未触发' : '待抽取')
+  const detail = isDorm
+    ? `公狗被女生宿舍孤立，结算伤害增加 ${bonus}%。先算海克斯，再以 ${draft.participants - 1} 人的平均伤害和公狗比拼。`
+    : city ? `${city.effect} ${city.detail}` : draft ? '本局按普通海克斯规则结算。' : '选牌开始时将抽取本局城邦。'
+  return <section className="room-round-city" data-triggered={!!city} aria-label="本局城邦" aria-live="polite">
+    <span className="room-round-city-icon"><Castle aria-hidden="true" /></span>
+    <div>
+      <h2><span>本局城邦</span><strong>{title}</strong></h2>
+      <p>{detail}</p>
+    </div>
   </section>
 }
 
@@ -97,14 +101,19 @@ export default function Room({ room, user, pending, error, syncError, act, headi
   const codeRef = useRef(null)
   const leaveDialog = useRef(null)
   const lastOpenedRound = useRef(null)
+  const lastClosedInvite = useRef(null)
   const draft = room.draft
   const choosing = !!draft && draft.locked < draft.participants
-  const selected = draft?.options?.[draft.selectedSlot]?.card
-  const canChoose = !!draft?.options?.length && draft.selectedSlot == null && choosing
   const selections = new Map(draft?.selections?.map(selection => [selection.userId, selection]))
+  const selected = selections.get(user.id)?.card
+  const canChoose = !!draft?.options?.length && !selected && choosing
   const bindingInvite = !targetSelectionClosed(room.gameflow?.phase) ? draft?.bindingInvite : null
+  const endedInviteId = draft?.bindingInvite && (draft.bindingInvite.declined || draft.bindingInvite.expired)
+    && [draft.bindingInvite.senderId, draft.bindingInvite.targetId].includes(user.id) ? draft.bindingInvite.id : null
   const selectedTarget = selections.get(user.id)?.targetUserId
   const dealt = new Set(draft?.dealtUserIds)
+  const citySoloId = draft?.city === 'dormVsSolo' ? draft.citySoloUserId : null
+  const citySoloBonus = draft?.citySoloBonusPercent ?? (draft?.participants === 4 ? 25 : 35)
   const owner = user.id === room.ownerId
   const openSeats = room.capacity - room.members.length
   const canStart = owner && !choosing
@@ -115,6 +124,12 @@ export default function Room({ room, user, pending, error, syncError, act, headi
       setModalOpen(true)
     }
   }, [confirmLeave, canChoose, draft?.id])
+  useEffect(() => {
+    if (!confirmLeave && canChoose && endedInviteId != null && lastClosedInvite.current !== endedInviteId) {
+      lastClosedInvite.current = endedInviteId
+      setModalOpen(true)
+    }
+  }, [canChoose, confirmLeave, endedInviteId])
   useEffect(() => {
     if (!confirmLeave) return
     const element = leaveDialog.current
@@ -141,12 +156,20 @@ export default function Room({ room, user, pending, error, syncError, act, headi
           <RoomTargets members={room.members} selections={selections} invite={bindingInvite} />
           <ul className="room-member-rows">{room.members.map(member => {
             const choice = selections.get(member.id)
+            const cityMember = citySoloId != null && dealt.has(member.id)
+            const citySolo = cityMember && member.id === citySoloId
             return <li key={member.id}>
               <Avatar person={member} />
               <div className="room-member-info">
-                <div className="room-member-heading"><strong>{member.nickname}{member.id === user.id && <small>我</small>}</strong><span className="room-member-role">{member.id === room.ownerId ? '房主' : '队友'}</span></div>
+                <div className="room-member-heading">
+                  <strong>{member.nickname}{member.id === user.id && <small>我</small>}</strong>
+                  <span className="room-member-role">{member.id === room.ownerId ? '房主' : '队友'}</span>
+                </div>
                 {member.identityVerified === false && <span className="room-member-unverified">账号待确认</span>}
-                {choice ? <HexCardBadge card={choice.card} automatic={choice.automatic} /> : <span className="room-member-state">{dealt.has(member.id) ? '正在选牌' : '待准备'}</span>}
+                <div className={cityMember ? "hex-city-pair" : "room-member-hex-line"}>
+                  {choice ? <HexCardBadge card={choice.card} automatic={choice.automatic} /> : <span className="room-member-state">{dealt.has(member.id) ? '正在选牌' : '待准备'}</span>}
+                  {cityMember && <span className="hex-city-role" data-solo={citySolo}>{citySolo ? `公狗 +${citySoloBonus}%` : '女生宿舍'}</span>}
+                </div>
               </div>
               {owner && room.canKickMembers && member.id !== user.id && <button type="button" className="room-kick-button" aria-label={`将${member.nickname}移出房间`} disabled={!!pending} onClick={() => setKickTarget(member.id)}>移出</button>}
               {kickTarget === member.id && <div className="room-kick-confirm" role="group" aria-label={`确认移出${member.nickname}`}>
@@ -172,7 +195,7 @@ export default function Room({ room, user, pending, error, syncError, act, headi
         </section>
         <div className="room-sidebar-footer">{owner && notices[collectorStatus] && <p role="status">{notices[collectorStatus]}</p>}{!user.riotId && <button className="button quiet" onClick={openSettings}>确认游戏账号</button>}</div>
       </aside>
-      <RoomDamageLeaders leaders={room.damageLeaders} />
+      <RoomCityBanner draft={draft} />
       <div className="room-main-stage">
         {error && !['leave', 'draft-binding'].includes(error.action) && <p className="error room-action-error" role="alert">{error.message}</p>}
         {canChoose && <div className="room-selection-reminder"><div><Sparkles aria-hidden="true" /><span>本轮海克斯还没选，进游戏前记得锁定。</span></div><button className="button primary" onClick={() => setModalOpen(true)}>去选牌</button></div>}

@@ -51,3 +51,15 @@ test('settlement puts the lowest first, self second and keeps actual scores inta
   assert.deepEqual(order.map(p => p.participantId), [1, 3, 2, 4])
   assert.equal(new Set(order).size, players.length)
 })
+
+
+test('the city winner can outrank higher damage without becoming the lowest', () => {
+  const contestants = [
+    { participantId: 1, adjustedDamage: 10, cityAward: { kills: 20 } },
+    { participantId: 2, adjustedDamage: 50 },
+    { participantId: 3, adjustedDamage: 30 },
+  ]
+  assert.deepEqual([...lowestSettlementIds(contestants)], [3])
+  assert.deepEqual(settlementDisplayOrder(contestants.map(result => ({ participantId: result.participantId, result })))
+    .map(player => player.participantId), [3, 1, 2])
+})

@@ -1,0 +1,63 @@
+import { useState } from 'react'
+import { Castle } from 'lucide-react'
+import { request } from './api.js'
+import { AdminError, AdminModal } from './AdminDetails.jsx'
+import useAdminResource from './useAdminResource.js'
+import { cityEvents } from './city-events.js'
+
+const cityEndpoint = city => `/admin/cities/${city.route}`
+
+function CityEditor({ city, entry, close, saved }) {
+  const [enabled, setEnabled] = useState(entry.enabled)
+  const [probability, setProbability] = useState(String(entry.probability))
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function submit(event) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      const result = await request(cityEndpoint(city), { enabled, probability: Number(probability) })
+      saved(result)
+    } catch (failure) {
+      setError(failure.message)
+      setBusy(false)
+    }
+  }
+
+  return <AdminModal title={`编辑城邦 · ${city.name}`} close={close} busy={busy}>
+    <form className="admin-form" onSubmit={submit}>
+      <div className="admin-rule-preview"><strong>结算规则</strong><p>{city.effect}</p><p>{city.detail}</p></div>
+      <label>触发概率（%）<input type="number" min="0" max="100" step="1" required value={probability}
+        disabled={busy} onChange={event => setProbability(event.target.value)} /></label>
+      <label className="admin-check"><input type="checkbox" checked={enabled} disabled={busy}
+        onChange={event => setEnabled(event.target.checked)} />启用，加入后续城邦抽取</label>
+      <p className="admin-hint">每局最多触发一个城邦，启用的概率合计不超过 100%。保存后，下次抽取时生效。</p>
+      {error && <p className="error" role="alert">{error}</p>}
+      <button className="button primary" disabled={busy}>{busy ? '保存中…' : '保存设置'}</button>
+    </form>
+  </AdminModal>
+}
+
+function CityCard({ city, revision, onSaved }) {
+  const { data, loading, error, retry } = useAdminResource(cityEndpoint(city), revision)
+  const [editor, setEditor] = useState(null)
+
+  return <>
+    {loading && <p className="admin-feedback" role="status">正在读取城邦设置…</p>}
+    {error && <AdminError error={error} retry={retry} />}
+    {data && <article className={`admin-card${data.enabled ? '' : ' admin-card-off'}`} data-category="转化">
+      <div className="admin-card-meta"><span>{city.scope}</span><span>{data.enabled ? '已启用' : '已停用'}</span></div>
+      <h2 className="admin-city-title"><Castle aria-hidden="true" />{city.name}</h2>
+      <p><strong>{data.probability}%</strong> 触发概率</p>
+      <p>{city.effect}</p><small>{city.detail}</small>
+      <button className="button quiet" type="button" onClick={() => setEditor(data)}>编辑设置 ↗</button>
+    </article>}
+    {editor && <CityEditor city={city} entry={editor} close={() => setEditor(null)} saved={() => { setEditor(null); onSaved() }} />}
+  </>
+}
+
+export default function AdminCities({ revision, onSaved }) {
+  return <div className="admin-card-grid">{Object.values(cityEvents).map(city => <CityCard key={city.route} city={city} revision={revision} onSaved={onSaved} />)}</div>
+}

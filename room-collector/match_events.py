@@ -29,6 +29,7 @@ def enrich_report(report, timeline=None, eog=None):
         record_remaining_gold(report, frames)
         # Reconcile every player's kills AND deaths before awarding kill-based effects.
         kills, deaths, pairs = Counter(), Counter(), Counter()
+        last_kill = {}
         valid = True
         previous = -1
         for frame in frames:
@@ -44,7 +45,7 @@ def enrich_report(report, timeline=None, eog=None):
                 killer, victim, timestamp = event.get("killerId"), event.get("victimId"), event.get("timestamp")
                 if (type(killer) is not int or type(victim) is not int or victim not in by_id
                         or killer not in (0, *by_id) or type(timestamp) is not int
-                        or timestamp < previous or timestamp > (report["gameDuration"] + 10) * 1000
+                        or timestamp < 0 or timestamp < previous or timestamp > (report["gameDuration"] + 10) * 1000
                         or (killer and by_id[killer]["teamId"] == by_id[victim]["teamId"])):
                     valid = False
                     break
@@ -52,6 +53,7 @@ def enrich_report(report, timeline=None, eog=None):
                 deaths[victim] += 1
                 if killer:
                     kills[killer] += 1
+                    last_kill[killer] = timestamp
                     pairs[killer, victim] += 1
         if valid and all(type(p["stats"].get("kills")) is int
                          and type(p["stats"].get("deaths")) is int
@@ -62,6 +64,8 @@ def enrich_report(report, timeline=None, eog=None):
                 highest = max(e["stats"]["totalDamageDealtToChampions"] for e in enemies)
                 targets = [e["participantId"] for e in enemies if e["stats"]["totalDamageDealtToChampions"] == highest]
                 p["stats"]["hexTimelineVerified"] = 1
+                if p["participantId"] in last_kill:
+                    p["stats"]["hexLastKillAtMs"] = last_kill[p["participantId"]]
                 p["stats"]["hexDamageLeaderKills"] = sum(pairs[p["participantId"], target] for target in targets)
                 p["stats"]["hexKillBreakdownVerified"] = 1
                 for enemy in enemies:

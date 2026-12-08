@@ -47,6 +47,10 @@ pub(crate) fn description(rule: &Rule) -> Option<(&'static str, &'static str)> {
                 "用承受伤害的80%替代你的原始伤害。",
                 "基于赛后总承伤，向下取整，好友互动仍可影响结算。",
             ),
+            "slapQuarter" => (
+                "每有1点控制得分，伤害加0.25%。",
+                "直接按赛后面板显示的控制得分计算。比如100点，就加25%原始伤害。",
+            ),
             "slap" => (
                 "每有1点控制得分，伤害加0.1%。",
                 "直接按赛后面板显示的控制得分计算。比如100点，就加10%原始伤害。",
@@ -205,6 +209,15 @@ pub(crate) fn personal(
                 format!("承受伤害 {taken} × 80%，向下取整。"),
             ),
             None => (raw, "本局未读到承受伤害，继续使用原始伤害。".into()),
+        },
+        "slapQuarter" => match own.player.stats.get("timeCCingOthers") {
+            Some(&score) => (
+                // A quarter of a percent is exactly 1/400; round the total bonus once.
+                (i128::from(raw) + i128::from(raw) * i128::from(score) / 400)
+                    .clamp(0, i128::from(i64::MAX)) as i64,
+                format!("控制得分 {score}，每点加0.25%原伤。"),
+            ),
+            None => (raw, "本局未读到控制得分，未追加伤害。".into()),
         },
         "slap" => match own.player.stats.get("timeCCingOthers") {
             Some(&score) => (

@@ -32,6 +32,8 @@
 .admin-card-meta { display:flex; justify-content:space-between; color:var(--muted); font-size:12px; }
 .admin-card-meta>span:first-child { color:var(--accent); }
 .admin-card h2 { font-size:20px; margin:0; }
+.admin-card .admin-city-title { display:flex; align-items:center; gap:8px; }
+.admin-city-title svg { width:20px; height:20px; color:var(--accent); }
 .admin-card p { font-size:14px; line-height:1.65; }
 .admin-card small { color:var(--muted); line-height:1.6; font-size:12px; }
 .admin-card .button { margin-top:auto; align-self:flex-start; padding:0; min-height:32px; }
@@ -108,3 +110,12 @@
 @media(max-width:900px) { .admin-card-grid { grid-template-columns:repeat(2,minmax(0,1fr)); } .admin-metrics>div { padding:0 14px; } }
 @media(max-width:650px) { .admin-stat-groups { grid-template-columns:minmax(0,1fr); } .admin-player-score { flex-basis:100%; text-align:left; padding-left:22px; } .admin-audit summary { flex-wrap:wrap; gap:6px; } .admin-dialog .admin-settlements article>div { flex-wrap:wrap; gap:8px; } }
 @media(max-width:600px) { .admin-card-grid { grid-template-columns:1fr; } .admin-metrics { grid-template-columns:repeat(3,1fr); gap:20px 0; } .admin-metrics strong { font-size:23px; } .admin-heading { align-items:flex-start; } .admin-heading h1 { font-size:24px; } .admin-heading>.button { flex:none; } .admin-search { margin:0; flex:1; } .admin-tabs { gap:0; } .admin-tabs .button { padding-inline:10px; } .admin-form-row,.admin-profile,.admin-players dl { grid-template-columns:1fr; } .admin-dialog { padding:18px; } }
+
+.admin-invite { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px 20px; padding:16px; border:1px solid var(--line); border-radius:10px; background:var(--paper); }
+.admin-invite h2 { font-size:16px; margin:0 0 4px; }
+.admin-invite p,.admin-invite-actions span { color:var(--muted); font-size:13px; margin:0; }
+.admin-invite p[role] { flex-basis:100%; }
+.admin-invite p.error { color:var(--danger); }
+.admin-invite-actions { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+.admin-invite-actions code { color:var(--accent); font-size:24px; letter-spacing:.12em; font-variant-numeric:tabular-nums; user-select:all; }
+.admin-invite-actions span { font-variant-numeric:tabular-nums; }

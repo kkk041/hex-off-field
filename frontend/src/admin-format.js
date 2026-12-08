@@ -43,11 +43,15 @@ export function adminStatGroups(stats = {}) {
 }
 
 export function auditLabel(action) {
-  return { 'card.publish': '发布海克斯版本', 'card.enable': '重新启用海克斯', 'card.batch_disable': '按选取率停用海克斯', 'account.status': '修改账号状态', 'account.permission': '修改后台权限', 'account.bootstrap_super': '初始化超级管理员' }[action] ?? '管理操作'
+  return { 'card.publish': '发布海克斯版本', 'city.settings': '修改城邦设置', 'card.enable': '重新启用海克斯', 'card.batch_disable': '按选取率停用海克斯', 'account.status': '修改账号状态', 'account.permission': '修改后台权限', 'account.bootstrap_super': '初始化超级管理员' }[action] ?? '管理操作'
 }
 
 export function auditFacts(audit) {
   const d = audit.details ?? {}
+  if (audit.action === 'city.settings') return [
+    ['小K子状态', d.before?.enabled ? '已启用' : '已停用', d.after?.enabled ? '已启用' : '已停用'],
+    ['触发概率', `${d.before?.probability}%`, `${d.after?.probability}%`],
+  ]
   if (audit.action === 'card.enable') return [['抽牌池状态', '已停用', '已启用']]
   if (audit.action === 'card.batch_disable') return [['停用的海克斯', '已启用', (d.cards ?? []).join('、')]]
   if (audit.action === 'card.publish') {

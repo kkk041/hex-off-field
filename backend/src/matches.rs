@@ -9,7 +9,7 @@ use crate::{
     draft::match_round,
     history::{GameKey, PlayerCard, PublicPlayer},
     match_review::{ReviewContext, ReviewRequest},
-    settlement::{Entrant, settle, settle_with_reviews},
+    settlement::{Entrant, settle_for_city, settle_with_reviews},
     store::{Store, StoreError, find_room, now},
 };
 
@@ -336,7 +336,8 @@ pub(crate) async fn room_damage_leaders(
         "WITH scores AS (
             SELECT r.platform_id, r.game_id,
                    json_extract(member.value, '$.userId') AS user_id,
-                   json_extract(result.value, '$.adjustedDamage') AS damage
+                   json_extract(result.value, '$.adjustedDamage') AS damage,
+                   COALESCE(json_type(result.value, '$.cityAward') = 'object', 0) AS city_priority
             FROM room_match r
             JOIN match_player p ON p.platform_id = r.platform_id AND p.game_id = r.game_id
                 AND p.team_id = r.owner_player_team_id
@@ -348,12 +349,13 @@ pub(crate) async fn room_damage_leaders(
               AND COALESCE(json_extract(result.value, '$.excludedFromRanking'), 0) = 0
               AND json_type(r.hex_result, '$.reviewContext') IS NULL
         ), ranked AS (
-            SELECT user_id, damage, COUNT(*) OVER game AS players,
-                   MAX(damage) OVER game AS highest, MIN(damage) OVER game AS lowest
+            SELECT user_id, COUNT(*) OVER game AS players,
+                   RANK() OVER (game ORDER BY city_priority DESC, damage DESC) AS highest,
+                   RANK() OVER (game ORDER BY city_priority, damage) AS lowest
             FROM scores
             WINDOW game AS (PARTITION BY platform_id, game_id)
         )
-        SELECT u.nickname, SUM(damage = highest), SUM(damage = lowest)
+        SELECT u.nickname, SUM(highest = 1), SUM(lowest = 1)
         FROM ranked JOIN users u ON u.id = ranked.user_id
         WHERE players >= 2
         GROUP BY u.id
@@ -530,7 +532,7 @@ impl Store {
             players,
         };
         let entrants = context.entrants(&report.players)?;
-        let result = settle_with_reviews(&report, &entrants, &context.decisions)?;
+        let result = settle_with_reviews(&report, &entrants, &context.decisions, context.city)?;
         sqlx::query("UPDATE room_match SET hex_result=? WHERE room_key=? AND platform_id=? AND game_id=?")
             .bind(serde_json::to_string(&result).expect("serializable settlement"))
             .bind(&room.key).bind(platform).bind(game_id)
@@ -620,11 +622,11 @@ impl Store {
         let mut round_id = None;
         let mut hex_result = None;
         if report.queue_id == Some(2400) && report.map_id == 12 && report.game_mode == "KIWI" {
-            if let Some((id, hands)) =
+            if let Some(round) =
                 match_round(&mut tx, owner.room_id, report.started_at).await?
             {
                 // Keep the identity that was locked with the card if a player rebinds later.
-                for hand in &hands {
+                for hand in &round.hands {
                     let Some(puuid) = &hand.puuid_at_deal else {
                         continue;
                     };
@@ -663,7 +665,7 @@ impl Store {
                     else {
                         continue;
                     };
-                    let hand = hands.iter().find(|h| h.user_id == member.user_id);
+                    let hand = round.hands.iter().find(|h| h.user_id == member.user_id);
                     let needs_previous = hand
                         .map(|hand| hand.needs_previous_damage())
                         .transpose()?
@@ -682,8 +684,8 @@ impl Store {
                     });
                 }
                 if entrants.iter().any(|entrant| entrant.hand.is_some()) {
-                    let settled = settle(&report, &entrants)?;
-                    round_id = Some(id);
+                    let settled = settle_for_city(&report, &entrants, round.city)?;
+                    round_id = Some(round.id);
                     hex_result =
                         Some(serde_json::to_string(&settled).expect("serializable settlement"));
                 }

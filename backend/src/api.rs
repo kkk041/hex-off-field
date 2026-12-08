@@ -32,6 +32,7 @@ use crate::{
 const COOKIE: &str = "tongzhuo_session";
 const TAB_HEADER: &str = "x-bridge-tab";
 const SESSION_SECONDS: i64 = 7 * 24 * 60 * 60;
+const INVITATION_MS: i64 = 5 * 60 * 1000;
 const EMPTY_HASH: &str = concat!(
     "00000000000000000000000000000000:",
     "0000000000000000000000000000000000000000000000000000000000000000",
@@ -98,6 +99,9 @@ impl From<StoreError> for ApiError {
             StoreError::UsernameTaken => {
                 Self::new(StatusCode::CONFLICT, "这个账号已被注册，请换一个账号。")
             }
+            StoreError::InvalidRegistrationInvite => Self::new(
+                StatusCode::FORBIDDEN, "邀请码无效、已用过或已过期，请向超级管理员索取新码。",
+            ),
             StoreError::RiotIdTaken => {
                 Self::new(StatusCode::CONFLICT, "该 Riot ID 已被其他网站账号绑定。")
             }
@@ -145,6 +149,7 @@ impl From<StoreError> for ApiError {
                     DraftError::Active => (StatusCode::CONFLICT, "本轮选牌还未结束。"),
                     DraftError::Stale => (StatusCode::CONFLICT, "牌面已更新，请查看当前牌。"),
                     DraftError::Closed => (StatusCode::CONFLICT, "本轮选择已经锁定。"),
+                    DraftError::InviteTooLate => (StatusCode::CONFLICT, "剩余时间不足以再次发送邀请，请先选择其他海克斯。"),
                     DraftError::InvitePending => (StatusCode::CONFLICT, "已有绑定邀请在等回应。"),
                     DraftError::InviteUnavailable => (StatusCode::CONFLICT, "这条绑定邀请已失效。"),
                     DraftError::InviteRecipientOnly => (StatusCode::FORBIDDEN, "请由收到邀请的队友回应。"),
@@ -215,6 +220,7 @@ pub(crate) fn configured_router(
         .route("/admin/analytics/options", get(analytics_options))
         .route("/admin", get(admin_overview))
         .route("/admin/users", get(admin_users))
+        .route("/admin/registration-invites", post(create_registration_invite))
         .route("/admin/users/{id}/permission", post(admin_permission))
         .route(
             "/admin/users/{id}",
@@ -223,6 +229,7 @@ pub(crate) fn configured_router(
         .route("/admin/games", get(admin_games))
         .route("/admin/games/{room}/{platform}/{game}", get(admin_game))
         .route("/admin/cards", post(admin_card))
+        .route("/admin/cities/{city}", get(admin_city).post(save_admin_city))
         .route("/admin/cards/{id}/enable", post(enable_admin_card))
         .route("/auth/register", post(register))
         .route("/auth/login", post(login))
@@ -345,7 +352,7 @@ async fn snapshot(app: &App, user: Option<User>) -> ApiResult<Json<Snapshot>> {
         room,
         collector_status,
         simulation_enabled: app.simulation_enabled,
-        registration_requires_invite: app.security.registration_code.is_some(),
+        registration_requires_invite: app.secure_cookie,
     }))
 }
 
@@ -439,14 +446,6 @@ async fn register(
         nickname,
         invite_code,
     } = json_body(body)?;
-    if let Some(expected) = &app.security.registration_code {
-        if !bool::from(invite_code.as_bytes().ct_eq(expected.as_bytes())) {
-            return Err(ApiError::new(
-                StatusCode::FORBIDDEN,
-                "请输入正确的注册邀请码。",
-            ));
-        }
-    }
     let username = username.trim().to_ascii_lowercase();
     let nickname = nickname.trim();
     if !valid_username(&username) {
@@ -472,16 +471,27 @@ async fn register(
         ));
     }
 
+    let invite_hash = if app.secure_cookie {
+        let code = invite_code.trim();
+        if code.len() != 6 || !code.bytes().all(|digit| digit.is_ascii_digit()) {
+            return Err(StoreError::InvalidRegistrationInvite.into());
+        }
+        let hash = hash_token(code);
+        if !app.store.registration_invite_active(&hash).await? {
+            return Err(StoreError::InvalidRegistrationInvite.into());
+        }
+        Some(hash)
+    } else {
+        None
+    };
     let salt = hex::encode(rand::random::<[u8; 16]>());
     let derived = derive_password(&app, password, salt.clone()).await?;
-    let user = app
-        .store
-        .register(
-            &username,
-            nickname,
-            &format!("{salt}:{}", hex::encode(derived)),
-        )
-        .await?;
+    let password_hash = format!("{salt}:{}", hex::encode(derived));
+    let user = if let Some(code_hash) = invite_hash {
+        app.store.register_with_invite(&username, nickname, &password_hash, &code_hash).await?
+    } else {
+        app.store.register(&username, nickname, &password_hash).await?
+    };
     sign_in(&app, &cookie_name, user.id, StatusCode::CREATED).await
 }
 
@@ -1004,6 +1014,37 @@ async fn require_admin(app: &App, headers: &HeaderMap) -> ApiResult<User> {
     Ok(user)
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RegistrationInvite {
+    code: String,
+    expires_at: i64,
+    server_now: i64,
+}
+
+async fn create_registration_invite(
+    State(app): State<App>,
+    headers: HeaderMap,
+) -> ApiResult<(StatusCode, Json<RegistrationInvite>)> {
+    let actor = require_admin(&app, &headers).await?;
+    if !actor.is_super_admin {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "只有超级管理员能生成注册邀请码。"));
+    }
+    if !app.limits.allow(format!("invite:{}", actor.id), 10, std::time::Duration::from_secs(300)) {
+        return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, "生成太频繁，请稍后再试。"));
+    }
+    for _ in 0..16 {
+        let code = format!("{:06}", rand::random_range(0..1_000_000));
+        let expires_at = store::now() + INVITATION_MS;
+        if app.store.save_registration_invite(&hash_token(&code), expires_at).await? {
+            return Ok((StatusCode::CREATED, Json(RegistrationInvite {
+                code, expires_at, server_now: store::now(),
+            })));
+        }
+    }
+    Err(ApiError::internal())
+}
+
 async fn profile_analytics(
     State(app): State<App>,
     headers: HeaderMap,
@@ -1134,6 +1175,41 @@ async fn admin_game(
         .map(Json)
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "找不到这条对局。"))
 }
+fn admin_city_id(path: &str) -> ApiResult<&'static str> {
+    match path {
+        "little-k" => Ok(crate::city::LITTLE_K_ID),
+        "dorm-vs-solo" => Ok(crate::city::DORM_VS_SOLO_ID),
+        _ => Err(ApiError::new(StatusCode::NOT_FOUND, "找不到这个城邦。")),
+    }
+}
+
+async fn admin_city(
+    State(app): State<App>,
+    Path(city): Path<String>,
+    headers: HeaderMap,
+) -> ApiResult<Json<crate::city::CitySettings>> {
+    require_admin(&app, &headers).await?;
+    let id = admin_city_id(&city)?;
+    Ok(Json(crate::city::settings(&app.store.0, id).await.map_err(StoreError::from)?))
+}
+
+async fn save_admin_city(
+    State(app): State<App>,
+    Path(city): Path<String>,
+    headers: HeaderMap,
+    body: Result<Json<crate::city::CitySettings>, JsonRejection>,
+) -> ApiResult<Json<crate::city::CitySettings>> {
+    let actor = require_admin(&app, &headers).await?;
+    let settings = json_body(body)?;
+    if settings.probability > 100 {
+        return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "触发概率需为 0–100 的整数。"));
+    }
+    let id = admin_city_id(&city)?;
+    app.store.save_city_settings(actor.id, id, settings).await.map_err(StoreError::from)?
+        .map(Json)
+        .ok_or_else(|| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "启用的城邦触发概率合计不能超过 100%。"))
+}
+
 async fn admin_card(
     State(app): State<App>,
     headers: HeaderMap,
