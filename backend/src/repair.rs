@@ -148,7 +148,7 @@ pub async fn missing_settlement(
 mod tests {
     use super::*;
     use crate::{
-        draft::StartDraft,
+        draft::deal_round,
         matches::{attach_room_game, save_scoreboard},
         store::now,
     };
@@ -167,8 +167,11 @@ mod tests {
                 .fetch_one(&store.0)
                 .await
                 .unwrap();
-        let start: StartDraft = serde_json::from_value(json!({"roomCode":code})).unwrap();
-        store.start_draft(owner.id, start).await.unwrap();
+        let mut tx = store.room_write().await.unwrap();
+        let room_id = sqlx::query_scalar("SELECT id FROM rooms WHERE owner_id=?")
+            .bind(owner.id).fetch_one(&mut *tx).await.unwrap();
+        deal_round(&mut tx, room_id, vec![owner.id], None, false).await.unwrap();
+        tx.commit().await.unwrap();
         let began = now() - 400_000;
         sqlx::query("UPDATE hex_rounds SET deadline_at=?")
             .bind(began + 20_000)

@@ -4,7 +4,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::{
-    city::{City, CityAward, CityComparison},
+    city::{City, CityAdjustment, CityAward, CityComparison},
     draft::{Card, LEGACY_CARDS as CARDS, LockedHand},
     match_review::{self, ReviewContext, ReviewStatus},
     matches::{DAMAGE, MatchReport, Player},
@@ -28,6 +28,8 @@ pub struct ResultRow {
     pub(crate) city_award: Option<CityAward>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) pre_city_damage: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) city_adjustment: Option<CityAdjustment>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub display_damage: Option<String>,
     pub reason: Option<String>,
@@ -641,6 +643,7 @@ pub(crate) fn settle_with_reviews(
             adjusted_damage: player.stats[DAMAGE],
             city_award: None,
             pre_city_damage: None,
+            city_adjustment: None,
             display_damage: None,
             reason: reason.map(str::to_owned),
             team_effects: Vec::new(),
@@ -695,14 +698,20 @@ pub(crate) fn settle_with_reviews(
     }
     crate::hex_interactions::apply(report, entrants, &mut rows);
     crate::new_hex::apply_rank_effects(report, entrants, &mut rows);
-    let city_comparison = crate::post_game::apply(report, entrants, &mut rows, city);
+    let city_comparison = crate::post_game::apply(report, entrants, &mut rows, city, decisions);
     if let Some((_, target, card)) = removed {
         rows[target].card = Some(card);
     }
     Ok(Settlement {
         city: city.map(City::id),
         city_comparison,
-        version: if matches!(city, Some(City::DormVsSoloReduced(..))) {
+        version: if city == Some(City::ChaosUncapped) {
+            21
+        } else if city.and_then(City::shared_id).is_some() {
+            20
+        } else if matches!(city, Some(City::Isolated(..))) {
+            19
+        } else if matches!(city, Some(City::DormVsSoloReduced(..))) {
             18
         } else if matches!(city, Some(City::DormVsSolo(..))) {
             17

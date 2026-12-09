@@ -22,7 +22,7 @@ use crate::{
     history::{GameKey, HistoryMatch, MatchDetail, Summary, valid_key},
     match_review::ReviewRequest,
     matches::{
-        MatchReport, ReportReceipt, RoomGameDetail, RoomGameSummary, RoomGamesPage,
+        MatchHistoryDetail, MatchHistoryPage, MatchReport, ReportReceipt, RoomGameDetail, RoomGameSummary, RoomGamesPage,
         SIMULATION_PLATFORM,
     },
     simulation::SimulateMatch,
@@ -146,6 +146,7 @@ impl From<StoreError> for ApiError {
                 let (status, message) = match error {
                     DraftError::OwnerOnly => (StatusCode::FORBIDDEN, "由房主发起选牌。"),
                     DraftError::NotDealt => (StatusCode::FORBIDDEN, "你将在下一轮收到牌。"),
+                    DraftError::PartyUnavailable => (StatusCode::CONFLICT, "还没同步到 LOL 队伍名单，进队后稍等一下。"),
                     DraftError::Active => (StatusCode::CONFLICT, "本轮选牌还未结束。"),
                     DraftError::Stale => (StatusCode::CONFLICT, "牌面已更新，请查看当前牌。"),
                     DraftError::Closed => (StatusCode::CONFLICT, "本轮选择已经锁定。"),
@@ -214,6 +215,7 @@ pub(crate) fn configured_router(
     };
     let api = Router::new()
         .route("/state", get(state))
+        .route("/updates", get(site_updates))
         .route("/cards", get(cards))
         .route("/profile/analytics", get(profile_analytics))
         .route("/admin/analytics", get(admin_analytics))
@@ -244,6 +246,8 @@ pub(crate) fn configured_router(
         .route("/history", get(history))
         .route("/history/page", get(history_page))
         .route("/history/{platform}/{game_id}", get(history_detail))
+        .route("/matches/page", get(match_history_page))
+        .route("/matches/{platform}/{game_id}", get(match_history_detail))
         .route("/collector/pending", get(pending_identities))
         .route("/collector/identity", post(resolve_identity))
         .route("/rooms", post(create_room))
@@ -385,6 +389,13 @@ async fn require_user(app: &App, headers: &HeaderMap) -> ApiResult<User> {
         .session_user(hash.as_deref())
         .await?
         .ok_or_else(ApiError::unauthorized)
+}
+
+async fn site_updates(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<serde_json::Value>> {
+    require_user(&app, &headers).await?;
+    let entries: serde_json::Value = serde_json::from_str(include_str!("site_updates.json"))
+        .expect("valid bundled site announcements");
+    Ok(Json(entries))
 }
 
 async fn state(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<Snapshot>> {
@@ -642,6 +653,9 @@ async fn start_draft(
 ) -> ApiResult<Json<Snapshot>> {
     let request = json_body(body)?;
     let user = require_user(&app, &headers).await?;
+    if request.simulation && !app.simulation_enabled {
+        return Err(ApiError::new(StatusCode::FORBIDDEN, "当前网站未开放模拟选牌。"));
+    }
     app.store.start_draft(user.id, request).await?;
     snapshot(&app, Some(user)).await
 }
@@ -785,7 +799,7 @@ async fn collector_heartbeat(
     {
         return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
-            "对局编号格式不正确。",
+            "对局状态或队伍名单格式不正确。",
         ));
     }
     app.store
@@ -952,7 +966,7 @@ async fn cards(
     .fetch_all(&app.store.0)
     .await
     .map_err(StoreError::from)?;
-    let cards = rows
+    let mut cards = rows
         .into_iter()
         .map(|(body, enabled)| {
             serde_json::from_str(&body)
@@ -960,6 +974,7 @@ async fn cards(
                 .map_err(|e| StoreError::Database(sqlx::Error::Decode(Box::new(e))))
         })
         .collect::<Result<Vec<_>, _>>()?;
+    cards.push(LibraryCard { card: crate::draft::REBEL_HUNT.clone(), enabled: true });
     Ok(Json(cards))
 }
 
@@ -978,6 +993,29 @@ async fn history_detail(
     app.store
         .history_detail(user.id, &platform, &game_id)
         .await?
+        .map(Json)
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "找不到这条战绩。"))
+}
+
+async fn match_history_page(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Query(query): Query<HistoryPageQuery>,
+) -> ApiResult<Json<MatchHistoryPage>> {
+    let user = require_user(&app, &headers).await?;
+    Ok(Json(app.store.match_history_page(user.id, query.page.unwrap_or(1), query.queue).await?))
+}
+
+async fn match_history_detail(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path((platform, game_id)): Path<(String, String)>,
+) -> ApiResult<Json<MatchHistoryDetail>> {
+    let user = require_user(&app, &headers).await?;
+    if !valid_key(&platform, &game_id) {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "战绩编号格式不正确。"));
+    }
+    app.store.match_history_detail(user.id, &platform, &game_id).await?
         .map(Json)
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "找不到这条战绩。"))
 }
@@ -1179,6 +1217,8 @@ fn admin_city_id(path: &str) -> ApiResult<&'static str> {
     match path {
         "little-k" => Ok(crate::city::LITTLE_K_ID),
         "dorm-vs-solo" => Ok(crate::city::DORM_VS_SOLO_ID),
+        "heartsteel" => Ok(crate::city::HEARTSTEEL_ID),
+        "chaos" => Ok(crate::city::CHAOS_ID),
         _ => Err(ApiError::new(StatusCode::NOT_FOUND, "找不到这个城邦。")),
     }
 }
@@ -1205,6 +1245,9 @@ async fn save_admin_city(
         return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "触发概率需为 0–100 的整数。"));
     }
     let id = admin_city_id(&city)?;
+    if settings.damage_cap_enabled && id != crate::city::CHAOS_ID {
+        return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "伤害幅度限制仅适用于混乱之地。"));
+    }
     app.store.save_city_settings(actor.id, id, settings).await.map_err(StoreError::from)?
         .map(Json)
         .ok_or_else(|| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "启用的城邦触发概率合计不能超过 100%。"))

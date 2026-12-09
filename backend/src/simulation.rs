@@ -91,6 +91,7 @@ impl Store {
                 .filter(|body| {
                     serde_json::from_str::<Card>(body).is_ok_and(|c| {
                         !c.requires_target()
+                            && city.is_none_or(|city| city.allows_card(&c))
                             && c.unique_key().is_none_or(|key| !unique.contains(key))
                     })
                 })
@@ -177,7 +178,7 @@ fn random_report(room_code: String, members: &[MemberSnapshot]) -> MatchReport {
     champions.shuffle(&mut rng);
     let mut equipment = [
         3006, 3020, 3031, 3040, 3072, 3075, 3078, 3083, 3089, 3100, 3107, 3110, 3137, 3157, 3165,
-        3504,
+        3504, 223084,
     ];
     let kills: [i64; 10] = std::array::from_fn(|_| rng.random_range(2..=duration / 75));
     let mut deaths = [0; 10];

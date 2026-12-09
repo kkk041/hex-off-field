@@ -36,8 +36,8 @@
 .client-chart-hex { position:absolute; left:-53px; top:calc(50% + 25px); z-index:3; }
 .client-chart-hex .hex-emblem.hex-sigil.hex-badge-emblem { width:27px; height:27px; }
 .client-chart-champion.self { border-color: #e3ba4d; box-shadow: 0 0 0 2px #c6a34b25; }
-.client-chart-lowest-mark { position: absolute; right: -10px; bottom: -5px; padding: 2px 4px; border: 1px solid #ffcf70; border-radius: 4px; background: #ffcf70; color: #30240b; font-size: 9px; font-weight: 800; }
-.client-chart-row.lowest { background: #b7993d22; outline:1px solid #a3894a; border-left:4px solid #ffcf70; border-radius:5px; }
+.client-chart-lowest-mark { position: absolute; right: -10px; bottom: -5px; padding: 2px 4px; border: 1px solid #c36c72; border-radius: 4px; background: #732d3b; color: #ffebe2; font-size: 9px; font-weight: 800; }
+.client-chart-row.lowest { background: #9b34402e; outline:1px solid #a74f5b; border-radius:5px; }
 .client-chart-bars { display: grid; gap: 4px; width: 100%; padding-block: 10px; }
 .client-chart-bar { position: relative; display: block; width: 100%; height: 10px; margin: 0; padding: 0; border: 0; background: none; text-align: left; cursor: crosshair; }
 .client-chart-bars:has(> :only-child) .client-chart-bar { height: 22px; }

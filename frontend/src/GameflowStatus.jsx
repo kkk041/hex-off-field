@@ -1,37 +1,40 @@
-import { Swords } from 'lucide-react'
+import { CircleHelp, ClipboardList, Search, Shield, Swords, UsersRound } from 'lucide-react'
+
+const phaseIcons = [UsersRound, Search, Shield, Swords, ClipboardList]
 
 const phases = {
-  None: ['等待下一局', '已连接房主的 LOL，进入对局后会自动更新。'],
-  Lobby: ['等待下一局', '已连接房主的 LOL，进入对局后会自动更新。'],
-  Matchmaking: ['匹配中', '正在为房主匹配对局。'],
-  ReadyCheck: ['等待确认对局', '匹配成功，等待玩家确认。'],
-  ChampSelect: ['英雄选择中', '局外海克斯已开启，选好牌再一起上场。'],
-  GameStart: ['正在加载对局', '已检测到游戏启动，等待进入对局。'],
-  InProgress: ['对局中', '房主已进入对局，结束后会自动获取伤害并结算。'],
-  InGame: ['对局中', '房主已进入对局，结束后会自动获取伤害并结算。'],
-  Reconnect: ['对局中 · 等待重连', '本局尚未结束，等待房主重新连接游戏。'],
-  WaitingForStats: ['等待结算', '对局已结束，等待客户端生成伤害数据。'],
-  PreEndOfGame: ['等待结算', '对局已结束，等待客户端生成伤害数据。'],
-  EndOfGame: ['对局已结束', '正在同步本局伤害数据。'],
-  TerminatedInError: ['对局已中断', '等待客户端更新对局状态。'],
+  None: [0, '等待下一局', '在 LOL 里组队后，这里会显示队友状态。'],
+  Lobby: [0, '正在组队', '进了 LOL 队伍的房间成员，才会收到本轮海克斯。'],
+  Matchmaking: [1, '正在排队', '匹配到对局后，会显示下一步。'],
+  ReadyCheck: [1, '等待确认对局', '请在 LOL 客户端确认对局。'],
+  ChampSelect: [2, '正在选英雄', '挑好英雄，记得锁定这局的局外海克斯。'],
+  GameStart: [3, '正在加载对局', '等游戏加载完成就能开打。'],
+  InProgress: [3, '对局中', '打完会自动同步本局伤害。'],
+  InGame: [3, '对局中', '打完会自动同步本局伤害。'],
+  Reconnect: [3, '等待重连', '房主正在重新连接这局游戏。'],
+  WaitingForStats: [4, '等待结算', '正在等 LOL 生成本局战绩。'],
+  PreEndOfGame: [4, '等待结算', '正在等 LOL 生成本局战绩。'],
+  EndOfGame: [4, '对局已结束', '正在同步本局战绩。'],
+  TerminatedInError: [null, '对局已中断', '等待 LOL 客户端更新。'],
 }
 
-export default function GameflowStatus({ gameflow, latestGame, syncError, compact = false }) {
+export default function GameflowStatus({ gameflow, latestGame, syncError, partyCount, memberCount }) {
   const phase = gameflow?.phase
   const synced = phase === 'EndOfGame' && gameflow.gameId && latestGame?.gameId === gameflow.gameId
-  const [title, message] = syncError
-    ? ['对局状态更新中断', '连接恢复后会自动更新。']
-    : !gameflow
-      ? ['暂未获取对局状态', '房主连接 LOL 后会自动更新。']
-      : synced
-        ? ['本局伤害已同步', '赛果已自动展现在房间下方，可核对原始伤害与海克斯结算。']
-        : phases[phase] ?? ['正在获取对局状态', '等待客户端更新。']
-  const active = !syncError && ['GameStart', 'InProgress', 'InGame', 'Reconnect'].includes(phase)
-  return <section className={`room-gameflow${compact ? ' is-compact' : ''}`} data-phase={syncError || !gameflow ? 'unknown' : phase} data-active={active || undefined} aria-label="LOL 对局状态" role="status">
-    <Swords aria-hidden="true" />
-    <div>
-      <strong>{title}</strong>
-      <p>{message}</p>
+  const [step, title, message] = syncError
+    ? [null, '对局状态暂未更新', '连接恢复后会自动刷新。']
+    : synced
+      ? [4, '本局战绩已同步', '在房间下方可以查看伤害和海克斯结算。']
+      : phases[phase] ?? [null, '等待连接 LOL', '房主打开 LOL 客户端后，这里会显示对局状态。']
+  const PhaseIcon = phaseIcons[step] ?? CircleHelp
+
+  return <section className="room-gameflow" data-step={step ?? 'unknown'} aria-label="LOL 对局状态">
+    <div className="room-flow-current" role="status">
+      <span className="room-flow-icon"><PhaseIcon aria-hidden="true" /></span>
+      <div><h2>{title}</h2><p>{message}</p></div>
     </div>
+    {!syncError && partyCount != null && <div className="room-flow-count">
+      <UsersRound aria-hidden="true" /><span>已进 LOL 队伍</span><strong>{partyCount}<small> / {memberCount}</small></strong>
+    </div>}
   </section>
 }

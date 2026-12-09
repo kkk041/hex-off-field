@@ -84,9 +84,10 @@ impl Store {
             }
         }
         if after != before {
-            sqlx::query("UPDATE city_settings SET enabled=?, probability=? WHERE id=?")
+            sqlx::query("UPDATE city_settings SET enabled=?, probability=?, damage_cap_enabled=? WHERE id=?")
                 .bind(after.enabled)
                 .bind(after.probability)
+                .bind(after.damage_cap_enabled)
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;

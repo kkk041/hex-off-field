@@ -26,9 +26,20 @@ const newSymbols = {
   scars: Bandage,
   television: Tv,
   hatred: Eraser,
+  imperialBrand: DescendingSeal,
+  rebelHunt: Crosshair,
   scratch: Ticket,
   slap: Hand,
   slapQuarter: Hand,
+}
+
+function DescendingSeal({ color, strokeWidth, ...size }) {
+  return <svg {...size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={strokeWidth}
+    strokeLinecap="round" strokeLinejoin="round">
+    <path d="M9 10V8l1-2 1-1V3h2v2l1 1 1 2v2M18.5 10l2 3L12 17l-8.5-4 2-3z" fill={color} fillOpacity=".2" />
+    <path d="m3.5 13 .4 2.3L12 19l8.1-3.7.4-2.3M12 17v2M3 4v4M21 4v4M6 21l6 2 6-2" />
+    <path d="m10 13 2 1 2-1" />
+  </svg>
 }
 
 function HeartRadar({ color, strokeWidth, ...size }) {

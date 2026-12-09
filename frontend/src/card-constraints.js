@@ -1,9 +1,11 @@
-export const isUniqueCard = card => card?.rule?.kind === 'postGame'
+export const isUniqueCard = card => (card?.rule?.kind === 'postGame' && card.rule.variant !== 'rebelHunt')
   || (card?.rule?.kind === 'fun' && ['underdog', 'previousHalf'].includes(card.rule.variant))
   || (card?.rule?.kind === 'milestone' && card.rule.variant === 'noItemsEight')
 export const requiresConsent = card => card?.rule?.kind === 'postGame' && card.rule.variant === 'twin'
-export const requiresTarget = card => card?.rule?.kind === 'postGame' && ['duel', 'twin', 'hatred'].includes(card.rule.variant)
-export const targetLabel = card => card?.rule?.variant === 'duel' ? '挑战对手' : '队友'
+export const appliesImperialBrand = card => card?.rule?.kind === 'postGame' && card.rule.variant === 'imperialBrand'
+export const isRebelHunt = card => card?.id === 'rebel_hunt'
+export const requiresTarget = card => card?.rule?.kind === 'postGame' && ['duel', 'twin', 'hatred', 'imperialBrand'].includes(card.rule.variant)
+export const targetLabel = card => ({ duel: '挑战对手', imperialBrand: '要打上烙印的队友' })[card?.rule?.variant] ?? '队友'
 export const targetSelectionClosed = phase => [
   'GameStart', 'InProgress', 'InGame', 'Reconnect', 'WaitingForStats', 'PreEndOfGame', 'EndOfGame',
 ].includes(phase)

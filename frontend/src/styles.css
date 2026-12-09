@@ -41,13 +41,7 @@ svg { width: 18px; height: 18px; flex: none; }
 .topbar { background: #0b1520; border-bottom: 1px solid var(--line); }
 .topbar-inner { min-height: 64px; display: flex; align-items: center; gap: 34px; }
 .brand { display: inline-flex; align-items: center; gap: 11px; flex: none; font-size: 21px; font-weight: 850; text-decoration: none; }
-.mark { width: 34px; height: 34px; border-radius: 9px; background: var(--stage); display: grid; grid-template: repeat(3, 1fr) / repeat(3, 1fr); gap: 2px; padding: 6px; }
-.mark i { display: block; background: var(--gold); border-radius: 1px; }
-.mark i:nth-child(1) { grid-area: 1 / 2; }
-.mark i:nth-child(2) { grid-area: 2 / 1; }
-.mark i:nth-child(3) { grid-area: 2 / 2; border-radius: 50%; opacity: .65; }
-.mark i:nth-child(4) { grid-area: 2 / 3; }
-.mark i:nth-child(5) { grid-area: 3 / 2; }
+.brand-logo { width:36px; height:36px; flex:none; border:1px solid #334655; border-radius:8px; }
 .site-nav { display: flex; align-self: stretch; align-items: stretch; gap: 12px; }
 .site-nav a { display: inline-flex; min-height: 44px; align-items: center; gap: 8px; padding-inline: 10px; border-block: 2px solid transparent; color: var(--muted); text-decoration: none; white-space: nowrap; font-size: 14px; font-weight: 650; }
 .site-nav a:hover { color: var(--accent); }
@@ -170,12 +164,6 @@ label { font-weight: 650; font-size: 14px; }
 .member-hex span { white-space: nowrap; font-size: 10px; }
 .room-replay { display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 11px; }
 .room-replay a { text-decoration: none; }
-.room-gameflow { display: flex; align-items: flex-start; gap: 12px; padding: 15px 18px; margin-bottom: 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); }
-.room-gameflow > svg { width: 21px; height: 21px; flex: none; margin-top: 2px; color: var(--muted); }
-.room-gameflow strong { font-size: 15px; }
-.room-gameflow p { margin-top: 4px; color: var(--muted); font-size: 13px; line-height: 1.6; }
-.room-gameflow[data-active] { border-color: var(--gold); }
-.room-gameflow[data-active] > svg { color: var(--gold); }
 .member-draft { width: 100%; display: grid; gap: 5px; }
 .member-draft-status { display: inline-flex; align-items: center; justify-content: center; align-self: center; gap: 4px; font-size: 12px; color: var(--muted); }
 .member-draft-status[data-draft-status="choosing"] { color: #c7e1ff; background: #203651; padding: 3px 7px; border-radius: 5px; }

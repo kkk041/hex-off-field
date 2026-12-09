@@ -1,12 +1,12 @@
-import { useEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Castle, Clock3, RefreshCw, Swords, TrendingDown } from 'lucide-react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { ArrowLeft, Castle, ChevronDown, ChevronUp, Clock3, Swords, TrendingDown } from 'lucide-react'
 import { request } from './api.js'
 import { compareSettlementResults, lowestDamageIds, lowestSettlementIds, orderedTeams, ourTeamId } from './scoreboard.js'
 import ClientMatchChart from './ClientMatchChart.jsx'
 import SettlementBoard from './Settlement.jsx'
 import Pagination from './Pagination.jsx'
 import PostGameOutcome from './PostGameOutcome.jsx'
-import { cityEvents, isCityTie } from './city-events.js'
+import { cityAdjustmentText, cityEvents, isCityTie } from './city-events.js'
 import './history.css'
 
 const base = 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global'
@@ -47,7 +47,7 @@ export function useAssets() {
 }
 
 export function mode(game) {
-  return queueNames[game.queueId] ?? modeNames[game.gameMode] ?? (game.queueId ? `队列 ${game.queueId}` : '对局')
+  return queueNames[game.queueId] ?? modeNames[game.gameMode] ?? (game.queueId ? '其他模式' : '对局')
 }
 
 function outcome(win) {
@@ -72,7 +72,7 @@ export function AssetIcon({ kind, id, assets, small = false }) {
   const [failed, setFailed] = useState('')
   const entry = assets[kind][id]
   const names = { champion: '英雄', item: '装备', augment: '海克斯' }
-  const title = entry?.nameTRA || entry?.name || (id ? `${names[kind]} ${id}` : '空槽')
+  const title = entry?.nameTRA || entry?.name || (id ? `${names[kind]}名称暂不可用` : '空槽')
   const url = kind === 'champion' && id
     ? `${defaultAssets}/v1/champion-icons/${id}.png`
     : iconPath(entry?.augmentSmallIconPath || entry?.iconPath)
@@ -80,7 +80,7 @@ export function AssetIcon({ kind, id, assets, small = false }) {
   return <span className={`history-icon history-icon-${kind}${small ? ' is-small' : ''}`} title={title} data-rarity={rarity}>
     {url && url !== failed
       ? <img src={url} alt={title} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(url)} />
-      : <span aria-label={title}>{id || '·'}</span>}
+      : <span aria-label={title}>{id ? names[kind] : '·'}</span>}
   </span>
 }
 
@@ -125,30 +125,6 @@ function SeriesMetrics({ stats, totals }) {
       </span>
     })}
   </div>
-}
-
-function MatchCard({ game, assets }) {
-  const { player: own } = game
-  return <a className={`history-match-card ${own.win === true ? 'is-win' : own.win === false ? 'is-loss' : ''}`}
-    href={`#history/${game.platformId}/${game.gameId}`}>
-    <div className="history-outcome">
-      <strong>{outcome(own.win)}</strong>
-      <span>{time.format(game.startedAt)}</span>
-      <span>{duration(game.duration)}</span>
-    </div>
-    <AssetIcon kind="champion" id={own.championId} assets={assets} />
-    <div className="history-match-content">
-      <div className="history-match-name"><strong>{mode(game)}</strong><span>{rowStats(own.stats)}</span></div>
-      <Loadout stats={own.stats} assets={assets} />
-    </div>
-    <SeriesMetrics stats={own.stats} />
-    <div className="history-portraits" aria-label="双方阵容">
-      {Object.entries(game.teams).slice(0, 2).map(([team, ids]) => <div key={team}>
-        {ids.slice(0, 5).map((id, index) => <AssetIcon key={index} kind="champion" id={id} assets={assets} small />)}
-      </div>)}
-    </div>
-    <ArrowRight aria-hidden="true" className="history-arrow" />
-  </a>
 }
 
 function teamStats(players) {
@@ -216,19 +192,71 @@ function MatchDetail({ game, assets, heading, chart: sharedChart }) {
 const hasPendingReview = game => game?.settlement?.players.some(player => player.manualReview === 'pending')
 
 function CityMatchNotice({ settlement, pendingReview }) {
+  const [expanded, setExpanded] = useState(false)
+  const detailsId = useId()
   if (settlement.city === 'dormVsSolo') {
     const comparison = settlement.cityComparison
     const solo = settlement.players.find(player => player.participantId === comparison?.soloParticipantId)
-    const dorm = settlement.players.filter(player => player.participantId !== comparison?.soloParticipantId)
-    const score = comparison && `${numbers.format(comparison.dormDamage)} : ${numbers.format(comparison.soloDamage)}`
-    const winner = comparison && (comparison.dormDamage === comparison.soloDamage ? '平局' : `${comparison.dormDamage > comparison.soloDamage ? '女生宿舍' : '公狗'}胜出`)
+    const team = settlement.players.filter(player => player.participantId !== comparison?.soloParticipantId)
+    const tied = isCityTie(settlement)
+    const teamWon = comparison && comparison.dormDamage > comparison.soloDamage
+    const winner = tied ? '平局' : teamWon ? '团队胜出' : '孤立者胜出'
+    const teamAmounts = team.map(player => player.preCityDamage)
+    const teamTotal = teamAmounts.length && teamAmounts.every(Number.isFinite)
+      ? teamAmounts.reduce((total, damage) => total + damage, 0) : null
     return <section className="history-city-result history-city-comparison" aria-label="城邦结算">
-      <Castle aria-hidden="true" /><strong>城邦 · {cityEvents.dormVsSolo.name}</strong>
-      {comparison ? <><span>{pendingReview ? '暂算 · ' : ''}{score} · {winner}</span>
-        <div className="history-city-formulas">
-          <span><b>女生宿舍</b>（{dorm.map(player => player.nickname).join('、')}）（{dorm.map(player => numbers.format(player.preCityDamage)).join(' + ')}）÷ {dorm.length} ≈ {numbers.format(comparison.dormDamage)}</span>
-          <span><b>公狗</b>（{solo?.nickname}）{numbers.format(solo?.preCityDamage)} × {1 + comparison.soloBonusPercent / 100} ≈ {numbers.format(comparison.soloDamage)}</span>
-        </div></> : <span>分组成员未全部参与有效伤害排名，本局按各自伤害结算。</span>}
+      <div className="history-city-heading">
+        <strong><Castle aria-hidden="true" />城邦 · {cityEvents.dormVsSolo.name}</strong>
+        <button type="button" className="button quiet settlement-detail-button" aria-label="孤立无援的计算详情"
+          aria-expanded={expanded} aria-controls={detailsId} onClick={() => setExpanded(value => !value)}>
+          {expanded ? '收起' : '详情'}{expanded ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
+        </button>
+      </div>
+      <div id={detailsId} className="history-city-detail" hidden={!expanded}>
+        {comparison ? <>
+          <p className="history-city-outcome">{pendingReview ? '暂算 · ' : ''}{winner}</p>
+          <div className="history-city-sides">
+            <section className="history-city-side" aria-label="团队伤害">
+              <header><h3>团队平均伤害</h3><strong>{display(comparison.dormDamage)}</strong></header>
+              <dl>{team.map(player => <div key={player.participantId}>
+                <dt>{player.nickname}</dt><dd>{display(player.preCityDamage)}</dd>
+              </div>)}</dl>
+              {teamTotal != null && <p className="history-city-formula">
+                合计 {display(teamTotal)} ÷ {team.length} 人
+              </p>}
+            </section>
+            <section className="history-city-side history-city-side-solo" aria-label="孤立者伤害">
+              <header><h3>孤立者加成后伤害</h3><strong>{display(comparison.soloDamage)}</strong></header>
+              {solo && <dl><div><dt>{solo.nickname}</dt><dd>{display(solo.preCityDamage)}</dd></div></dl>}
+              {Number.isFinite(solo?.preCityDamage) && Number.isFinite(comparison.soloBonusPercent) && <p className="history-city-formula">
+                {display(solo.preCityDamage)} × (1 + {comparison.soloBonusPercent}%)
+              </p>}
+            </section>
+          </div>
+          <p className="history-city-footnote">上方名单里的伤害已算过海克斯，城邦结果四舍五入到整数。</p>
+        </> : <p>本局城邦未生效，大家按各自的伤害结算。</p>}
+      </div>
+    </section>
+  }
+  if (settlement.city === 'heartsteel' || settlement.city === 'chaos') {
+    const city = cityEvents[settlement.city]
+    const adjusted = settlement.players.filter(player => player.cityAdjustment)
+    return <section className="history-city-result history-city-comparison" aria-label="城邦结算">
+      <div className="history-city-heading">
+        <strong><Castle aria-hidden="true" />城邦 · {city.name}</strong>
+        <button type="button" className="button quiet settlement-detail-button" aria-label={`${city.name}的计算详情`}
+          aria-expanded={expanded} aria-controls={detailsId} onClick={() => setExpanded(value => !value)}>
+          {expanded ? '收起' : '详情'}{expanded ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
+        </button>
+      </div>
+      <div id={detailsId} className="history-city-detail" hidden={!expanded}>
+        {adjusted.length ? <section className="history-city-side" aria-label="队友伤害变化">
+          <dl>{adjusted.map(player => <div key={player.participantId}>
+            <dt>{player.nickname} <small>{cityAdjustmentText(player.cityAdjustment)}</small></dt>
+            <dd>{display(player.preCityDamage)} → {display(player.adjustedDamage)}</dd>
+          </div>)}</dl>
+        </section> : <p>本局城邦未生效，大家按各自的伤害结算。</p>}
+      </div>
     </section>
   }
   if (settlement.city !== 'littleK') return null
@@ -313,24 +341,27 @@ export function LatestRoomResult({ roomCode, latestGame, gameflow }) {
   </section>
 }
 
-export function RoomHistory({ selection }) {
+export default function History({ selection, user, collectorStatus, openSettings, hasRoom }) {
   const [page, setPage] = useState(1)
+  const [queue, setQueue] = useState('')
+  const [filters, setFilters] = useState([])
   const { data: listing, error: listError, retry: retryList } = useRoomHistoryData(
-    `/rooms/matches/page?page=${page}`, { poll: page === 1 },
+    `/matches/page?page=${page}${queue ? `&queue=${encodeURIComponent(queue)}` : ''}`, { poll: page === 1 },
   )
   const games = listing?.items
   const selectedKey = selection ?? (games?.length ? roomGameKey(games[0]) : null)
   const { data: game, error: gameError, retry: retryGame } = useRoomHistoryData(
-    selectedKey && `/rooms/matches/${selectedKey}`,
+    selectedKey && `/matches/${selectedKey}`,
   )
   const assets = useAssets()
   const heading = useRef(null)
 
   useEffect(() => { heading.current?.focus() }, [])
+  useEffect(() => { if (listing) setFilters(listing.queues) }, [listing])
 
   function changePage(nextPage) {
     setPage(nextPage)
-    if (selection) window.location.hash = 'room-matches'
+    if (selection) window.location.hash = 'history'
   }
 
   const entry = games?.find(item => roomGameKey(item) === selectedKey)
@@ -339,29 +370,37 @@ export function RoomHistory({ selection }) {
 
   return <main id="main" className="frame workspace room-history">
     <header className="room-history-heading">
-      <h1 tabIndex={-1} ref={heading}>房间历史</h1>
-      <a className="button quiet history-back" href="#"><ArrowLeft aria-hidden="true" />返回房间</a>
+      <h1 tabIndex={-1} ref={heading}>对局战绩</h1>
+      <a className="button quiet history-back" href="#"><ArrowLeft aria-hidden="true" />{hasRoom ? '返回房间' : '返回大厅'}</a>
     </header>
     <div className="room-history-layout">
       <div className="room-history-index">
+        {!!filters.length && <select className="room-history-filter" aria-label="筛选对局模式" value={queue}
+          onChange={event => { setQueue(event.target.value); changePage(1) }}>
+          <option value="">全部模式</option>
+          {filters.map(filter => <option key={filter.queueId} value={filter.queueId}>{mode(filter)}</option>)}
+        </select>}
         {listError && <div className="room-history-feedback">
           <p className="error" role="alert">{listError}</p>
           <button type="button" className="button secondary" onClick={retryList}>重试</button>
         </div>}
         {!games && !listError && <p className="room-history-feedback" role="status">正在打开对局列表…</p>}
         {!!games?.length && <>
-          <nav className="room-history-games" aria-label="我的房间对局">
+          <nav className="room-history-games" aria-label="我的对局">
             <ul>
               {games.map(item => {
                 const key = roomGameKey(item)
                 return <li key={key}>
-                  <a className="room-history-game" href={`#room-matches/${key}`}
+                  <a className="room-history-game" href={`#history/${key}`}
                     aria-current={selectedKey === key ? 'true' : undefined}
                     data-outcome={item.win === true ? 'win' : item.win === false ? 'loss' : undefined}>
                     <AssetIcon kind="champion" id={item.championId} assets={assets} />
                     <span className="room-history-game-meta">
                       <strong>{roomGameMode(item)}</strong>
-                      <time dateTime={new Date(item.startedAt).toISOString()}>{shortMatchDate(item.startedAt)}</time>
+                      <span className="room-history-game-source">
+                        <time dateTime={new Date(item.startedAt).toISOString()}>{shortMatchDate(item.startedAt)}</time>
+                        <span>{item.roomCode ? `房间 ${item.roomCode}` : '个人战绩'}</span>
+                      </span>
                     </span>
                     <span className="room-history-game-outcome">{outcome(item.win)}</span>
                   </a>
@@ -372,10 +411,10 @@ export function RoomHistory({ selection }) {
           <div className="room-history-picker">
             <label htmlFor="room-match-picker">切换对局</label>
             <select id="room-match-picker" value={selectedKey ?? ''}
-              onChange={event => { window.location.hash = `room-matches/${event.target.value}` }}>
+              onChange={event => { window.location.hash = `history/${event.target.value}` }}>
               {!entry && <option value={selectedKey}>当前对局</option>}
               {games.map(item => <option key={roomGameKey(item)} value={roomGameKey(item)}>
-                {time.format(item.startedAt)} · {assets.champion[item.championId]?.name ?? roomGameMode(item)} · {outcome(item.win)}
+                {time.format(item.startedAt)} · {assets.champion[item.championId]?.name ?? roomGameMode(item)} · {outcome(item.win)} · {item.roomCode ? `房间 ${item.roomCode}` : '个人战绩'}
               </option>)}
             </select>
           </div>
@@ -389,6 +428,7 @@ export function RoomHistory({ selection }) {
             {outcome(selectedWin)}
           </strong>}
           {selected.platformId === 'SIMULATION' && <span className="simulation-label">模拟赛果</span>}
+          <span className="room-game-source">{selected.roomCode ? `房间 ${selected.roomCode}` : '个人战绩'}</span>
           <time dateTime={new Date(selected.startedAt).toISOString()}><Clock3 aria-hidden="true" />
             {time.format(selected.startedAt)} · {duration(selected.duration)}
           </time>
@@ -396,12 +436,19 @@ export function RoomHistory({ selection }) {
         {gameError && <div className="room-history-feedback"><p className="error" role="alert">{gameError}</p>
           <button type="button" className="button secondary" onClick={retryGame}>重试</button></div>}
         {selectedKey && !game && !gameError && <p className="room-history-feedback" role="status">正在打开赛果…</p>}
-        {games?.length === 0 && !selectedKey && <div className="history-empty">
-          <strong>你还没有这个房间的战绩</strong>
-          <p>和房间队友打完并同步后，你的对局会出现在这里。</p>
-          <a className="button secondary history-link-button" href="#history">查看真实战绩</a>
-        </div>}
-        {game && <RoomMatchContent key={selectedKey} game={game} assets={assets} reload={retryGame} />}
+        {games?.length === 0 && !selectedKey && (queue
+          ? <p className="history-empty">这个模式还没有战绩。</p>
+          : <EmptyHistory user={user} status={collectorStatus} openSettings={openSettings} />)}
+        {!!game?.roomMembers?.length && <section className="room-match-members" aria-labelledby="room-match-members-title">
+          <h3 id="room-match-members-title">本局房间队友</h3>
+          <ul>{game.roomMembers.map((member, index) => <li key={index}>
+            <strong>{member.nickname}{member.own && <small>我</small>}</strong>
+            {member.riotId && <span>{member.riotId}</span>}
+          </li>)}</ul>
+        </section>}
+        {game && (game.roomCode
+          ? <RoomMatchContent key={selectedKey} game={game} assets={assets} reload={retryGame} />
+          : <MatchDetail key={selectedKey} game={game} assets={assets} />)}
       </section>
     </div>
   </main>
@@ -470,75 +517,3 @@ function EmptyHistory({ user, status, openSettings }) {
     </button>}
   </div>
 }
-
-export default function History({ selection, user, collectorStatus, openSettings }) {
-  const [records, setRecords] = useState(null)
-  const [game, setGame] = useState(null)
-  const [failure, setFailure] = useState('')
-  const [queue, setQueue] = useState('')
-  const [reload, setReload] = useState(0)
-  const assets = useAssets()
-  const heading = useRef(null)
-  const [page, setPage] = useState(1)
-  const path = selection ? `/history/${selection}` : `/history/page?page=${page}${queue ? `&queue=${encodeURIComponent(queue)}` : ''}`
-  const listing = records?.path === path ? records.data : null
-
-  useEffect(() => {
-    const controller = new AbortController()
-    let next
-    async function load() {
-      try {
-        const result = await request(path, undefined, controller.signal)
-        if (controller.signal.aborted) return
-        setFailure('')
-        if (selection) setGame({ key: selection, data: result })
-        else { setRecords({ path, data: result }); if (result.page !== page) setPage(result.page) }
-      } catch (error) {
-        if (!controller.signal.aborted) setFailure(error.message)
-      } finally {
-        if (!selection && page === 1 && !controller.signal.aborted) next = window.setTimeout(load, 5000)
-      }
-    }
-    setFailure('')
-    void load()
-    return () => { controller.abort(); window.clearTimeout(next) }
-  }, [path, selection, reload, page])
-
-  const filters = Array.from(new Map((listing?.queues ?? records?.data.queues ?? []).map(record => [String(record.queueId), mode(record)])))
-  const visible = listing?.items ?? []
-  function changePage(value) { setPage(value); window.scrollTo({ top: 0, behavior: 'instant' }) }
-  const pagination = listing && <Pagination page={listing.page} total={listing.total} changePage={changePage} />
-  const selected = game && game.key === selection ? game.data : null
-  const gameName = user.riotId || user.pendingRiotId
-  const headingReady = !selection || !!selected
-  useEffect(() => {
-    if (headingReady) heading.current?.focus({ preventScroll: true })
-    window.scrollTo(0, 0)
-  }, [selection, headingReady])
-
-  return <main id="main" className="frame workspace">
-    {selection && <a className="button quiet history-back" href="#history"><ArrowLeft aria-hidden="true" />返回战绩</a>}
-    {!selection && <>
-      <header className="page-heading page-heading-with-action">
-        <div><h1 tabIndex={-1} ref={heading}>真实战绩</h1>{gameName && <p>{gameName}</p>}</div>
-        <button className="button secondary" onClick={() => setReload((tick) => tick + 1)}><RefreshCw aria-hidden="true" />刷新</button>
-      </header>
-      {(listing?.total > 0 || queue) && <div className="history-tools"><h2>历史对局 <small>{listing?.total ?? '…'} 局</small></h2>
-        <select aria-label="筛选对局模式" value={queue} onChange={(event) => { setQueue(event.target.value); setPage(1) }}>
-          <option value="">全部模式</option>{filters.map(([value, label]) => <option value={value} key={value}>{label}</option>)}
-        </select>
-      </div>}
-    </>}
-    {failure && <div className="history-empty">
-      <p className="error" role="alert">{failure}</p>
-      {selection && <button className="button secondary" onClick={() => setReload((tick) => tick + 1)}>重试</button>}
-    </div>}
-    {!failure && selection && (selected ? <MatchDetail key={selection} game={selected} assets={assets} heading={heading} /> : <p className="history-empty" role="status">正在读取对局详情…</p>)}
-    {!selection && !listing && !failure && <p className="history-empty" role="status">正在找你的战绩…</p>}
-    {!selection && listing?.total === 0 && (!queue ? <EmptyHistory user={user} status={collectorStatus} openSettings={openSettings} /> : <p className="history-empty">这个模式还没有战绩。</p>)}
-    {!selection && listing?.total > 0 && <>{pagination}<div className="history-list">
-      {visible.length ? visible.map((record) => <MatchCard game={record} assets={assets} key={`${record.platformId}/${record.gameId}`} />) : <p className="history-empty">这个模式还没有战绩。</p>}
-    </div>{pagination}</>}
-  </main>
-}
-

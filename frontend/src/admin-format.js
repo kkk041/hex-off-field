@@ -49,8 +49,11 @@ export function auditLabel(action) {
 export function auditFacts(audit) {
   const d = audit.details ?? {}
   if (audit.action === 'city.settings') return [
-    ['小K子状态', d.before?.enabled ? '已启用' : '已停用', d.after?.enabled ? '已启用' : '已停用'],
+    ['城邦状态', d.before?.enabled ? '已启用' : '已停用', d.after?.enabled ? '已启用' : '已停用'],
     ['触发概率', `${d.before?.probability}%`, `${d.after?.probability}%`],
+    ...(Boolean(d.before?.damageCapEnabled) !== Boolean(d.after?.damageCapEnabled) ? [[
+      '伤害幅度限制', d.before?.damageCapEnabled ? '已启用' : '已关闭', d.after?.damageCapEnabled ? '已启用' : '已关闭',
+    ]] : []),
   ]
   if (audit.action === 'card.enable') return [['抽牌池状态', '已停用', '已启用']]
   if (audit.action === 'card.batch_disable') return [['停用的海克斯', '已启用', (d.cards ?? []).join('、')]]

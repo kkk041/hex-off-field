@@ -113,6 +113,10 @@ struct Member {
     nickname: String,
     joined_at: i64,
     identity_verified: bool,
+    #[serde(skip)]
+    puuid: Option<String>,
+    #[sqlx(skip)]
+    in_lol_party: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -186,13 +190,19 @@ impl Store {
             .connect_with(options)
             .await?;
         sqlx::migrate!().run(&pool).await?;
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut retired_new_families = Vec::new();
         for card in crate::draft::CARDS.iter() {
-            sqlx::query("INSERT INTO hex_catalog(id,family,version,body,enabled,current,created_at) VALUES(?,?,1,?,1,1,?) ON CONFLICT DO NOTHING")
-                .bind(&card.id).bind(&card.id).bind(serde_json::to_string(card)?).bind(now()).execute(&pool).await?;
+            let inserted = sqlx::query("INSERT INTO hex_catalog(id,family,version,body,enabled,current,created_at) VALUES(?,?,1,?,1,1,?) ON CONFLICT DO NOTHING")
+                .bind(&card.id).bind(&card.id).bind(serde_json::to_string(card)?).bind(now()).execute(&mut *tx).await?;
+            if inserted.rows_affected() > 0 && matches!(card.id.as_str(),
+                "v2_fun_08" | "v2_tactic_02" | "v2_tactic_13" | "v2_tactic_11" | "v2_tactic_19"
+            ) {
+                retired_new_families.push(&card.id);
+            }
         }
         // Publish only over untouched bundled v1 cards. Saved hands retain their old ID/body;
         // administrator edits (including disabled cards) always take precedence.
-        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
         for revision in crate::draft::BALANCE_REVISIONS.iter() {
             let predecessor = revision.replaces.as_deref().unwrap_or(&revision.family);
             let version: Option<i64> = sqlx::query_scalar("SELECT version FROM hex_catalog WHERE family=? AND id=? AND current=1 AND enabled=1")
@@ -206,6 +216,10 @@ impl Store {
                 .await?;
             sqlx::query("INSERT INTO hex_catalog(id,family,version,body,enabled,current,created_at) VALUES(?,?,?,?,?,1,?)")
                 .bind(&revision.card.id).bind(&revision.family).bind(version+1).bind(serde_json::to_string(&revision.card)?).bind(revision.enabled).bind(now()).execute(&mut *tx).await?;
+        }
+        for family in retired_new_families {
+            sqlx::query("UPDATE hex_catalog SET enabled=0 WHERE family=? AND current=1")
+                .bind(family).execute(&mut *tx).await?;
         }
         tx.commit().await?;
         Ok(Self(pool))
@@ -316,12 +330,22 @@ impl Store {
             tx.commit().await?;
             return Ok(None);
         };
-        let members = sqlx::query_as("SELECT u.id, u.nickname, m.joined_at, u.puuid IS NOT NULL AS identity_verified FROM members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ? ORDER BY m.id")
+        let mut members: Vec<Member> = sqlx::query_as("SELECT u.id, u.nickname, m.joined_at, u.puuid IS NOT NULL AS identity_verified, u.puuid FROM members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ? ORDER BY m.id")
             .bind(room.id).fetch_all(&mut *tx).await?;
         let draft = DraftView::load(&mut tx, room.id, user_id).await?;
         let latest_game = latest_room_game(&mut tx, &room.key).await?;
         let damage_leaders = room_damage_leaders(&mut tx, &room.key).await?;
         let gameflow = Gameflow::load(&mut tx, room.owner_id).await?;
+        if let Some(party) = gameflow.as_ref().and_then(|flow| flow.party_puuids.as_ref()) {
+            let owner_is_present = members.iter().any(|member| {
+                member.id == room.owner_id && member.puuid.as_ref().is_some_and(|puuid| party.contains(puuid))
+            });
+            if owner_is_present {
+                for member in &mut members {
+                    member.in_lol_party = member.puuid.as_ref().map(|puuid| party.contains(puuid));
+                }
+            }
+        }
         tx.commit().await?;
         Ok(Some(Room {
             code: room.code,

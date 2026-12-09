@@ -138,6 +138,110 @@
 .hex-city-banner p { font-size: clamp(15px, 2.5vw, 19px); font-weight: 700; }
 .hex-city-banner small { color: #dfcdb2; font-size: 12px; line-height: 1.55; }
 
-.hex-city-teams { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 18px; }
-.hex-city-teams div { display: grid; gap: 3px; padding: 6px 12px; border: 1px solid currentColor; border-radius: 8px; }
-.hex-city-teams div span { color: inherit; }
+.hex-city-versus-banner {
+  margin: 0 0 18px;
+  padding: clamp(14px, 2vw, 22px);
+  border: 1px solid #6c5b3e;
+  border-radius: 12px;
+  color: #f9e3b5;
+  text-align: center;
+  background:
+    linear-gradient(180deg, #0b1722a8, #0b1521ed 76%),
+    var(--bridge-scene) center 45% / cover,
+    #101c29;
+}
+.hex-city-versus-banner > h2 {
+  display: flex;
+  align-items: center;
+  gap: clamp(12px, 3vw, 30px);
+  margin: 0 auto;
+  max-width: 450px;
+  font-family: "Songti SC", SimSun, serif;
+  font-size: clamp(25px, 3.2vw, 42px);
+  letter-spacing: .06em;
+  line-height: 1.2;
+}
+.hex-city-versus-banner > h2::before,
+.hex-city-versus-banner > h2::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, #af905a);
+}
+.hex-city-versus-banner > h2::after { transform: scaleX(-1); }
+
+.hex-city-teams {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) auto minmax(0, 2fr);
+  gap: clamp(6px, 2vw, 28px);
+  align-items: start;
+  max-width: 900px;
+  margin: 14px auto 0;
+}
+.hex-city-faction { min-width: 0; overflow-wrap: anywhere; }
+.hex-city-faction-team { color: #b4e0f0; }
+.hex-city-faction-solo { color: #f3cb8f; }
+.hex-city-faction h3 { margin: 0 0 10px; font-size: 14px; letter-spacing: .08em; }
+.hex-city-faction ul {
+  display: grid;
+  grid-template-columns: repeat(var(--city-team-size), minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.hex-city-faction li, .hex-city-solo-identity {
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  color: #f5f1e6;
+}
+.hex-city-faction .avatar {
+  width: 42px;
+  height: 42px;
+  border: 1px solid #729cb4;
+  font-size: 16px;
+}
+.hex-city-faction-solo .avatar {
+  border-color: #e5a95f;
+  background: #443022;
+  color: #ffe4b5;
+}
+.hex-city-solo-player {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: clamp(6px, 2vw, 20px);
+  align-items: center;
+  max-width: 220px;
+  margin: 0 auto;
+}
+.hex-city-solo-bonus { display: grid; justify-items: center; }
+.hex-city-solo-bonus strong { font-size: clamp(22px, 3.7vw, 43px); line-height: 1; font-variant-numeric: tabular-nums; }
+.hex-city-solo-bonus span { color: #e0c69d; font-size: 12px; white-space: nowrap; }
+.hex-city-versus {
+  align-self: center;
+  color: #e5c892;
+  font-family: Georgia, serif;
+  font-size: clamp(19px, 3vw, 32px);
+  font-weight: 700;
+  font-style: italic;
+}
+.hex-city-versus-rule {
+  margin: 14px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid #c4a97245;
+  color: #cfdbcff0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+@media (max-width: 560px) {
+  .hex-city-teams { grid-template-columns: minmax(0, 5fr) auto minmax(0, 3fr); }
+  .hex-city-faction ul { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 8px; }
+  .hex-city-faction .avatar { width: 32px; height: 32px; font-size: 13px; }
+  .hex-city-solo-player { grid-template-columns: minmax(0, 1fr); }
+  .hex-city-solo-bonus { gap: 2px; }
+}

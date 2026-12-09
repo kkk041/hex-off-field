@@ -10,6 +10,8 @@ const cityEndpoint = city => `/admin/cities/${city.route}`
 function CityEditor({ city, entry, close, saved }) {
   const [enabled, setEnabled] = useState(entry.enabled)
   const [probability, setProbability] = useState(String(entry.probability))
+  const [damageCapEnabled, setDamageCapEnabled] = useState(Boolean(entry.damageCapEnabled))
+  const isChaos = city.route === 'chaos'
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -18,7 +20,11 @@ function CityEditor({ city, entry, close, saved }) {
     setBusy(true)
     setError('')
     try {
-      const result = await request(cityEndpoint(city), { enabled, probability: Number(probability) })
+      const result = await request(cityEndpoint(city), {
+        enabled,
+        probability: Number(probability),
+        ...(isChaos && { damageCapEnabled }),
+      })
       saved(result)
     } catch (failure) {
       setError(failure.message)
@@ -33,6 +39,8 @@ function CityEditor({ city, entry, close, saved }) {
         disabled={busy} onChange={event => setProbability(event.target.value)} /></label>
       <label className="admin-check"><input type="checkbox" checked={enabled} disabled={busy}
         onChange={event => setEnabled(event.target.checked)} />启用，加入后续城邦抽取</label>
+      {isChaos && <label className="admin-check"><input type="checkbox" checked={damageCapEnabled} disabled={busy}
+        onChange={event => setDamageCapEnabled(event.target.checked)} />限制伤害增减幅度（最多加 50% 或扣 50%）</label>}
       <p className="admin-hint">每局最多触发一个城邦，启用的概率合计不超过 100%。保存后，下次抽取时生效。</p>
       {error && <p className="error" role="alert">{error}</p>}
       <button className="button primary" disabled={busy}>{busy ? '保存中…' : '保存设置'}</button>
@@ -52,6 +60,7 @@ function CityCard({ city, revision, onSaved }) {
       <h2 className="admin-city-title"><Castle aria-hidden="true" />{city.name}</h2>
       <p><strong>{data.probability}%</strong> 触发概率</p>
       <p>{city.effect}</p><small>{city.detail}</small>
+      {city.route === 'chaos' && <p>伤害幅度限制 · {data.damageCapEnabled ? '已启用（±50%）' : '已关闭'}</p>}
       <button className="button quiet" type="button" onClick={() => setEditor(data)}>编辑设置 ↗</button>
     </article>}
     {editor && <CityEditor city={city} entry={editor} close={() => setEditor(null)} saved={() => { setEditor(null); onSaved() }} />}

@@ -364,7 +364,36 @@ def gameflow_from_session(session):
     return {"phase": phase, "gameId": game_id}
 
 
-def monitor_once(args, config, credentials, results, history_results=None):
+PARTY_PHASES = {"Lobby", "Matchmaking", "ReadyCheck", "ChampSelect"}
+
+
+class PartyRoster:
+    def __init__(self):
+        self.queued = None
+
+    def observe(self, gameflow, read, owner_puuid):
+        phase = gameflow and gameflow["phase"]
+        if phase not in PARTY_PHASES or phase == "Lobby":
+            self.queued = None
+        if phase not in PARTY_PHASES:
+            return
+
+        try:
+            members = read("/lol-lobby/v2/lobby/members")
+        except CollectorError:
+            members = None
+        puuids = [row.get("puuid") if isinstance(row, dict) else None for row in members] if isinstance(members, list) else []
+        if (1 <= len(puuids) <= 5 and all(isinstance(puuid, str) and 1 <= len(puuid) <= 128 and puuid == puuid.strip() for puuid in puuids)
+                and len(puuids) == len(set(puuids)) and owner_puuid in puuids):
+            gameflow["partyPuuids"] = sorted(puuids)
+            if phase != "Lobby":
+                self.queued = (time.monotonic(), gameflow["partyPuuids"])
+        elif phase == "ChampSelect" and self.queued and time.monotonic() - self.queued[0] <= 30:
+            # The lobby endpoint can disappear as the client switches to champion select.
+            gameflow["partyPuuids"] = self.queued[1]
+
+
+def monitor_once(args, config, credentials, results, history_results=None, party_roster=None):
     credentials, identity = probe_lcu(args, credentials)
     if identity is None:
         state, message = "waitingForLol", "采集器在运行，正在等待英雄联盟客户端登录。"
@@ -386,8 +415,25 @@ def monitor_once(args, config, credentials, results, history_results=None):
             session = read("/lol-gameflow/v1/session")
         except CollectorError:
             pass
+    gameflow = gameflow_from_session(session)
+    if state == "ready" and gameflow is None:
+        try:
+            phase = read("/lol-gameflow/v1/gameflow-phase")
+            gameflow = gameflow_from_session({"phase": phase})
+        except CollectorError:
+            pass
+    if gameflow and gameflow["phase"] == "ChampSelect":
+        try:
+            selection = read("/lol-champ-select/v1/session")
+        except CollectorError:
+            selection = None
+        attempt = game_id_text(selection.get("gameId")) if isinstance(selection, dict) else None
+        if attempt:
+            gameflow["champSelectId"] = attempt
+    if party_roster is not None:
+        party_roster.observe(gameflow, read, config["puuid"])
     web_request(config["server"], "/collector/heartbeat", config["token"], {
-        "status": state, "gameflow": gameflow_from_session(session),
+        "status": state, "gameflow": gameflow,
     })
     if state == "ready":
         try:
@@ -401,7 +447,7 @@ def monitor_once(args, config, credentials, results, history_results=None):
                 lambda record: web_request(config["server"], "/collector/history", config["token"], record),
                 session, config["puuid"], CollectorError,
             )
-    return credentials, message, gameflow_from_session(session)
+    return credentials, message, gameflow
 
 
 def watch(args, config):
@@ -448,16 +494,18 @@ def run_monitor(args, pairing, url, config):
     credentials = None
     room_results = RoomResults()
     history_results = HistoryResults()
+    party_roster = PartyRoster()
     while True:
         if config:
             pairing.publish("linked")
             try:
-                credentials, message, _ = monitor_once(args, config, credentials, room_results, history_results)
+                credentials, message, _ = monitor_once(args, config, credentials, room_results, history_results, party_roster)
             except CollectorError as error:
                 if error.status == 401:
                     config = None
                     room_results = RoomResults()
                     history_results = HistoryResults()
+                    party_roster = PartyRoster()
                     pairing.publish("checking")
                 message = str(error)
         else:

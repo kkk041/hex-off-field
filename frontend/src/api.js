@@ -1,4 +1,8 @@
 const TAB_KEY = 'bridge-tab'
+const errorCopy = new Map([
+  ['请求必须使用 JSON。', '这次操作没成功，请刷新后再试。'],
+  ['接口不存在。', '暂时打不开，请刷新后再试。'],
+])
 let tab
 
 function newTabId() {
@@ -45,7 +49,8 @@ export async function request(path, body, signal) {
 
   const data = await response.json().catch(() => null)
   if (!response.ok || !data) {
-    throw Object.assign(new Error(data?.message ?? '暂时连不上服务，请稍后重试。'), {
+    const message = errorCopy.get(data?.message) ?? data?.message ?? '暂时连不上服务，请稍后重试。'
+    throw Object.assign(new Error(message), {
       status: response.status,
     })
   }

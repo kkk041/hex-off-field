@@ -1,5 +1,5 @@
 ---
-name: 桥头开黑
+name: HexOffField
 description: 五人组队、局外海克斯选牌与真实战绩
 colors:
   accent: "#ebc889"

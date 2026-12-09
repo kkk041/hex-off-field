@@ -3,8 +3,9 @@ import { Castle, Check, Clock3, RefreshCw, Sparkles } from 'lucide-react'
 import './hex-draft.css'
 import HexEmblem from './HexEmblem.jsx'
 import HexCardAuthor from './HexCardAuthor.jsx'
-import { cityEvents } from './city-events.js'
-import { isUniqueCard, requiresConsent, requiresTarget, targetLabel, targetSelectionClosed } from './card-constraints.js'
+import Avatar from './Avatar.jsx'
+import { cityEvents, cityRuleDetail, isolatedCityComparison } from './city-events.js'
+import { isUniqueCard, isRebelHunt, requiresConsent, requiresTarget, targetLabel, targetSelectionClosed } from './card-constraints.js'
 
 function useSecondsRemaining(deadlineAt, serverNow) {
   const deadline = useMemo(() => {
@@ -36,8 +37,10 @@ function CardFace({ card, outgoing = false }) {
   </div>
 }
 
-function DraftCard({ option, slot, waiting, disabled, teammates, targetLocked, bindingPending, onPick, onRefresh }) {
+function DraftCard({ option, slot, waiting, disabled, teammates, targetLocked, bindingPending, rebel, userId, onPick, onRefresh }) {
   const { card, refreshed } = option
+  const hunt = isRebelHunt(card)
+  const cannotHunt = hunt && (!rebel || rebel.id === userId)
   const [reveal, setReveal] = useState({ current: card, previous: null })
   const [target, setTarget] = useState('')
   const strictTarget = requiresTarget(card)
@@ -66,6 +69,8 @@ function DraftCard({ option, slot, waiting, disabled, teammates, targetLocked, b
       {strictTarget && <p className="hex-target-note">{targetLocked ? '对局已开始，请选择其他牌。'
         : !teammates.length ? '本轮没有可选的队友。'
         : consent ? '队友同意后才会锁定这张牌。' : '锁定后无法更换指定的人。'}</p>}
+      {hunt && <p className="hex-target-note">{!rebel ? '反贼已离开房间，可刷新此牌。'
+        : rebel.id === userId ? '你是本局反贼，可刷新此牌。' : `讨伐目标 · ${rebel.nickname}`}</p>}
       <div className="hex-actions">
         <button type="button" className="button quiet hex-refresh" onClick={onRefresh} disabled={disabled || refreshed}
           aria-label={`${refreshed ? '已刷新' : '刷新'} ${card.name}`}>
@@ -74,7 +79,7 @@ function DraftCard({ option, slot, waiting, disabled, teammates, targetLocked, b
         </button>
         <button type="button" className="button secondary hex-pick"
           onClick={() => onPick(needsTarget ? targetUserId : undefined)}
-          disabled={disabled || strictTarget && targetLocked || consent && bindingPending || ((strictTarget || needsTarget && teammates.length > 0) && !targetUserId)}
+          disabled={disabled || cannotHunt || strictTarget && targetLocked || consent && bindingPending || ((strictTarget || needsTarget && teammates.length > 0) && !targetUserId)}
           aria-label={consent ? '发送绑定邀请' : `选择 ${card.name}`}>
           {consent ? bindingPending ? '等待回应' : '发送邀请' : '选择'}
         </button>
@@ -87,13 +92,15 @@ export default function HexDraft({ room, userId, isOwner, pending, error, act })
   const draft = room.draft
   const city = cityEvents[draft?.city]
   const solo = room.members.find(member => member.id === draft?.citySoloUserId)
-  const dorm = solo ? room.members.filter(member => member.id !== solo.id && draft.dealtUserIds?.includes(member.id)) : []
+  const team = solo ? room.members.filter(member => member.id !== solo.id && draft.dealtUserIds?.includes(member.id)) : []
+  const soloBonus = draft?.citySoloBonusPercent
+  const cityLabel = draft?.settled ? '上一局城邦' : '本局城邦'
   const roundComplete = draft && draft.locked === draft.participants
   const seconds = useSecondsRemaining(roundComplete ? null : draft?.deadlineAt, draft?.serverNow)
   const selection = draft?.selections?.find(s => s.userId === userId)
   const selected = selection?.card
   const selectedTarget = selection?.targetUserId
-  const mayStart = isOwner && (!draft || roundComplete)
+  const mayStart = isOwner && (!draft || roundComplete) && room.members.some(member => member.id === userId && member.inLolParty === true)
   const locked = selected || roundComplete || seconds === 0
   const teammates = room.members.filter(member => member.id !== userId && draft?.dealtUserIds?.includes(member.id))
   const targetLocked = targetSelectionClosed(room.gameflow?.phase)
@@ -112,17 +119,31 @@ export default function HexDraft({ room, userId, isOwner, pending, error, act })
 
   return (
     <section className="hex-draft" aria-labelledby="hex-title" data-state={selected ? 'locked' : draft ? 'dealt' : 'waiting'}>
-      {city && <aside className="hex-city-banner" aria-label={`本局城邦：${city.name}`}>
-        <Castle aria-hidden="true" />
-        <span>本局城邦已触发</span>
+      {city && (solo ? <aside className="hex-city-versus-banner" aria-label={`${cityLabel}：${city.name}`}>
         <h2>{city.name}</h2>
-        <p>{solo ? `公狗被女生宿舍孤立，因此获得 ${draft.citySoloBonusPercent ?? (draft.participants === 4 ? 25 : 35)}% 结算伤害增幅。` : city.effect}</p>
-        <small>{city.detail}</small>
-        {solo && <div className="hex-city-teams">
-          <div><strong>女生宿舍</strong><span>{dorm.map(member => member.nickname).join('、')}</span></div>
-          <div><strong>公狗</strong><span>{solo.nickname}</span></div>
-        </div>}
-      </aside>}
+        <div className="hex-city-teams">
+          <section className="hex-city-faction hex-city-faction-team" aria-label="团队阵营">
+            <h3>团队</h3>
+            <ul style={{ '--city-team-size': Math.max(team.length, 1) }}>
+              {team.map(member => <li key={member.id}><Avatar person={member} /><span>{member.nickname}</span></li>)}
+            </ul>
+          </section>
+          <span className="hex-city-versus" aria-hidden="true">VS</span>
+          <section className="hex-city-faction hex-city-faction-solo" aria-label="孤立者阵营">
+            <h3>孤立者</h3>
+            <div className="hex-city-solo-player">
+              <div className="hex-city-solo-identity"><Avatar person={solo} /><strong>{solo.nickname}</strong></div>
+              {soloBonus != null && <div className="hex-city-solo-bonus"><strong>+{soloBonus}%</strong><span>{draft.settled ? '上一局伤害加成' : '结算伤害加成'}</span></div>}
+            </div>
+          </section>
+        </div>
+        <p className="hex-city-versus-rule">{draft.settled ? '上一局按当时的城邦规则结算。' : isolatedCityComparison}</p>
+      </aside> : <aside className="hex-city-banner" aria-label={`${cityLabel}：${city.name}`}>
+        <Castle aria-hidden="true" />
+        <h2>{city.name}</h2>
+        <p>{city.effect}</p>
+        <small>{cityRuleDetail(city, draft.cityDamageCapPercent)}</small>
+      </aside>)}
       <header className="hex-header">
         <div>
           <h2 id="hex-title">{draft && !selected && !roundComplete && draft.options.length ? '选一张局外海克斯' : '局外海克斯'}</h2>
@@ -160,7 +181,8 @@ export default function HexDraft({ room, userId, isOwner, pending, error, act })
         {!roundComplete && <div className="hex-time-track" aria-hidden="true"><span style={{ transform: `scaleX(${seconds / 60})` }} /></div>}
         <ul className="hex-options" key={draft.id} aria-label="当前海克斯">
           {draft.options.map((option, slot) => (
-            <DraftCard key={slot} option={option} slot={slot} teammates={teammates} targetLocked={targetLocked} bindingPending={bindingPending}
+            <DraftCard key={slot} option={option} slot={slot} teammates={teammates} userId={userId}
+              rebel={room.members.find(member => member.id === draft.rebelUserId)} targetLocked={targetLocked} bindingPending={bindingPending}
               waiting={pending === `draft-refresh-${slot}`} disabled={!!pending || !!locked}
               onPick={target => update('pick', slot, option.card.id, target)}
               onRefresh={() => update('refresh', slot, option.card.id)} />

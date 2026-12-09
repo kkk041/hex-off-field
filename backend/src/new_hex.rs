@@ -1,4 +1,4 @@
-use std::{collections::HashSet, sync::LazyLock};
+use std::{collections::{BTreeMap, HashSet}, sync::LazyLock};
 
 use serde::Deserialize;
 
@@ -6,6 +6,7 @@ use crate::{
     draft::Card,
     hex_interactions::fixed_roll,
     hex_rules::Rule,
+    match_review::ReviewStatus,
     matches::{DAMAGE, MatchReport},
     settlement::{Entrant, ResultRow},
 };
@@ -69,6 +70,14 @@ pub(crate) fn description(rule: &Rule) -> Option<(&'static str, &'static str)> {
             "scratch" => (
                 "随机一人退出本局伤害排名，保留奖励资格。",
                 "全房唯一。从同队房间成员中抽，持牌人也可能被抽到。至少两人时生效。",
+            ),
+            "rebelHunt" => (
+                "结算伤害高于反贼，退出本局伤害排名并保留领奖资格。打平或落后，自身伤害扣10%。",
+                "仅在房主确认上一场同房间对局的臣子未达标、且反贼也参加本轮选牌时，出现在最左侧。反贼可以刷新这张牌。以扣罚前的结算伤害比较，反贼未同队参赛时不生效。",
+            ),
+            "imperialBrand" => (
+                "指定一名队友打上臣子烙印。臣子需要在第二件成装买骑士之誓，达成加5%伤害，否则扣8%。",
+                "全房唯一，锁定即生效。鞋子、散件、消耗品和撤销的购买不计。赛后由房主确认，达标给臣子加5%伤害，否则扣8%。按臣子的结算伤害计算，加扣分向下取整。若臣子未达标，且继续参加同一房间的下一场对局，就会被打上「反贼」标签，供众人群起讨伐。",
             ),
             _ => return None,
         },
@@ -342,4 +351,51 @@ pub(crate) fn apply_rank_effects(
             format!("电视机 · 向{source_name}转出 {points} 伤害。"),
         );
     }
+}
+
+pub(crate) fn apply_imperial_brand(
+    entrants: &[Entrant<'_>],
+    rows: &mut [ResultRow],
+    decisions: &BTreeMap<i64, bool>,
+) {
+    let mut holders = rows.iter().enumerate()
+        .filter_map(|(index, row)| variant(row.card.as_ref(), "imperialBrand").then_some(index));
+    let Some(holder) = holders.next() else { return };
+    if holders.next().is_some() {
+        return;
+    }
+    let target_id = entrants[holder].hand.and_then(|hand| hand.target_user_id);
+    let target = entrants.iter().enumerate().position(|(index, entrant)| {
+        index != holder && Some(entrant.user_id) == target_id
+            && entrant.player.team_id == entrants[holder].player.team_id
+    });
+    let Some(target) = target else {
+        rows[holder].reason = Some("被指定的队友未在同一队参赛，臣子烙印未生效。".into());
+        return;
+    };
+
+    let target_name = &entrants[target].nickname;
+    let Some(&approved) = decisions.get(&rows[holder].participant_id) else {
+        rows[holder].manual_review = Some(ReviewStatus::Pending);
+        rows[holder].reason = Some(format!("请房主确认{target_name}的第二件成装是否为骑士之誓。"));
+        return;
+    };
+    let row = &mut rows[target];
+    let before = row.adjusted_damage;
+    let rate = if approved { 5 } else { 8 };
+    let amount = (i128::from(before) * rate / 100) as i64;
+    let (status, message) = if approved {
+        row.adjusted_damage = before.saturating_add(amount);
+        let added = row.adjusted_damage - before;
+        (ReviewStatus::Approved, format!("{target_name}遵旨，按 {before} × 5% 增加 {added} 伤害。"))
+    } else {
+        row.adjusted_damage = before - amount;
+        (ReviewStatus::Rejected, format!("{target_name}被判为反贼，按 {before} × 8% 扣除 {amount} 伤害。"))
+    };
+    if row.display_damage.is_some() {
+        row.display_damage = Some(row.adjusted_damage.to_string().chars().rev().collect());
+    }
+    crate::post_game::note(row, format!("臣子烙印 · {message}"));
+    rows[holder].manual_review = Some(status);
+    rows[holder].reason = Some(message);
 }

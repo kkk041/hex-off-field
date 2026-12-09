@@ -549,7 +549,7 @@ fn multiple_bombs_add_raw_damage_deductions_without_compounding_or_rerolling() {
 
 #[test]
 fn all_catalog_cards_use_available_metrics_and_obey_caps() {
-    assert_eq!(CARDS.len(), 77);
+    assert_eq!(CARDS.len(), 78);
     assert_eq!(CARDS.iter().filter(|c| c.category == "趣味").count(), 16);
     assert_eq!(
         CARDS
@@ -557,7 +557,7 @@ fn all_catalog_cards_use_available_metrics_and_obey_caps() {
             .map(|c| &c.id)
             .collect::<std::collections::BTreeSet<_>>()
             .len(),
-        77
+        CARDS.len()
     );
     let r = report();
     let own = Entrant {
@@ -643,6 +643,43 @@ fn duration_damage_taken_and_control_use_the_requested_rates() {
     let (damage, reason) = score(&game, crate::draft::catalog_card("v15_quick_draw").unwrap());
     assert_eq!(damage, 9940);
     assert!(reason.contains("-0.6%"));
+}
+
+#[test]
+fn imperial_brand_rewards_or_penalizes_only_the_target_after_owner_review() {
+    use crate::{match_review::ReviewStatus, settlement::settle_with_reviews};
+    use std::collections::BTreeMap;
+
+    let game = report();
+    let hand = |user_id, card_id: &str, target_user_id| LockedHand {
+        user_id, card_id: card_id.into(), automatic: false, target_user_id,
+        puuid_at_deal: None, card_json: None,
+    };
+    let holder = hand(1, "imperial_brand", Some(2));
+    let target = hand(2, "v14_tactic_no_items_eight", None);
+    let entrants = [&holder, &target].into_iter().zip(&game.players).map(|(hand, player)| Entrant {
+        player, nickname: format!("队友{}", hand.user_id), hand: Some(hand),
+        user_id: hand.user_id, previous_damage: None,
+    }).collect::<Vec<_>>();
+
+    let pending = settle(&game, &entrants).unwrap();
+    assert_eq!(pending.players[0].manual_review, Some(ReviewStatus::Pending));
+    assert_eq!(pending.players[1].manual_review, Some(ReviewStatus::Pending));
+    assert_eq!(pending.players[1].adjusted_damage, 10_000);
+
+    for (approved, status, expected) in [
+        (true, ReviewStatus::Approved, 12_600),
+        (false, ReviewStatus::Rejected, 11_040),
+    ] {
+        let settled = settle_with_reviews(&game, &entrants, &BTreeMap::from([(1, approved), (2, true)]), None).unwrap();
+        assert_eq!(settled.players[0].manual_review, Some(status));
+        assert_eq!(settled.players[0].adjusted_damage, 10_000);
+        assert_eq!(settled.players[1].manual_review, Some(ReviewStatus::Approved));
+        assert_eq!(settled.players[1].adjusted_damage, expected);
+    }
+
+    let solo = settle(&game, &entrants[..1]).unwrap();
+    assert_eq!(solo.players[0].manual_review, None);
 }
 
 #[test]
@@ -1451,15 +1488,88 @@ fn little_k_awards_top_kills_then_verified_time_without_changing_damage() {
     assert!(settle_little_k(&game).players[0].city_award.is_some());
 }
 
-#[test]
-fn dorm_city_draw_and_four_vs_one_use_post_hex_damage() {
-    use crate::{city::{City, CitySettings, draw}, matches::DAMAGE, settlement::settle_for_city};
-    let ten = CitySettings { enabled: true, probability: 10 };
-    let results: Vec<_> = (0..100).map(|roll| draw(roll, ten, ten, Some(5), 5)).collect();
-    assert_eq!(results.iter().filter(|city| **city == Some(City::LittleK)).count(), 10);
-    assert_eq!(results.iter().filter(|city| **city == Some(City::DormVsSoloReduced(5, 5))).count(), 10);
-    assert!((0..100).all(|roll| !matches!(draw(roll, ten, ten, None, 3), Some(City::DormVsSoloReduced(..)))));
+#[tokio::test]
+async fn city_draw_uses_configured_percentages_and_never_selects_two() {
+    use crate::city::{City, draw};
+    let dir = tempfile::tempdir().unwrap();
+    let store = crate::store::Store::open(&dir.path().join("cities.sqlite")).await.unwrap();
+    let mut results = Vec::new();
+    for roll in 0..100 {
+        results.push(draw(&store.0, roll, Some(5), 5).await.unwrap());
+        assert!(!matches!(draw(&store.0, roll, None, 3).await.unwrap(), Some(City::Isolated(..))));
+    }
+    for (city, percentage) in [(City::LittleK, 10), (City::Isolated(5, 5), 2), (City::Heartsteel, 10), (City::ChaosUncapped, 5)] {
+        assert_eq!(results.iter().filter(|drawn| **drawn == Some(city)).count(), percentage);
+    }
+    assert_eq!(results.iter().filter(|result| result.is_none()).count(), 73);
+    let chaos = crate::city::settings(&store.0, crate::city::CHAOS_ID).await.unwrap();
+    assert!(!chaos.damage_cap_enabled);
+    sqlx::query("UPDATE city_settings SET damage_cap_enabled=1 WHERE id='chaos'")
+        .execute(&store.0).await.unwrap();
+    assert_eq!(draw(&store.0, 0, Some(5), 5).await.unwrap(), Some(City::Chaos));
+}
 
+#[test]
+fn equipment_and_chaos_cities_use_verified_scoreboard_stats_after_hexes() {
+    use crate::{city::City, settlement::settle_for_city};
+    let mut game = report();
+    for (player, item) in game.players.iter_mut().zip([3084, 223084, 3157]) {
+        for slot in 0..6 {
+            player.stats.insert(format!("item{slot}"), if slot == 4 { item } else { 0 });
+        }
+    }
+    let results = |game: &MatchReport, city| {
+        let entrants: Vec<_> = game.players[..4].iter().map(|player| Entrant {
+            player, nickname: player.game_name.clone(), user_id: player.participant_id,
+            hand: None, previous_damage: None,
+        }).collect();
+        serde_json::to_value(settle_for_city(game, &entrants, Some(city)).unwrap()).unwrap()
+    };
+    let steel = results(&game, City::Heartsteel);
+    for index in 0..4 {
+        assert_eq!(steel["players"][index]["adjustedDamage"], if index < 2 { 11_000 } else { 10_000 });
+    }
+    assert_eq!(steel["players"][2]["cityAdjustment"]["equipped"], false);
+    assert!(steel["players"][3]["cityAdjustment"]["equipped"].is_null());
+
+    let chaos = results(&game, City::Chaos);
+    assert_eq!(chaos, results(&game, City::Chaos));
+    assert_ne!(chaos["players"][0]["cityAdjustment"], chaos["players"][1]["cityAdjustment"]);
+    for player in chaos["players"].as_array().unwrap() {
+        let detail = &player["cityAdjustment"];
+        assert_eq!(detail["kills"], 30); // Includes the ally outside the room.
+        assert_eq!(detail["deaths"], 30);
+        let percent = detail["percent"].as_i64().unwrap();
+        assert_eq!(player["adjustedDamage"], 10_000 + 100 * percent);
+    }
+    for player in &mut game.players[..5] {
+        player.stats.insert("kills".into(), 30);
+        player.stats.insert("deaths".into(), 0);
+    }
+    assert_eq!(results(&game, City::Chaos)["players"][0]["adjustedDamage"], 15_000);
+    assert!(results(&game, City::ChaosUncapped)["players"][0]["adjustedDamage"].as_i64().unwrap() > 15_000);
+    for player in &mut game.players[..5] {
+        player.stats.insert("kills".into(), 0);
+        player.stats.insert("deaths".into(), 101);
+    }
+    assert_eq!(results(&game, City::ChaosUncapped)["players"][0]["adjustedDamage"], 0);
+    game.players[4].stats.remove("kills");
+    assert!(results(&game, City::Chaos)["players"][0].get("cityAdjustment").is_none());
+
+    for (city, names) in [
+        (City::Heartsteel, &["开摆", "为朕而死，岂不应当？"][..]),
+        (City::ChaosUncapped, &["双生花", "刮刮乐", "榜首威压", "老师，我送的是电视机"][..]),
+    ] {
+        for name in names {
+            let card = CARDS.iter().find(|card| card.name == *name).unwrap_or_else(|| panic!("missing {name}"));
+            assert!(!city.allows_card(card), "{name}");
+        }
+    }
+}
+
+#[test]
+fn dorm_city_four_vs_one_uses_post_hex_damage() {
+    use crate::{city::City, matches::DAMAGE, settlement::settle_for_city};
     let mut game = report();
     for (player, damage) in game.players.iter_mut().zip([40_000, 30_000, 20_000, 10_000, 20_000]) {
         player.stats.insert(DAMAGE.into(), damage);
@@ -1472,14 +1582,20 @@ fn dorm_city_draw_and_four_vs_one_use_post_hex_damage() {
         player, nickname: player.game_name.clone(), hand: Some(hand), user_id: hand.user_id, previous_damage: None,
     }).collect();
     let baseline = settle(&game, &roster).unwrap();
+    let expected_team_average = (2 + baseline.players[..4].iter().map(|row| row.adjusted_damage).sum::<i64>()) / 4;
+    let current = settle_for_city(&game, &roster, Some(City::Isolated(5, 5))).unwrap();
+    assert!(current.players[..4].iter().all(|row| row.adjusted_damage == expected_team_average));
+    assert_eq!(current.players[4].adjusted_damage, (baseline.players[4].adjusted_damage * 125 + 50) / 100);
+    let current_four = settle_for_city(&game, &roster[..4], Some(City::Isolated(4, 4))).unwrap();
+    assert!(current_four.players[..3].iter().all(|row| row.adjusted_damage == 38_000));
+    assert_eq!(current_four.players[3].adjusted_damage, 20_700);
     let result = settle_for_city(&game, &roster, Some(City::DormVsSoloReduced(5, 5))).unwrap();
     assert!(baseline.players.iter().any(|row| row.original_damage != row.adjusted_damage));
-    let expected_dorm = (2 + baseline.players[..4].iter().map(|row| row.adjusted_damage).sum::<i64>()) / 4;
     let expected_solo = (baseline.players[4].adjusted_damage * 130 + 50) / 100;
-    assert!(result.players[..4].iter().all(|row| row.adjusted_damage == expected_dorm));
+    assert!(result.players[..4].iter().all(|row| row.adjusted_damage == expected_team_average));
     assert_eq!(result.players[4].adjusted_damage, expected_solo);
     let saved = serde_json::to_value(result).unwrap();
-    assert_eq!(saved["cityComparison"], json!({"soloParticipantId":5,"dormDamage":expected_dorm,"soloDamage":expected_solo,"soloBonusPercent":30}));
+    assert_eq!(saved["cityComparison"], json!({"soloParticipantId":5,"dormDamage":expected_team_average,"soloDamage":expected_solo,"soloBonusPercent":30}));
     let four = settle_for_city(&game, &roster[..4], Some(City::DormVsSoloReduced(4, 4))).unwrap();
     assert!(four.players[..3].iter().all(|row| row.adjusted_damage == 38_000));
     assert_eq!(four.players[3].adjusted_damage, 21_600);
@@ -1490,4 +1606,30 @@ fn dorm_city_draw_and_four_vs_one_use_post_hex_damage() {
     let partial = settle_for_city(&game, &roster[..4], Some(City::DormVsSolo(4, 5))).unwrap();
     assert!(partial.city_comparison.is_none());
     assert!(partial.players.iter().all(|row| row.pre_city_damage.is_none()));
+}
+
+#[test]
+fn rebel_hunt_uses_the_same_target_damage_for_each_challenger() {
+    let mut game = report();
+    for (player, damage) in game.players.iter_mut().zip([30_000, 20_000, 16_000, 20_000]) {
+        player.stats.insert(crate::matches::DAMAGE.into(), damage);
+    }
+    let hands: Vec<_> = (1..=3).map(|user_id| LockedHand {
+        user_id, card_id: crate::draft::REBEL_HUNT_ID.into(), automatic: false,
+        target_user_id: Some(4), puuid_at_deal: None, card_json: None,
+    }).collect();
+    let entrants: Vec<_> = game.players[..4].iter().enumerate().map(|(i, player)| Entrant {
+        player, nickname: player.game_name.clone(), hand: hands.get(i), user_id: player.participant_id,
+        previous_damage: None,
+    }).collect();
+    let rows = settle(&game, &entrants).unwrap().players;
+    assert!(rows[0].excluded_from_ranking);
+    assert_eq!(rows[0].post_game.as_ref().unwrap().reward_access, Some("restored"));
+    assert!(!rows[1].excluded_from_ranking);
+    assert_eq!(rows[1].adjusted_damage, 18_000);
+    assert_eq!(rows[2].adjusted_damage, 14_400);
+    assert_eq!(rows[3].adjusted_damage, 20_000);
+    let absent = settle(&game, &entrants[..3]).unwrap().players;
+    assert_eq!(absent[0].adjusted_damage, 30_000);
+    assert!(!absent[0].excluded_from_ranking);
 }

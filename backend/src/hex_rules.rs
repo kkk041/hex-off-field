@@ -129,7 +129,7 @@ fn fun_description(key: &str) -> Option<&'static str> {
 impl Rule {
     pub(crate) fn unique_key(&self) -> Option<&str> {
         match self {
-            Self::PostGame { variant } => Some(variant),
+            Self::PostGame { variant } if variant != "rebelHunt" => Some(variant),
             Self::Milestone { variant } if variant == "noItemsEight" => Some(variant),
             Self::Fun { variant } if matches!(variant.as_str(), "underdog" | "previousHalf") => {
                 Some(variant)
@@ -138,7 +138,7 @@ impl Rule {
         }
     }
     pub(crate) fn requires_target(&self) -> bool {
-        matches!(self, Self::PostGame { variant } if matches!(variant.as_str(), "duel" | "twin" | "hatred"))
+        matches!(self, Self::PostGame { variant } if matches!(variant.as_str(), "duel" | "twin" | "hatred" | "imperialBrand"))
     }
     pub(crate) fn requires_consent(&self) -> bool {
         matches!(self, Self::PostGame { variant } if variant == "twin")
@@ -327,6 +327,9 @@ impl Rule {
 
 pub(crate) fn normalize_card(card: &mut Card) -> bool {
     let Some(rule) = &card.rule else { return false };
+    if matches!(rule, Rule::PostGame { variant } if variant == "rebelHunt") && card.id != crate::draft::REBEL_HUNT_ID {
+        return false;
+    }
     if !rule.valid() || card.name.trim().is_empty() || card.name.chars().count() > 12 {
         return false;
     }

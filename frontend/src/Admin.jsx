@@ -118,7 +118,7 @@ function AdminPage({ currentUser, registrationRequiresInvite }) {
     setTab(value); setPage(0); setQuery(''); setSearch(''); setCategory('全部'); setFilterUser(null); setNotice(''); setEnableError(''); setGame(null); setAccount(null); setEditor(null); setAnalyticsUser('')
   }
   return <main id="main" className="frame admin-page">
-    <header className="admin-heading"><div><span className="admin-eyebrow">鹅毛登顶之战 / 管理中心 · {currentUser?.isSuperAdmin ? '超级管理员' : '授权管理员'}</span><h1>后台管理</h1><p>管理海克斯、好友账号与对局结算。{currentUser?.isSuperAdmin && '账号详情中可授予或撤销后台权限。'}</p></div><button className="button secondary" onClick={refresh}>刷新数据</button></header>
+    <header className="admin-heading"><div><span className="admin-eyebrow">HexOffField / 管理中心 · {currentUser?.isSuperAdmin ? '超级管理员' : '授权管理员'}</span><h1>后台管理</h1><p>管理海克斯、好友账号与对局结算。{currentUser?.isSuperAdmin && '账号详情中可授予或撤销后台权限。'}</p></div><button className="button secondary" onClick={refresh}>刷新数据</button></header>
     {counts && <div className="admin-metrics">{[['注册账号', counts.users], ['房间对局', counts.games], ['个人战绩', counts.history], ['启用海克斯', counts.cards], ['趣味占比', `${counts.cards ? Math.round(counts.fun / counts.cards * 100) : 0}%`]].map(([label, value]) => <div key={label}><span>{label}</span><strong>{typeof value === 'number' ? num(value) : value}</strong></div>)}</div>}
     <nav className="admin-tabs" aria-label="后台模块">{[['cards', '海克斯库'], ['cities', '城邦管理'], ['analytics', '选牌分析'], ['users', '账号管理'], ['games', '对局记录'], ['audit', '操作日志']].map(([value, label]) => <button type="button" className="button quiet" key={value} aria-pressed={tab === value} onClick={() => navigate(value)}>{label}</button>)}</nav>
     {notice && <p className="admin-notice" role="status">{notice}</p>}

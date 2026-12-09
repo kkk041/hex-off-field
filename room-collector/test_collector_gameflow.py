@@ -6,6 +6,26 @@ from room_results import RoomResults
 
 
 class GameflowTests(unittest.TestCase):
+    def test_party_is_refreshed_before_play_and_only_cached_across_queue_transition(self):
+        roster = collector.PartyRoster()
+        read = Mock(return_value=[{"puuid": "host"}, {"puuid": "guest"}])
+
+        def observe(phase):
+            flow = {"phase": phase}
+            roster.observe(flow, read, "host")
+            return flow.get("partyPuuids")
+
+        self.assertEqual(observe("Lobby"), ["guest", "host"])
+        read.side_effect = collector.CollectorError("not available")
+        self.assertIsNone(observe("ChampSelect"))
+        read.side_effect = None
+        read.return_value = [{"puuid": "host"}]
+        self.assertEqual(observe("ReadyCheck"), ["host"])
+        read.side_effect = collector.CollectorError("not available")
+        self.assertEqual(observe("ChampSelect"), ["host"])
+        self.assertIsNone(observe("InProgress"))
+        self.assertIsNone(observe("ChampSelect"))
+
     def test_game_identity_is_not_carried_into_the_next_lobby(self):
         session = {"phase": "InProgress", "gameData": {"gameId": 9114340644}}
         self.assertEqual(collector.gameflow_from_session(session), {"phase": "InProgress", "gameId": "9114340644"})
@@ -14,6 +34,22 @@ class GameflowTests(unittest.TestCase):
         for value in [None, {}, {"phase": None}]:
             self.assertIsNone(collector.gameflow_from_session(value))
         self.assertIsNone(collector.gameflow_from_session({"phase": "InProgress", "gameData": {"gameId": True}})["gameId"])
+
+    def test_heartbeat_reports_selection_identity_and_requeue_when_session_is_unavailable(self):
+        config = {"puuid": "host", "server": "http://127.0.0.1:5173", "token": "test-token"}
+        with patch("collector.probe_lcu", return_value=((1, "test"), {"puuid": "host"})), \
+                patch("collector.bind_once"), patch("collector.web_request") as web, \
+                patch("collector.lcu_request") as read:
+            read.side_effect = [{"phase": "ChampSelect"}, {"gameId": 12345}]
+            collector.monitor_once(None, config, None, Mock())
+            self.assertEqual(web.call_args.args[3]["gameflow"], {
+                "phase": "ChampSelect", "gameId": None, "champSelectId": "12345",
+            })
+            read.side_effect = [collector.CollectorError("unavailable", 404), "Matchmaking"]
+            collector.monitor_once(None, config, None, Mock())
+            self.assertEqual(web.call_args.args[3]["gameflow"], {
+                "phase": "Matchmaking", "gameId": None,
+            })
 
     def test_one_observation_drives_heartbeat_and_result_tracking(self):
         session = {"phase": "InProgress", "gameData": {"gameId": 12345}}

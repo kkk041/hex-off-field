@@ -906,5 +906,16 @@
       "kind": "milestone",
       "variant": "slap"
     }
+  },
+  {
+    "id": "imperial_brand",
+    "category": "协作",
+    "name": "为朕而死，岂不应当？",
+    "effect": "",
+    "detail": "",
+    "rule": {
+      "kind": "postGame",
+      "variant": "imperialBrand"
+    }
   }
 ]

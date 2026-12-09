@@ -1,11 +1,11 @@
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, SqliteConnection};
 
-use crate::store::{Store, StoreError, now};
+use crate::store::{CAPACITY, Store, StoreError, now};
 
 const HEARTBEAT_TIMEOUT_MS: i64 = 30_000;
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 pub enum GamePhase {
     None,
     Lobby,
@@ -24,21 +24,46 @@ pub enum GamePhase {
     Unknown,
 }
 
+impl GamePhase {
+    pub(crate) fn has_party(self) -> bool {
+        matches!(self, Self::Lobby | Self::Matchmaking | Self::ReadyCheck | Self::ChampSelect)
+    }
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Gameflow {
     pub phase: GamePhase,
     pub game_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub party_puuids: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub champ_select_id: Option<String>,
 }
 
 impl Gameflow {
     pub fn valid(&self) -> bool {
-        self.game_id.as_ref().is_none_or(|id| {
+        let valid_id = |id: &String| {
             !id.is_empty()
                 && id.len() <= 20
                 && !id.starts_with('0')
                 && id.bytes().all(|byte| byte.is_ascii_digit())
-        })
+        };
+        self.game_id.as_ref().is_none_or(valid_id)
+            && self.champ_select_id.as_ref().is_none_or(|id| {
+                matches!(self.phase, GamePhase::ChampSelect) && valid_id(id)
+            })
+            && self.party_puuids.as_ref().is_none_or(|members| {
+                self.phase.has_party()
+                    && !members.is_empty()
+                    && members.len() <= CAPACITY as usize
+                    && members.iter().enumerate().all(|(index, puuid)| {
+                        !puuid.is_empty()
+                            && puuid.len() <= 128
+                            && puuid.trim() == puuid
+                            && !members[..index].contains(puuid)
+                    })
+            })
     }
 
     pub async fn load(
@@ -56,10 +81,13 @@ impl Gameflow {
         .fetch_optional(connection)
         .await?;
         row.map(|(json, updated_at)| {
-            let gameflow = serde_json::from_str(&json)
+            let gameflow: Gameflow = serde_json::from_str(&json)
                 .map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
             Ok(ObservedGameflow {
-                gameflow,
+                phase: gameflow.phase,
+                game_id: gameflow.game_id,
+                party_puuids: gameflow.party_puuids,
+                champ_select_id: gameflow.champ_select_id,
                 updated_at,
             })
         })
@@ -70,9 +98,13 @@ impl Gameflow {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ObservedGameflow {
-    #[serde(flatten)]
-    gameflow: Gameflow,
+    pub(crate) phase: GamePhase,
+    game_id: Option<String>,
     updated_at: i64,
+    #[serde(skip)]
+    pub(crate) party_puuids: Option<Vec<String>>,
+    #[serde(skip)]
+    pub(crate) champ_select_id: Option<String>,
 }
 
 pub enum PairScope {
@@ -339,18 +371,27 @@ impl Store {
             .map(serde_json::to_string)
             .transpose()
             .map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
-        let auto_select = gameflow
-            .as_ref()
-            .is_some_and(|g| matches!(g.phase, GamePhase::ChampSelect));
         let mut tx = self.room_write().await?;
-        let updated = sqlx::query("UPDATE collectors SET heartbeat_at = ?, lcu_status = ?, gameflow = ?
-            WHERE token_hash = ? AND EXISTS (SELECT 1 FROM users u WHERE u.id = collectors.user_id AND u.puuid = collectors.puuid)")
-            .bind(now()).bind(status.as_str()).bind(json).bind(hash).execute(&mut *tx).await?;
-        if updated.rows_affected() == 0 {
+        let owner: Option<(i64, String)> = sqlx::query_as("UPDATE collectors SET heartbeat_at = ?, lcu_status = ?, gameflow = ?
+            WHERE token_hash = ? AND EXISTS (SELECT 1 FROM users u WHERE u.id = collectors.user_id AND u.puuid = collectors.puuid AND u.disabled=0)
+            RETURNING user_id, puuid")
+            .bind(now()).bind(status.as_str()).bind(json).bind(hash).fetch_optional(&mut *tx).await?;
+        let Some((user_id, puuid)) = owner else {
             return Err(StoreError::CollectorUnauthorized);
-        }
-        if auto_select {
-            crate::draft::auto_draft(&mut tx, hash).await?;
+        };
+        if let Some(flow) = &gameflow {
+            if matches!(
+                flow.phase,
+                GamePhase::GameStart | GamePhase::InProgress | GamePhase::InGame | GamePhase::Reconnect
+                    | GamePhase::WaitingForStats | GamePhase::PreEndOfGame | GamePhase::EndOfGame
+            ) {
+                crate::draft::mark_party_round_started(&mut tx, user_id).await?;
+            } else {
+                crate::draft::cancel_interrupted_draft(&mut tx, user_id, flow).await?;
+                if let Some(party) = flow.party_puuids.as_ref().filter(|party| party.contains(&puuid)) {
+                    crate::draft::sync_party_draft(&mut tx, user_id, flow, party).await?;
+                }
+            }
         }
         tx.commit().await?;
         Ok(())

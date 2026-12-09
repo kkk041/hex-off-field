@@ -7,7 +7,7 @@ use sqlx::{FromRow, SqliteConnection};
 use crate::{
     collector::collector_owner,
     draft::match_round,
-    history::{GameKey, PlayerCard, PublicPlayer},
+    history::{GameKey, MatchDetail, PlayerCard, PublicPlayer},
     match_review::{ReviewContext, ReviewRequest},
     settlement::{Entrant, settle_for_city, settle_with_reviews},
     store::{Store, StoreError, find_room, now},
@@ -121,6 +121,9 @@ pub struct ReportReceipt {
 #[derive(FromRow, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RoomGame {
+    room_code: String,
+    #[serde(skip)]
+    room_key: String,
     platform_id: String,
     game_id: String,
     room_team_id: i64,
@@ -148,6 +151,7 @@ pub struct RoomGameSummary {
     game_mode: String,
     champion_id: i64,
     win: Option<bool>,
+    room_code: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -155,6 +159,20 @@ pub(crate) struct RoomGamesPage {
     items: Vec<RoomGameSummary>,
     total: i64,
     page: i64,
+}
+
+#[derive(Serialize)]
+pub(crate) struct MatchHistoryPage {
+    #[serde(flatten)]
+    games: RoomGamesPage,
+    queues: Vec<HistoryQueue>,
+}
+
+#[derive(FromRow, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HistoryQueue {
+    queue_id: i64,
+    game_mode: String,
 }
 
 #[derive(FromRow)]
@@ -176,12 +194,57 @@ pub struct RoomGameDetail {
     players: Vec<PublicPlayer>,
     settlement: Option<Value>,
     can_review: bool,
+    room_members: Vec<PublicMatchMember>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PublicMatchMember {
+    nickname: String,
+    riot_id: String,
+    own: bool,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(crate) enum MatchHistoryDetail {
+    Room(Box<RoomGameDetail>),
+    Personal(MatchDetail),
 }
 
 const ROOM_GAMES: &str =
-    "SELECT g.platform_id, g.game_id, g.started_at, g.duration_seconds AS duration,
+    "SELECT r.room_code, r.room_key, g.platform_id, g.game_id, g.started_at, g.duration_seconds AS duration,
     g.queue_id, g.game_mode, g.winning_team_id, r.owner_player_team_id AS room_team_id, r.member_snapshot, r.hex_result
-    FROM room_match r JOIN match g USING (platform_id, game_id) WHERE r.room_key = ?";
+    FROM room_match r JOIN match g USING (platform_id, game_id)";
+
+// Match membership is based on the saved roster. Account changes or leaving a room
+// do not change access to games the user already played.
+const MATCH_HISTORY: &str = "
+    WITH room_games AS (
+        SELECT g.platform_id, g.game_id, g.started_at, g.duration_seconds AS duration,
+               g.queue_id, g.game_mode, p.champion_id, g.winning_team_id = p.team_id AS win,
+               r.owner_player_team_id AS room_team_id, r.room_code,
+               row_number() OVER (PARTITION BY g.platform_id, g.game_id
+                                  ORDER BY r.hex_result IS NOT NULL DESC, r.rowid DESC) AS choice
+        FROM room_match r JOIN match g USING (platform_id, game_id)
+        JOIN json_each(r.member_snapshot) m
+        JOIN match_player p ON p.platform_id=g.platform_id AND p.game_id=g.game_id
+                            AND p.puuid=json_extract(m.value,'$.puuid')
+        WHERE json_extract(m.value,'$.userId')=?1
+    ), games AS (
+        SELECT platform_id, game_id, started_at, duration, queue_id, game_mode,
+               champion_id, win, room_team_id, room_code
+        FROM room_games WHERE choice=1
+        UNION ALL
+        SELECT h.platform_id, h.game_id, h.started_at, json_extract(h.details,'$.duration'),
+               json_extract(h.details,'$.queueId'), json_extract(h.details,'$.gameMode'),
+               json_extract(p.value,'$.championId'), json_extract(p.value,'$.win'),
+               json_extract(p.value,'$.teamId'), NULL
+        FROM official_history h JOIN users u ON u.id=h.user_id AND u.puuid=h.puuid
+        JOIN json_each(h.details,'$.players') p
+        WHERE h.user_id=?1 AND json_extract(p.value,'$.puuid')=h.puuid
+          AND NOT EXISTS (SELECT 1 FROM room_games r WHERE r.platform_id=h.platform_id AND r.game_id=h.game_id)
+    )";
 
 const MY_ROOM_GAMES: &str = "FROM room_match r
     JOIN match g USING (platform_id, game_id)
@@ -409,7 +472,7 @@ impl Store {
         let items = sqlx::query_as(&format!(
             "SELECT g.platform_id, g.game_id, r.owner_player_team_id AS room_team_id,
                     g.started_at, g.duration_seconds AS duration, g.queue_id, g.game_mode,
-                    p.champion_id, g.winning_team_id = p.team_id AS win
+                    p.champion_id, g.winning_team_id = p.team_id AS win, r.room_code
              {MY_ROOM_GAMES} {ROOM_GAME_ORDER}, g.platform_id LIMIT ? OFFSET ?"
         ))
         .bind(&room.key)
@@ -419,6 +482,54 @@ impl Store {
         .fetch_all(&mut *tx)
         .await?;
         Ok(RoomGamesPage { items, total, page })
+    }
+
+    pub(crate) async fn match_history_page(
+        &self,
+        user_id: i64,
+        page: i64,
+        queue: Option<i64>,
+    ) -> Result<MatchHistoryPage, StoreError> {
+        let mut tx = self.0.begin().await?;
+        let total: i64 = sqlx::query_scalar(&format!(
+            "{MATCH_HISTORY} SELECT count(*) FROM games WHERE (?2 IS NULL OR queue_id=?2)"
+        )).bind(user_id).bind(queue).fetch_one(&mut *tx).await?;
+        let page_size = 10;
+        let page = page.clamp(1, ((total + page_size - 1) / page_size).max(1));
+        let items = sqlx::query_as(&format!(
+            "{MATCH_HISTORY} SELECT * FROM games WHERE (?2 IS NULL OR queue_id=?2)
+             ORDER BY CASE WHEN platform_id='SIMULATION' THEN started_at + duration * 1000
+                           ELSE started_at END DESC, game_id DESC, platform_id
+             LIMIT ?3 OFFSET ?4"
+        )).bind(user_id).bind(queue).bind(page_size).bind((page - 1) * page_size)
+          .fetch_all(&mut *tx).await?;
+        let queues = sqlx::query_as(&format!(
+            "{MATCH_HISTORY} SELECT queue_id, min(game_mode) AS game_mode
+             FROM games WHERE queue_id IS NOT NULL GROUP BY queue_id ORDER BY queue_id"
+        )).bind(user_id).fetch_all(&mut *tx).await?;
+        Ok(MatchHistoryPage { games: RoomGamesPage { items, total, page }, queues })
+    }
+
+    pub(crate) async fn match_history_detail(
+        &self,
+        user_id: i64,
+        platform: &str,
+        game_id: &str,
+    ) -> Result<Option<MatchHistoryDetail>, StoreError> {
+        let mut tx = self.0.begin().await?;
+        let game: Option<RoomGame> = sqlx::query_as(&format!(
+            "{ROOM_GAMES} WHERE r.platform_id=? AND r.game_id=? AND EXISTS (
+                SELECT 1 FROM json_each(r.member_snapshot) m WHERE json_extract(m.value,'$.userId')=?
+             ) ORDER BY r.hex_result IS NOT NULL DESC, r.rowid DESC LIMIT 1"
+        )).bind(platform).bind(game_id).bind(user_id).fetch_optional(&mut *tx).await?;
+        if let Some(game) = game {
+            let owner = find_room(&mut tx, user_id).await?
+                .is_some_and(|room| room.key == game.room_key && room.owner_id == user_id);
+            let detail = Self::load_room_game(&mut tx, game, user_id, owner).await?;
+            return Ok(Some(MatchHistoryDetail::Room(Box::new(detail))));
+        }
+        tx.commit().await?;
+        Ok(self.history_detail(user_id, platform, game_id).await?.map(MatchHistoryDetail::Personal))
     }
 
     pub async fn room_game(
@@ -432,7 +543,7 @@ impl Store {
             .await?
             .ok_or(StoreError::RoomMissing)?;
         let game: Option<RoomGame> = sqlx::query_as(&format!(
-            "{ROOM_GAMES} AND r.platform_id = ? AND r.game_id = ?"
+            "{ROOM_GAMES} WHERE r.room_key = ? AND r.platform_id = ? AND r.game_id = ?"
         ))
         .bind(&room.key)
         .bind(platform)
@@ -440,15 +551,24 @@ impl Store {
         .fetch_optional(&mut *tx)
         .await?;
         let Some(game) = game else { return Ok(None) };
+        Ok(Some(Self::load_room_game(&mut tx, game, user_id, room.owner_id == user_id).await?))
+    }
+
+    async fn load_room_game(
+        connection: &mut SqliteConnection,
+        game: RoomGame,
+        user_id: i64,
+        owner: bool,
+    ) -> Result<RoomGameDetail, StoreError> {
         let members: Vec<MemberSnapshot> = decode(&game.member_snapshot)?;
         let own = members.iter().find(|member| member.user_id == user_id);
         let rows: Vec<SavedPlayer> = sqlx::query_as(
             "SELECT participant_id, puuid, game_name, champion_id, team_id, stats_json
              FROM match_player WHERE platform_id = ? AND game_id = ? ORDER BY participant_id",
         )
-        .bind(platform)
-        .bind(game_id)
-        .fetch_all(&mut *tx)
+        .bind(&game.platform_id)
+        .bind(&game.game_id)
+        .fetch_all(connection)
         .await?;
         let players = rows
             .into_iter()
@@ -475,14 +595,20 @@ impl Store {
             });
         let mut settlement: Option<Value> = game.hex_result.as_deref().map(decode).transpose()?;
         let can_review = settlement.as_mut().and_then(Value::as_object_mut)
-            .and_then(|value| value.remove("reviewContext")).is_some() && room.owner_id == user_id;
-        Ok(Some(RoomGameDetail {
+            .and_then(|value| value.remove("reviewContext")).is_some() && owner;
+        let room_members = members.into_iter().map(|member| PublicMatchMember {
+            nickname: member.nickname,
+            riot_id: member.riot_id,
+            own: member.user_id == user_id,
+        }).collect();
+        Ok(RoomGameDetail {
             game,
             player,
             players,
             settlement,
             can_review,
-        }))
+            room_members,
+        })
     }
 
     pub(crate) async fn review_match(

@@ -1,8 +1,11 @@
+import { cityAdjustmentText } from './city-events.js'
 import { useState } from 'react'
-import { ChevronDown, ChevronUp, TrendingDown } from 'lucide-react'
+import { ChevronDown, ChevronUp } from 'lucide-react'
 import HexCardBadge from './HexCardBadge.jsx'
 import { isCityTie } from './city-events.js'
 import PostGameOutcome from './PostGameOutcome.jsx'
+import LowestDamageSeal from './LowestDamageSeal.jsx'
+import { appliesImperialBrand } from './card-constraints.js'
 import { compareSettlementResults, lowestSettlementIds, settlementDisplayOrder } from './scoreboard.js'
 import './settlement.css'
 
@@ -17,7 +20,7 @@ const reviewLabels = {
   ineligible: '挑战条件未满足',
 }
 
-function SettlementRow({ player, rank, game, lowest, tied, renderIcon, onReview, pendingReview }) {
+function SettlementRow({ player, rank, game, renderIcon, onReview, pendingReview }) {
   const [expanded, setExpanded] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -26,7 +29,7 @@ function SettlementRow({ player, rank, game, lowest, tied, renderIcon, onReview,
   const cityApplied = result.preCityDamage != null
   const cityComparison = game.settlement.cityComparison
   const isSolo = cityComparison?.soloParticipantId === result.participantId
-  const cityRole = isSolo ? '公狗' : '女生宿舍'
+  const cityRole = isSolo ? '孤立者' : '团队'
   const cardBadge = <HexCardBadge card={result.card} automatic={result.automatic} />
   const deltaLabel = cityApplied ? '海克斯与城邦净变化' : delta < 0 ? '海克斯净扣分' : '海克斯加成'
   const facts = calculationFacts(result, game)
@@ -41,16 +44,16 @@ function SettlementRow({ player, rank, game, lowest, tied, renderIcon, onReview,
       setSaving(false)
     }
   }
-  return <li className={`settlement-entry${player.own ? ' is-self' : ''}${lowest ? ' is-lowest' : ''}`}>
+  return <li className={`settlement-entry${player.own ? ' is-self' : ''}`}>
     <div className="settlement-entry-summary">
     <div className="settlement-entry-heading">
       {!pendingReview && !result.excludedFromRanking && <span className="settlement-position" aria-label={`本局第${rank}名`}>#{rank}</span>}
       {renderIcon(player)}
       <div className="settlement-person">
-        <strong>{result.nickname}{player.own && <small>我</small>}{lowest && <span className="settlement-lowest-label"><TrendingDown aria-hidden="true" />{tied ? '并列最低' : '最低'}</span>}</strong>
+        <strong>{result.nickname}{player.own && <small>我</small>}</strong>
         {cityApplied && cityComparison ? <div className="hex-city-pair">
           {cardBadge}
-          <span className="hex-city-role" data-solo={isSolo}>{isSolo ? `公狗 +${cityComparison.soloBonusPercent}%` : cityRole}</span>
+          <span className="hex-city-role" data-solo={isSolo}>{cityRole}{isSolo && ` +${cityComparison.soloBonusPercent}%`}</span>
         </div> : cardBadge}
       </div>
     </div>
@@ -66,7 +69,7 @@ function SettlementRow({ player, rank, game, lowest, tied, renderIcon, onReview,
     {!pendingReview && <PostGameOutcome outcome={result.postGame} excluded={result.excludedFromRanking} />}
     {result.manualReview && <div className="settlement-review">
       <div><strong>{reviewLabels[result.manualReview]}</strong>
-        {result.manualReview === 'ineligible' && <p>{result.reason}</p>}
+        {(result.manualReview === 'ineligible' || appliesImperialBrand(result.card)) && <p>{result.reason}</p>}
       </div>
       {game.canReview && result.manualReview === 'pending' && <div className="settlement-review-actions">
         <button type="button" className="button quiet" disabled={saving} onClick={() => submit(false)}>判定未达标</button>
@@ -75,20 +78,38 @@ function SettlementRow({ player, rank, game, lowest, tied, renderIcon, onReview,
       {error && <p className="error" role="alert">{error}</p>}
     </div>}
     {expanded && <section id={`calculation-${player.participantId}`} className="settlement-calculation" aria-label={`${result.nickname}的计算详情`}>
-      <p>{cityApplied ? `海克斯结算后 ${fmt(result.preCityDamage)}，计入「${cityRole}」的城邦规则后为 ${fmt(result.adjustedDamage)}。` : delta === 0 ? '本局海克斯净变化为0，具体过程见下方。' : '海克斯净变化包含个人牌效与好友互动。'}</p>
+      {result.cityAdjustment && <p>{cityAdjustmentText(result.cityAdjustment)}</p>}
+      <p>{cityApplied ? `海克斯结算后 ${fmt(result.preCityDamage)}，计入${cityComparison ? `「${cityRole}」的` : ''}城邦规则后为 ${fmt(result.adjustedDamage)}。` : delta === 0 ? '本局海克斯净变化为0，具体过程见下方。' : '海克斯净变化包含个人牌效与好友互动。'}</p>
       <p className="calculation-rule"><strong>{result.card?.name ?? '未选牌'}</strong>{result.card?.effect}</p>{result.card?.detail && <p>{result.card.detail}</p>}
       {!!facts.length && <dl>{facts.map(([label, value], i) => <div key={i}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
       {result.appliedCard && <p>本局实际抽中：{result.appliedCard.name} · {result.appliedCard.effect}</p>}
       <h4>个人牌效与最终结算</h4><p>{result.reason ?? '本局没有额外的个人计算说明。'}</p>
       {result.teamEffects?.length > 0 && <><h4>好友互动明细</h4><ul>{result.teamEffects.map((note, i) => <li key={i}>{note}</li>)}</ul></>}
-      <small>卡牌版本：{result.card?.id ?? '无'} · 结算规则版本：{game.settlement.version} · 原始数据与历史牌效均保留</small>
     </section>}
   </li>
 }
 
 export default function SettlementBoard({ game, players, renderIcon, onReview, pendingReview }) {
   const ordered = settlementDisplayOrder(players)
-  const lowest = isCityTie(game.settlement) ? new Set() : lowestSettlementIds(players.map(p => p.result))
+  const lowest = pendingReview || isCityTie(game.settlement)
+    ? new Set() : lowestSettlementIds(players.map(p => p.result))
+  const sealed = ordered.filter(player => lowest.has(player.participantId))
+  const remaining = ordered.filter(player => !lowest.has(player.participantId))
   const ranked = players.filter(player => !player.result.excludedFromRanking)
-  return <ol className="settlement-ranking" aria-label={pendingReview ? '房间成员暂算伤害' : '最低伤害优先、本人随后，其余按伤害排列的房间成员'}>{ordered.map(player => <SettlementRow key={player.participantId} player={player} rank={game.settlement.cityComparison ? (ranked.some(p => compareSettlementResults(p.result, player.result) < 0) ? 2 : 1) : 1 + ranked.filter(p => compareSettlementResults(p.result, player.result) < 0).length} game={game} lowest={!pendingReview && lowest.has(player.participantId)} tied={lowest.size > 1} renderIcon={renderIcon} onReview={onReview} pendingReview={pendingReview} />)}</ol>
+  function renderRow(player) {
+    const ahead = ranked.filter(other => compareSettlementResults(other.result, player.result) < 0)
+    const rank = game.settlement.cityComparison && ahead.length > 0 ? 2 : 1 + ahead.length
+    return <SettlementRow key={player.participantId} player={player} rank={rank}
+      game={game} renderIcon={renderIcon} onReview={onReview} pendingReview={pendingReview} />
+  }
+
+  return <ol className="settlement-ranking" aria-label={pendingReview ? '房间成员暂算伤害' : '房间成员结算伤害'}>
+    {sealed.length > 0 && <li className="settlement-seal-group" role="presentation">
+      <LowestDamageSeal count={sealed.length} />
+      <ol className="settlement-seal-members" aria-label={sealed.length > 1 ? '并列伤害最低的玩家' : '伤害最低的玩家'}>
+        {sealed.map(renderRow)}
+      </ol>
+    </li>}
+    {remaining.map(renderRow)}
+  </ol>
 }

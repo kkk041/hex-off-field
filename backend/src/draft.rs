@@ -4,12 +4,26 @@ use rand::seq::{IndexedRandom, SliceRandom};
 use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, SqliteConnection};
 
-use crate::{city::{self, City}, store::{Store, StoreError, find_room, now}};
+use crate::{
+    city::{self, City},
+    collector::{GamePhase, Gameflow},
+    store::{Store, StoreError, find_room, now},
+};
 
 const ROUND_MS: i64 = 60_000;
 const BINDING_RESPONSE_MS: i64 = 10_000;
 const BINDING_PICK_MS: i64 = 30_000;
 const SLOTS: usize = 3;
+pub(crate) const REBEL_HUNT_ID: &str = "rebel_hunt";
+pub(crate) static REBEL_HUNT: LazyLock<Card> = LazyLock::new(|| {
+    let mut card = Card {
+        id: REBEL_HUNT_ID.into(), category: "协作".into(), name: "讨伐反贼".into(),
+        effect: String::new(), detail: None,
+        rule: Some(crate::hex_rules::Rule::PostGame { variant: "rebelHunt".into() }),
+    };
+    assert!(crate::hex_rules::normalize_card(&mut card));
+    card
+});
 
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Card {
@@ -78,6 +92,7 @@ pub enum DraftError {
     CatalogSmall,
     UniqueTaken,
     GameStarted,
+    PartyUnavailable,
     InvitePending,
     InviteTooLate,
     InviteUnavailable,
@@ -95,6 +110,8 @@ impl From<DraftError> for StoreError {
 pub struct StartDraft {
     room_code: String,
     previous_round_id: Option<i64>,
+    #[serde(default)]
+    pub(crate) simulation: bool,
 }
 
 #[derive(Deserialize)]
@@ -134,10 +151,16 @@ struct Round {
     little_k: bool,
     city_solo_user_id: Option<i64>,
     reduced_city_bonus: bool,
+    isolated_city: bool,
+    shared_city: Option<String>,
+    chaos_cap_enabled: bool,
+    rebel_user_id: Option<i64>,
+    simulation: bool,
     deadline_at: i64,
     original_deadline_at: Option<i64>,
     participants: i64,
     locked: i64,
+    settled: bool,
 }
 
 #[derive(FromRow)]
@@ -192,10 +215,16 @@ pub struct DraftView {
     city_solo_user_id: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     city_solo_bonus_percent: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    city_damage_cap_percent: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rebel_user_id: Option<i64>,
+    simulation: bool,
     deadline_at: i64,
     server_now: i64,
     participants: i64,
     locked: i64,
+    settled: bool,
     options: Vec<OptionView>,
     selections: Vec<SelectionView>,
     dealt_user_ids: Vec<i64>,
@@ -209,6 +238,7 @@ pub(crate) fn catalog_card(id: &str) -> Result<&'static Card, sqlx::Error> {
         .iter()
         .chain(BALANCE_REVISIONS.iter().map(|r| &r.card))
         .chain(LEGACY_CARDS.iter())
+        .chain(std::iter::once(&*REBEL_HUNT))
         .find(|card| card.id == id)
         .ok_or_else(|| sqlx::Error::Protocol("Unknown hex card in saved hand".into()))
 }
@@ -268,10 +298,10 @@ pub(crate) async fn match_round(
     room_id: i64,
     started_at: i64,
 ) -> Result<Option<MatchedRound>, sqlx::Error> {
-    let round: Option<(i64, i64, bool, Option<i64>, bool)> = sqlx::query_as(
-        "SELECT id, deadline_at, little_k, city_solo_user_id, reduced_city_bonus FROM hex_rounds WHERE room_id = ? AND COALESCE(original_deadline_at, deadline_at) - 60000 <= ? ORDER BY id DESC LIMIT 1"
+    let round: Option<(i64, i64, bool, Option<i64>, bool, bool, Option<String>, bool, bool)> = sqlx::query_as(
+        "SELECT id, deadline_at, little_k, city_solo_user_id, reduced_city_bonus, isolated_city, shared_city, chaos_cap_enabled, cancelled FROM hex_rounds WHERE room_id = ? AND simulation=0 AND COALESCE(original_deadline_at, deadline_at) - 60000 <= ? ORDER BY id DESC LIMIT 1"
     ).bind(room_id).bind(started_at).fetch_optional(&mut *connection).await?;
-    let Some((round_id, deadline_at, little_k, solo, reduced)) = round else {
+    let Some((round_id, deadline_at, little_k, solo, reduced, isolated, shared, chaos_cap_enabled, false)) = round else {
         return Ok(None);
     };
     // LCU's match timestamp can precede the end of the visible selection timer.
@@ -286,7 +316,7 @@ pub(crate) async fn match_round(
         return Ok(None);
     }
     let hands = locked_hands(connection, round_id).await?;
-    let city = City::for_round(little_k, solo, hands.len() as i64, reduced);
+    let city = City::for_round(little_k, solo, hands.len() as i64, reduced, isolated, shared.as_deref(), chaos_cap_enabled);
     Ok(Some(MatchedRound { id: round_id, hands, city }))
 }
 
@@ -327,10 +357,11 @@ async fn latest_round(
     room_id: i64,
 ) -> Result<Option<Round>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT r.id, r.deadline_at, r.little_k, r.city_solo_user_id, r.original_deadline_at, r.reduced_city_bonus,
+        "SELECT r.id, r.deadline_at, r.little_k, r.city_solo_user_id, r.original_deadline_at, r.reduced_city_bonus, r.isolated_city, r.shared_city, r.chaos_cap_enabled, r.rebel_user_id, r.simulation,
             (SELECT COUNT(*) FROM hex_hands WHERE round_id = r.id) AS participants,
-            (SELECT COUNT(*) FROM hex_hands WHERE round_id = r.id AND (selected_slot IS NOT NULL OR binding_card_id IS NOT NULL)) AS locked
-         FROM hex_rounds r WHERE r.room_id = ? ORDER BY r.id DESC LIMIT 1"
+            (SELECT COUNT(*) FROM hex_hands WHERE round_id = r.id AND (selected_slot IS NOT NULL OR binding_card_id IS NOT NULL)) AS locked,
+            EXISTS(SELECT 1 FROM room_match WHERE hex_round_id = r.id) AS settled
+         FROM hex_rounds r WHERE r.id = (SELECT max(id) FROM hex_rounds WHERE room_id = ?) AND r.cancelled = 0"
     ).bind(room_id).fetch_optional(connection).await
 }
 
@@ -348,7 +379,7 @@ pub(crate) async fn simulation_hands(
     if round.locked != round.participants {
         return Err(DraftError::Active.into());
     }
-    Ok((locked_hands(connection, round_id).await?, City::for_round(round.little_k, round.city_solo_user_id, round.participants, round.reduced_city_bonus)))
+    Ok((locked_hands(connection, round_id).await?, City::for_round(round.little_k, round.city_solo_user_id, round.participants, round.reduced_city_bonus, round.isolated_city, round.shared_city.as_deref(), round.chaos_cap_enabled)))
 }
 
 async fn load_hand(
@@ -473,16 +504,20 @@ impl DraftView {
         } else {
             None
         };
-        let city = City::for_round(round.little_k, round.city_solo_user_id, round.participants, round.reduced_city_bonus);
+        let city = City::for_round(round.little_k, round.city_solo_user_id, round.participants, round.reduced_city_bonus, round.isolated_city, round.shared_city.as_deref(), round.chaos_cap_enabled);
         Ok(Some(Self {
             id: round.id,
             city: city.map(City::id),
             city_solo_user_id: city.and_then(City::solo_user_id),
             city_solo_bonus_percent: city.and_then(City::solo_bonus_percent),
+            city_damage_cap_percent: city.and_then(City::damage_cap_percent),
+            rebel_user_id: round.rebel_user_id,
+            simulation: round.simulation,
             deadline_at: round.deadline_at,
             server_now,
             participants: round.participants,
             locked: round.locked,
+            settled: round.settled,
             options,
             selections,
             dealt_user_ids,
@@ -493,24 +528,71 @@ impl DraftView {
     }
 }
 
-async fn deal_round(connection: &mut SqliteConnection, room_id: i64) -> Result<(), StoreError> {
-    let mut members: Vec<i64> = sqlx::query_scalar("SELECT user_id FROM members WHERE room_id = ?")
+async fn draft_members(
+    connection: &mut SqliteConnection,
+    room_id: i64,
+    party: Option<&[String]>,
+) -> Result<Vec<i64>, sqlx::Error> {
+    let party = party.map(|party| serde_json::to_string(party).expect("serializable roster"));
+    sqlx::query_scalar(
+        "SELECT u.id FROM members m JOIN users u ON u.id=m.user_id
+         WHERE m.room_id=? AND u.disabled=0
+         AND (? IS NULL OR u.puuid IN (SELECT value FROM json_each(?))) ORDER BY u.id",
+    )
         .bind(room_id)
-        .fetch_all(&mut *connection)
-        .await?;
-    // Reopening an unused draft keeps its city. A new game gets a new roll.
-    let previous: Option<(i64, bool, Option<i64>, bool)> = sqlx::query_as(
-        "SELECT r.id, r.little_k, r.city_solo_user_id, r.reduced_city_bonus FROM hex_rounds r WHERE r.room_id=?
+        .bind(&party)
+        .bind(&party)
+        .fetch_all(connection)
+        .await
+}
+
+async fn previous_rebel(connection: &mut SqliteConnection, room_id: i64) -> Result<Option<i64>, sqlx::Error> {
+    sqlx::query_scalar(
+        "WITH previous AS (
+            SELECT rm.hex_round_id, rm.hex_result, rm.member_snapshot, rm.platform_id, rm.game_id
+            FROM rooms room JOIN room_match rm ON rm.room_key=room.room_key
+            JOIN match g USING (platform_id, game_id)
+            WHERE room.id=? AND rm.platform_id<>'SIMULATION'
+            ORDER BY g.started_at + g.duration_seconds * 1000 DESC, rm.rowid DESC LIMIT 1
+        )
+        SELECT h.target_user_id FROM previous p
+        JOIN json_each(p.hex_result, '$.players') result
+        JOIN match_player mp ON mp.platform_id=p.platform_id AND mp.game_id=p.game_id
+            AND mp.participant_id=json_extract(result.value, '$.participantId')
+        JOIN json_each(p.member_snapshot) member ON json_extract(member.value, '$.puuid')=mp.puuid
+        JOIN hex_hands h ON h.round_id=p.hex_round_id AND h.user_id=json_extract(member.value, '$.userId')
+        WHERE json_extract(result.value, '$.card.rule.variant')='imperialBrand'
+            AND json_extract(result.value, '$.manualReview')='rejected'
+            AND h.target_user_id IS NOT NULL
+        LIMIT 1",
+    ).bind(room_id).fetch_optional(connection).await
+}
+
+pub(crate) async fn deal_round(
+    connection: &mut SqliteConnection,
+    room_id: i64,
+    mut members: Vec<i64>,
+    replace_round: Option<i64>,
+    simulation: bool,
+) -> Result<i64, StoreError> {
+    // Reopening keeps the city draw and uses the current rules for the new hand.
+    let previous: Option<(i64, bool, Option<i64>, Option<String>, bool)> = sqlx::query_as(
+        "SELECT r.id, r.little_k, r.city_solo_user_id, r.shared_city, r.chaos_cap_enabled FROM hex_rounds r WHERE r.room_id=?
           AND r.id=(SELECT max(id) FROM hex_rounds WHERE room_id=r.room_id)
-          AND NOT EXISTS(SELECT 1 FROM room_match WHERE hex_round_id=r.id)",
-    ).bind(room_id).fetch_optional(&mut *connection).await?;
+          AND r.simulation=? AND r.party_started=0 AND r.cancelled=0 AND NOT EXISTS(SELECT 1 FROM room_match WHERE hex_round_id=r.id)",
+    ).bind(room_id).bind(simulation).fetch_optional(&mut *connection).await?;
     let participants = members.len() as i64;
     let solo = if participants >= 4 { members.choose(&mut rand::rng()).copied() } else { None };
     // Consume the test draw in the same transaction that creates an eligible draft.
     let forced = solo.is_some() && consume_test_draw(connection, room_id).await?;
+    let rebel = if !simulation && members.len() >= 2 {
+        previous_rebel(connection, room_id).await?.filter(|target| members.contains(target))
+    } else {
+        None
+    };
     let city = if forced {
-        solo.map(|id| City::DormVsSoloReduced(id, participants))
-    } else if let Some((previous_id, little_k, solo, reduced)) = previous {
+        solo.map(|id| City::Isolated(id, participants))
+    } else if let Some((previous_id, little_k, solo, shared, chaos_cap_enabled)) = previous {
         let solo = if solo.is_some() {
             let previous_members: Vec<i64> = sqlx::query_scalar("SELECT user_id FROM hex_hands WHERE round_id=? ORDER BY user_id")
                 .bind(previous_id).fetch_all(&mut *connection).await?;
@@ -519,20 +601,24 @@ async fn deal_round(connection: &mut SqliteConnection, room_id: i64) -> Result<(
         } else {
             None
         };
-        City::for_round(little_k, solo, participants, reduced)
+        City::for_round(little_k, solo, participants, false, true, shared.as_deref(), chaos_cap_enabled)
     } else {
-        let little_k = city::settings(&mut *connection, city::LITTLE_K_ID).await?;
-        let dorm = city::settings(&mut *connection, city::DORM_VS_SOLO_ID).await?;
-        city::draw(rand::random_range(0..100), little_k, dorm, solo, participants)
+        city::draw(&mut *connection, rand::random_range(0..100), solo, participants).await?
     };
+    // These two cities replace individual rankings. Give the guaranteed rematch priority.
+    let city = city.filter(|city| rebel.is_none() || !matches!(city, City::LittleK | City::Isolated(..)));
     let round_id: i64 = sqlx::query_scalar(
-        "INSERT INTO hex_rounds (room_id, deadline_at, little_k, city_solo_user_id, reduced_city_bonus) VALUES (?, ?, ?, ?, ?) RETURNING id",
+        "INSERT INTO hex_rounds (room_id, deadline_at, little_k, city_solo_user_id, isolated_city, shared_city, chaos_cap_enabled, rebel_user_id, simulation) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
     )
     .bind(room_id)
     .bind(now() + ROUND_MS)
     .bind(city == Some(City::LittleK))
     .bind(city.and_then(City::solo_user_id))
-    .bind(matches!(city, Some(City::DormVsSoloReduced(..))))
+    .bind(matches!(city, Some(City::Isolated(..))))
+    .bind(city.and_then(City::shared_id))
+    .bind(city.and_then(City::damage_cap_percent).is_some())
+    .bind(rebel)
+    .bind(simulation)
     .fetch_one(&mut *connection)
     .await?;
     let bodies: Vec<String> = sqlx::query_scalar(
@@ -540,15 +626,58 @@ async fn deal_round(connection: &mut SqliteConnection, room_id: i64) -> Result<(
     )
     .fetch_all(&mut *connection)
     .await?;
-    let pool: Vec<Card> = bodies
+    let mut pool: Vec<Card> = bodies
         .iter()
         .map(|body| serde_json::from_str(body).map_err(|e| sqlx::Error::Decode(Box::new(e))))
         .collect::<Result<_, _>>()?;
+    if let Some(city) = city {
+        pool.retain(|card| city.allows_card(card));
+    }
     if pool.iter().filter(|c| c.unique_key().is_none()).count() < 2 * SLOTS {
         return Err(DraftError::CatalogSmall.into());
     }
     let multiplayer = members.len() >= 2;
     let mut reserved = std::collections::HashSet::new();
+    if let Some(previous_round) = replace_round {
+        let previous_hands: Vec<(i64, String, Option<i64>, Option<String>)> = sqlx::query_as(
+            "SELECT user_id,cards,target_user_id,binding_card_id FROM hex_hands WHERE round_id=?",
+        ).bind(previous_round).fetch_all(&mut *connection).await?;
+        let mut retained = Vec::new();
+        for (member, cards, target, bound) in previous_hands {
+            if !members.contains(&member) || target.is_some_and(|target| !members.contains(&target)) {
+                continue;
+            }
+            // Keep existing offers and locks, including unique cards in refresh slots.
+            let ids: [String; 2 * SLOTS] = serde_json::from_str(&cards)
+                .map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
+            if (ids[0] == REBEL_HUNT_ID) != rebel.is_some()
+                || ids[0] == REBEL_HUNT_ID && rebel.is_some_and(|rebel| target.is_some_and(|target| target != rebel))
+            {
+                continue;
+            }
+            let mut previous_cards = Vec::new();
+            for id in ids.iter().chain(bound.iter()) {
+                previous_cards.push(saved_card(connection, id).await?);
+            }
+            if city.is_some_and(|city| previous_cards.iter().any(|card| !city.allows_card(card))) {
+                continue;
+            }
+            reserved.extend(previous_cards.iter().filter_map(Card::unique_key).map(str::to_owned));
+            sqlx::query("UPDATE hex_hands SET round_id=? WHERE round_id=? AND user_id=?")
+                .bind(round_id).bind(previous_round).bind(member).execute(&mut *connection).await?;
+            sqlx::query("UPDATE hex_pick_events SET round_id=? WHERE round_id=? AND user_id=?")
+                .bind(round_id).bind(previous_round).bind(member).execute(&mut *connection).await?;
+            retained.push(member);
+        }
+        sqlx::query("UPDATE hex_binding_invites SET round_id=? WHERE round_id=?
+                     AND sender_id IN (SELECT user_id FROM hex_hands WHERE round_id=?)
+                     AND target_id IN (SELECT user_id FROM hex_hands WHERE round_id=?)")
+            .bind(round_id).bind(previous_round).bind(round_id).bind(round_id)
+            .execute(&mut *connection).await?;
+        members.retain(|member| !retained.contains(member));
+        sqlx::query("DELETE FROM hex_rounds WHERE id=?")
+            .bind(previous_round).execute(&mut *connection).await?;
+    }
     members.shuffle(&mut rand::rng());
     for member in members {
         // The last three cards are reserved replacements, one for each visible slot.
@@ -565,13 +694,16 @@ async fn deal_round(connection: &mut SqliteConnection, room_id: i64) -> Result<(
             .collect();
         card_pool.shuffle(&mut rand::rng());
         let mut dealt = Vec::new();
+        if rebel.is_some() {
+            dealt.push(REBEL_HUNT_ID);
+        }
         for card in card_pool {
             if let Some(key) = card.unique_key() {
                 if !reserved.insert(key.to_owned()) {
                     continue;
                 }
             }
-            dealt.push(&card.id);
+            dealt.push(card.id.as_str());
             if dealt.len() == 2 * SLOTS {
                 break;
             }
@@ -588,7 +720,7 @@ async fn deal_round(connection: &mut SqliteConnection, room_id: i64) -> Result<(
         .execute(&mut *connection)
         .await?;
     }
-    Ok(())
+    Ok(round_id)
 }
 
 async fn consume_test_draw(connection: &mut SqliteConnection, room_id: i64) -> Result<bool, sqlx::Error> {
@@ -599,47 +731,98 @@ async fn consume_test_draw(connection: &mut SqliteConnection, room_id: i64) -> R
     Ok(result.rows_affected() != 0)
 }
 
-// Reuse a prepared, unused hand. A queued test can attach to an eligible prepared round.
-// If its roster predates the fourth player joining, deal to the current roster at champ select.
-pub(crate) async fn auto_draft(
+pub(crate) async fn mark_party_round_started(
     connection: &mut SqliteConnection,
-    hash: &str,
+    owner_id: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE hex_rounds SET party_started=1 WHERE party_started=0 AND cancelled=0
+                 AND id=(SELECT max(h.id) FROM hex_rounds h JOIN rooms r ON r.id=h.room_id WHERE r.owner_id=?)")
+        .bind(owner_id).execute(connection).await?;
+    Ok(())
+}
+
+pub(crate) async fn cancel_interrupted_draft(
+    connection: &mut SqliteConnection,
+    owner_id: i64,
+    flow: &Gameflow,
+) -> Result<(), sqlx::Error> {
+    let returned_to_queue = matches!(
+        flow.phase,
+        GamePhase::None | GamePhase::Lobby | GamePhase::Matchmaking | GamePhase::ReadyCheck
+    );
+    if !returned_to_queue && flow.champ_select_id.is_none() {
+        return Ok(());
+    }
+    let cancelled: Option<i64> = sqlx::query_scalar(
+        "UPDATE hex_rounds SET cancelled=1
+         WHERE id=(SELECT max(h.id) FROM hex_rounds h JOIN rooms r ON r.id=h.room_id WHERE r.owner_id=?)
+           AND party_confirmed=1 AND party_started=0 AND cancelled=0
+           AND NOT EXISTS(SELECT 1 FROM room_match WHERE hex_round_id=hex_rounds.id)
+           AND (? OR champ_select_id <> ?) RETURNING id",
+    )
+    .bind(owner_id)
+    .bind(returned_to_queue)
+    .bind(&flow.champ_select_id)
+    .fetch_optional(&mut *connection)
+    .await?;
+    if let Some(round_id) = cancelled {
+        sqlx::query("DELETE FROM hex_pick_events WHERE round_id=?")
+            .bind(round_id).execute(connection).await?;
+    }
+    Ok(())
+}
+
+pub(crate) async fn sync_party_draft(
+    connection: &mut SqliteConnection,
+    owner_id: i64,
+    flow: &Gameflow,
+    party: &[String],
 ) -> Result<(), StoreError> {
-    let room_id:Option<i64>=sqlx::query_scalar("SELECT r.id FROM rooms r JOIN collectors c ON c.user_id=r.owner_id JOIN users u ON u.id=c.user_id AND u.puuid=c.puuid WHERE c.token_hash=? AND c.lcu_status='ready' AND u.disabled=0").bind(hash).fetch_optional(&mut *connection).await?;
+    let room_id: Option<i64> = sqlx::query_scalar("SELECT id FROM rooms WHERE owner_id=?")
+        .bind(owner_id).fetch_optional(&mut *connection).await?;
     let Some(room_id) = room_id else {
         return Ok(());
     };
-    if let Some(round) = latest_round(connection, room_id).await? {
-        let consumed: bool =
-            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM room_match WHERE hex_round_id=?)")
-                .bind(round.id)
-                .fetch_one(&mut *connection)
-                .await?;
-        if !consumed {
-            let test_pending: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM city_test_draws WHERE room_id=?)",
-            ).bind(room_id).fetch_one(&mut *connection).await?;
-            if !test_pending {
-                return Ok(());
-            }
-            let members: Vec<i64> = sqlx::query_scalar("SELECT user_id FROM members WHERE room_id=? ORDER BY user_id")
-                .bind(room_id).fetch_all(&mut *connection).await?;
-            if members.len() < 4 {
-                return Ok(());
-            }
-            let dealt: Vec<i64> = sqlx::query_scalar("SELECT user_id FROM hex_hands WHERE round_id=? ORDER BY user_id")
-                .bind(round.id).fetch_all(&mut *connection).await?;
-            if members == dealt {
-                let solo = members[rand::random_range(0..members.len())];
-                if consume_test_draw(connection, room_id).await? {
-                    sqlx::query("UPDATE hex_rounds SET little_k=0, city_solo_user_id=?, reduced_city_bonus=1 WHERE id=?")
-                        .bind(solo).bind(round.id).execute(&mut *connection).await?;
-                }
-                return Ok(());
-            }
-        }
+    let selecting = matches!(flow.phase, GamePhase::ChampSelect);
+    let unused: Option<(i64, Option<String>)> = sqlx::query_as(
+        "SELECT r.id,r.champ_select_id FROM hex_rounds r
+         WHERE r.id=(SELECT max(id) FROM hex_rounds WHERE room_id=?)
+         AND r.simulation=0 AND r.party_started=0 AND r.cancelled=0 AND (? OR r.party_confirmed=0)
+         AND NOT EXISTS(SELECT 1 FROM room_match WHERE hex_round_id=r.id)",
+    ).bind(room_id).bind(selecting).fetch_optional(&mut *connection).await?;
+    // After champion select, a round can still be waiting for its result to arrive.
+    if !selecting && unused.is_none() {
+        return Ok(());
     }
-    deal_round(connection, room_id).await
+    let members = draft_members(connection, room_id, Some(party)).await?;
+    if !members.contains(&owner_id) {
+        return Ok(());
+    }
+
+    let attempt = flow.champ_select_id.as_deref().or_else(|| {
+        unused.as_ref().and_then(|(_, previous)| previous.as_deref())
+    });
+    let round_id = if let Some((old_round_id, _)) = &unused {
+        let old_round_id = *old_round_id;
+        let dealt: Vec<i64> = sqlx::query_scalar("SELECT user_id FROM hex_hands WHERE round_id=? ORDER BY user_id")
+            .bind(old_round_id).fetch_all(&mut *connection).await?;
+        let test_draw_pending = selecting && members.len() >= 4 && sqlx::query_scalar::<_, bool>(
+            "SELECT EXISTS(SELECT 1 FROM city_test_draws WHERE room_id=?)",
+        ).bind(room_id).fetch_one(&mut *connection).await?;
+        if members == dealt && !test_draw_pending {
+            old_round_id
+        } else {
+            deal_round(connection, room_id, members, Some(old_round_id), false).await?
+        }
+    } else {
+        deal_round(connection, room_id, members, None, false).await?
+    };
+    if selecting {
+        sqlx::query("UPDATE hex_rounds SET party_confirmed=1, champ_select_id=? WHERE id=?
+                     AND (party_confirmed=0 OR champ_select_id IS NOT ?)")
+            .bind(attempt).bind(round_id).bind(attempt).execute(connection).await?;
+    }
+    Ok(())
 }
 
 impl Store {
@@ -664,7 +847,23 @@ impl Store {
             }
         }
 
-        deal_round(&mut tx, room.id).await?;
+        check_target_timing(&mut tx, user_id).await?;
+        let observed = Gameflow::load(&mut tx, user_id).await?;
+        let party = if request.simulation {
+            None
+        } else {
+            Some(observed.as_ref().and_then(|flow| flow.party_puuids.as_deref())
+                .ok_or(DraftError::PartyUnavailable)?)
+        };
+        let members = draft_members(&mut tx, room.id, party).await?;
+        if !members.contains(&user_id) {
+            return Err(DraftError::PartyUnavailable.into());
+        }
+        let round_id = deal_round(&mut tx, room.id, members, None, request.simulation).await?;
+        if let Some(flow) = observed.filter(|flow| !request.simulation && matches!(flow.phase, GamePhase::ChampSelect)) {
+            sqlx::query("UPDATE hex_rounds SET party_confirmed=1, champ_select_id=? WHERE id=?")
+                .bind(flow.champ_select_id).bind(round_id).execute(&mut *tx).await?;
+        }
         tx.commit().await?;
         Ok(())
     }
@@ -706,6 +905,17 @@ impl Store {
         }
         if pick {
             let card = saved_card(&mut tx, &card_id).await?;
+            let is_rebel_hunt = card_id == REBEL_HUNT_ID;
+            let target_user_id = if is_rebel_hunt {
+                let rebel = round.rebel_user_id.filter(|id| *id != user_id)
+                    .ok_or(DraftError::InvalidTarget)?;
+                if target_user_id.is_some_and(|id| id != rebel) {
+                    return Err(DraftError::InvalidTarget.into());
+                }
+                Some(rebel)
+            } else {
+                target_user_id
+            };
             if card.requires_target() {
                 check_target_timing(&mut tx, room.owner_id).await?;
             }
@@ -726,7 +936,7 @@ impl Store {
                 ).bind(round_id).bind(target).bind(room.id).fetch_one(&mut *tx).await?;
                 if user_id == target
                     || !valid
-                    || !(card.requires_target()
+                    || !(is_rebel_hunt || card.requires_target()
                         || matches!(card_id.as_str(), "fun_002" | "fun_003"))
                 {
                     return Err(DraftError::InvalidTarget.into());
@@ -864,14 +1074,14 @@ pub(crate) async fn settle_expired(store: &Store) -> Result<(), sqlx::Error> {
     let deadline = now();
     let pending: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM hex_hands h JOIN hex_rounds r ON r.id = h.round_id
-         WHERE h.selected_slot IS NULL AND h.binding_card_id IS NULL AND r.deadline_at <= ?)",
+         WHERE r.cancelled=0 AND h.selected_slot IS NULL AND h.binding_card_id IS NULL AND r.deadline_at <= ?)",
     )
     .bind(deadline)
     .fetch_one(&store.0)
     .await?;
     if pending {
         let mut tx = store.room_write().await?;
-        let expired: Vec<(i64,i64,String,i64,i64)> = sqlx::query_as("SELECT h.round_id,h.user_id,h.cards,h.refreshed,r.deadline_at FROM hex_hands h JOIN hex_rounds r ON r.id=h.round_id WHERE h.selected_slot IS NULL AND h.binding_card_id IS NULL AND r.deadline_at<=? ORDER BY h.round_id,h.user_id")
+        let expired: Vec<(i64,i64,String,i64,i64)> = sqlx::query_as("SELECT h.round_id,h.user_id,h.cards,h.refreshed,r.deadline_at FROM hex_hands h JOIN hex_rounds r ON r.id=h.round_id WHERE r.cancelled=0 AND h.selected_slot IS NULL AND h.binding_card_id IS NULL AND r.deadline_at<=? ORDER BY h.round_id,h.user_id")
             .bind(deadline).fetch_all(&mut *tx).await?;
         for (round_id, user_id, cards, refreshed, locked_at) in expired {
             let hand = Hand {
@@ -890,7 +1100,7 @@ pub(crate) async fn settle_expired(store: &Store) -> Result<(), sqlx::Error> {
             let mut slots = Vec::new();
             for slot in 0..SLOTS {
                 let card = saved_card(&mut tx, &ids[hand.index(slot)]).await?;
-                if !card.requires_target()
+                if card.id != REBEL_HUNT_ID && !card.requires_target()
                     && card.unique_key().is_none_or(|key| !used.contains(key))
                 {
                     slots.push(slot);
@@ -914,6 +1124,59 @@ mod unique_tests {
     use std::collections::HashMap;
 
     #[tokio::test]
+    async fn rebel_hunt_uses_only_the_latest_real_result_and_the_live_roster() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("rebel.sqlite")).await.unwrap();
+        let owner = store.register("rebel_owner", "Host", "test").await.unwrap().id;
+        let rebel = store.register("rebel_target", "Target", "test").await.unwrap().id;
+        store.create_room(owner).await.unwrap();
+        let (room_id, code): (i64, String) = sqlx::query_as("SELECT id,code FROM rooms WHERE owner_id=?")
+            .bind(owner).fetch_one(&store.0).await.unwrap();
+        store.join_room(rebel, &code).await.unwrap();
+        let mut tx = store.room_write().await.unwrap();
+        sqlx::query("UPDATE city_settings SET enabled=0").execute(&mut *tx).await.unwrap();
+        let source = deal_round(&mut tx, room_id, vec![owner, rebel], None, false).await.unwrap();
+        sqlx::query("UPDATE hex_hands SET target_user_id=? WHERE user_id=? AND round_id=?")
+            .bind(rebel).bind(owner).bind(source).execute(&mut *tx).await.unwrap();
+        sqlx::query("INSERT INTO match VALUES('HN1','1',1,900,'ARAM',12,450,100),('SIMULATION','2',2,900,'ARAM',12,450,100),('HN1','3',3,900,'ARAM',12,450,100)")
+            .execute(&mut *tx).await.unwrap();
+        sqlx::query("INSERT INTO match_player VALUES('HN1','1','host',1,'Host',22,100,10000,'{}')")
+            .execute(&mut *tx).await.unwrap();
+        let pending = json!({"players":[{"participantId":1,"card":{"rule":{"variant":"imperialBrand"}},"manualReview":"pending"}]});
+        let snapshot = json!([{"userId":owner,"puuid":"host"}]);
+        sqlx::query("INSERT INTO room_match(room_key,room_code,platform_id,game_id,owner_player_team_id,member_snapshot,hex_round_id,hex_result) SELECT room_key,code,'HN1','1',100,?,?,? FROM rooms WHERE id=?")
+            .bind(snapshot.to_string()).bind(source).bind(pending.to_string()).bind(room_id).execute(&mut *tx).await.unwrap();
+        assert_eq!(previous_rebel(&mut tx, room_id).await.unwrap(), None);
+        sqlx::query("UPDATE room_match SET hex_result=json_set(hex_result,'$.players[0].manualReview','approved')")
+            .execute(&mut *tx).await.unwrap();
+        assert_eq!(previous_rebel(&mut tx, room_id).await.unwrap(), None);
+        sqlx::query("UPDATE room_match SET hex_result=json_set(hex_result,'$.players[0].manualReview','rejected')")
+            .execute(&mut *tx).await.unwrap();
+        sqlx::query("INSERT INTO room_match(room_key,room_code,platform_id,game_id,owner_player_team_id,member_snapshot) SELECT room_key,code,'SIMULATION','2',100,'[]' FROM rooms WHERE id=?")
+            .bind(room_id).execute(&mut *tx).await.unwrap();
+        assert_eq!(previous_rebel(&mut tx, room_id).await.unwrap(), Some(rebel));
+        let solo = deal_round(&mut tx, room_id, vec![owner], None, false).await.unwrap();
+        assert_ne!(load_hand(&mut tx, solo, owner).await.unwrap().unwrap().ids().unwrap()[0], REBEL_HUNT_ID);
+        let round_id = deal_round(&mut tx, room_id, vec![owner, rebel], None, false).await.unwrap();
+        for user in [owner, rebel] {
+            let options = load_hand(&mut tx, round_id, user).await.unwrap().unwrap().ids().unwrap();
+            assert_eq!(options[0], REBEL_HUNT_ID);
+            assert!(options[1..].iter().all(|card| card != REBEL_HUNT_ID));
+        }
+        tx.commit().await.unwrap();
+        let pick = || CardAction { round_id, slot: 0, card_id: REBEL_HUNT_ID.into(), target_user_id: None };
+        assert!(matches!(store.update_draft(rebel, pick(), true).await, Err(StoreError::Draft(DraftError::InvalidTarget))));
+        store.update_draft(owner, pick(), true).await.unwrap();
+        let mut conn = store.0.acquire().await.unwrap();
+        let locked = locked_hands(&mut conn, round_id).await.unwrap();
+        assert_eq!(locked[0].target_user_id, Some(rebel));
+        sqlx::query("INSERT INTO room_match(room_key,room_code,platform_id,game_id,owner_player_team_id,member_snapshot) SELECT room_key,code,'HN1','3',100,'[]' FROM rooms WHERE id=?")
+            .bind(room_id).execute(&mut *conn).await.unwrap();
+        assert_eq!(previous_rebel(&mut conn, room_id).await.unwrap(), None);
+    }
+
+    #[tokio::test]
     async fn queued_city_waits_for_a_fourth_member_and_preserves_its_draw_on_reopen() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("city-test.sqlite")).await.unwrap();
@@ -933,7 +1196,8 @@ mod unique_tests {
         sqlx::query("INSERT INTO city_test_draws VALUES (?)").bind(room_id).execute(&store.0).await.unwrap();
 
         let mut tx = store.room_write().await.unwrap();
-        deal_round(&mut tx, room_id).await.unwrap();
+        let members = draft_members(&mut tx, room_id, None).await.unwrap();
+        deal_round(&mut tx, room_id, members, None, false).await.unwrap();
         let three = DraftView::load(&mut tx, room_id, owner).await.unwrap().unwrap();
         assert_eq!(three.participants, 3);
         assert_eq!(three.city_solo_user_id, None);
@@ -941,19 +1205,70 @@ mod unique_tests {
 
         store.join_room(users[3], &code).await.unwrap();
         let mut tx = store.room_write().await.unwrap();
-        deal_round(&mut tx, room_id).await.unwrap();
+        let members = draft_members(&mut tx, room_id, None).await.unwrap();
+        deal_round(&mut tx, room_id, members, None, false).await.unwrap();
         let four = DraftView::load(&mut tx, room_id, owner).await.unwrap().unwrap();
         assert_eq!(four.participants, 4);
         assert_eq!(four.city, Some(city::DORM_VS_SOLO_ID));
-        assert_eq!(four.city_solo_bonus_percent, Some(20));
+        assert_eq!(four.city_solo_bonus_percent, Some(15));
         assert!(users.contains(&four.city_solo_user_id.unwrap()));
         let pending: i64 = sqlx::query_scalar("SELECT count(*) FROM city_test_draws WHERE room_id=?")
             .bind(room_id).fetch_one(&mut *tx).await.unwrap();
         assert_eq!(pending, 0);
-        deal_round(&mut tx, room_id).await.unwrap();
+        sqlx::query("UPDATE hex_rounds SET isolated_city=0, reduced_city_bonus=1 WHERE id=?")
+            .bind(four.id).execute(&mut *tx).await.unwrap();
+        let legacy = DraftView::load(&mut tx, room_id, owner).await.unwrap().unwrap();
+        assert_eq!(legacy.city_solo_bonus_percent, Some(20));
+        let members = draft_members(&mut tx, room_id, None).await.unwrap();
+        deal_round(&mut tx, room_id, members, None, false).await.unwrap();
         let reopened = DraftView::load(&mut tx, room_id, owner).await.unwrap().unwrap();
         assert_eq!(reopened.city_solo_user_id, four.city_solo_user_id);
-        assert_eq!(reopened.city_solo_bonus_percent, Some(20));
+        assert_eq!(reopened.city_solo_bonus_percent, Some(15));
+
+        // A city forced during champion select must replace incompatible prepared cards,
+        // including refresh slots, instead of simply changing the round's city.
+        let blocked = [
+            "v12_team_twin", "v3_team_pressure", "v15_average",
+            "v15_scratch", "v5_team_duel", "v5_fun_date_tail",
+        ];
+        let solo_city = City::Isolated(owner, 4);
+        for id in blocked {
+            assert!(!solo_city.allows_card(&saved_card(&mut tx, id).await.unwrap()));
+        }
+        assert!(!City::LittleK.allows_card(&saved_card(&mut tx, "v15_scratch").await.unwrap()));
+        assert!(solo_city.allows_card(&saved_card(&mut tx, "v12_team_theft").await.unwrap()));
+        sqlx::query("UPDATE hex_rounds SET city_solo_user_id=NULL, isolated_city=0 WHERE id=?")
+            .bind(reopened.id).execute(&mut *tx).await.unwrap();
+        sqlx::query("UPDATE hex_hands SET cards=? WHERE round_id=?")
+            .bind(serde_json::to_string(&blocked).unwrap())
+            .bind(reopened.id).execute(&mut *tx).await.unwrap();
+        let mut party = Vec::new();
+        for &user in &users {
+            let puuid = format!("city-player-{user}");
+            sqlx::query("UPDATE users SET puuid=? WHERE id=?")
+                .bind(&puuid).bind(user).execute(&mut *tx).await.unwrap();
+            party.push(puuid);
+        }
+        sqlx::query("INSERT INTO city_test_draws VALUES (?)")
+            .bind(room_id).execute(&mut *tx).await.unwrap();
+        let flow = Gameflow {
+            phase: GamePhase::ChampSelect,
+            game_id: None,
+            party_puuids: None,
+            champ_select_id: Some("123".into()),
+        };
+        sync_party_draft(&mut tx, owner, &flow, &party).await.unwrap();
+        let new_round = latest_round(&mut tx, room_id).await.unwrap().unwrap();
+        assert!(new_round.id > reopened.id && new_round.isolated_city);
+        let hands: Vec<String> = sqlx::query_scalar("SELECT cards FROM hex_hands WHERE round_id=?")
+            .bind(new_round.id).fetch_all(&mut *tx).await.unwrap();
+        assert_eq!(hands.len(), 4);
+        for cards in hands {
+            let ids: [String; 2 * SLOTS] = serde_json::from_str(&cards).unwrap();
+            for id in ids {
+                assert!(solo_city.allows_card(&saved_card(&mut tx, &id).await.unwrap()));
+            }
+        }
     }
 
     #[tokio::test]
@@ -984,6 +1299,7 @@ mod unique_tests {
             .start_draft(
                 user.id,
                 StartDraft {
+                    simulation: true,
                     room_code: code.clone(),
                     previous_round_id: None,
                 },
@@ -1017,7 +1333,7 @@ mod unique_tests {
                 .fetch_one(&store.0)
                 .await
                 .unwrap();
-        assert_eq!(active, 76);
+        assert_eq!(active, 72);
         let retired: (String, bool) = sqlx::query_as(
             "SELECT id,enabled FROM hex_catalog WHERE family='v2_convert_08' AND current=1",
         )
@@ -1046,6 +1362,7 @@ mod unique_tests {
             .start_draft(
                 user.id,
                 StartDraft {
+                    simulation: true,
                     room_code: code,
                     previous_round_id: Some(round_id),
                 },
@@ -1085,22 +1402,15 @@ mod unique_tests {
             .unwrap();
         let owner = store.register("timer", "房主", "test").await.unwrap();
         store.create_room(owner.id).await.unwrap();
-        let (room_id, code): (i64, String) =
-            sqlx::query_as("SELECT id,code FROM rooms WHERE owner_id=?")
+        let room_id: i64 =
+            sqlx::query_scalar("SELECT id FROM rooms WHERE owner_id=?")
                 .bind(owner.id)
                 .fetch_one(&store.0)
                 .await
                 .unwrap();
-        store
-            .start_draft(
-                owner.id,
-                StartDraft {
-                    room_code: code,
-                    previous_round_id: None,
-                },
-            )
-            .await
-            .unwrap();
+        let mut tx = store.room_write().await.unwrap();
+        deal_round(&mut tx, room_id, vec![owner.id], None, false).await.unwrap();
+        tx.commit().await.unwrap();
         let began = now() - 200_000;
         let deadline = began + 20_000;
         sqlx::query("UPDATE hex_rounds SET deadline_at=?")
@@ -1183,6 +1493,7 @@ mod unique_tests {
             .start_draft(
                 users[0],
                 StartDraft {
+                    simulation: true,
                     room_code: room,
                     previous_round_id: None,
                 },
@@ -1336,6 +1647,7 @@ mod unique_tests {
             .start_draft(
                 user.id,
                 StartDraft {
+                    simulation: true,
                     room_code: room,
                     previous_round_id: None,
                 },
@@ -1384,6 +1696,7 @@ mod unique_tests {
             .start_draft(
                 a.id,
                 StartDraft {
+                    simulation: true,
                     room_code: code,
                     previous_round_id: None,
                 },

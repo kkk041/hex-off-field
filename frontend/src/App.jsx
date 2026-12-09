@@ -1,33 +1,31 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
-  ArrowRight, Eye, EyeOff, LogOut, Settings, Swords, UsersRound,
+  ArrowRight, Eye, EyeOff, LogOut, Megaphone, Settings, Swords, UsersRound,
 } from 'lucide-react'
 import { request } from './api.js'
 import { useCollectorConnection } from './useCollectorConnection.js'
-import History, { RoomHistory } from './History.jsx'
+import History from './History.jsx'
 import Avatar from './Avatar.jsx'
-import Room, { BindingInviteDialog } from './Room.jsx'
-import { targetSelectionClosed } from './card-constraints.js'
+import Room, { BindingInviteDialog, ImperialBrandDialog } from './Room.jsx'
+import { appliesImperialBrand, targetSelectionClosed } from './card-constraints.js'
 import Admin from './Admin.jsx'
 import HexLibrary from './HexLibrary.jsx'
 import Profile from './Profile.jsx'
 
-function Mark() {
-  return <span className="mark" aria-hidden="true"><i /><i /><i /><i /><i /></span>
-}
+import SiteUpdates from './SiteUpdates.jsx'
 
-function Header({ user, pending, logout, openSettings, historyActive, adminActive, libraryActive, hasRoom, roomHistoryActive, profileActive }) {
+function Header({ user, pending, logout, openSettings, historyActive, adminActive, libraryActive, profileActive, updatesActive }) {
   return (
     <header className="topbar">
       <div className="frame topbar-inner">
-        <a className="brand" href="#" aria-label="鹅毛登顶之战首页"><Mark /><span className="brand-name">鹅毛登顶之战<small>局外海克斯 · 伤害论英雄</small></span></a>
+        <a className="brand" href="#" aria-label="HexOffField首页"><img className="brand-logo" src={`${import.meta.env.BASE_URL}hexofffield-logo.png`} width="36" height="36" alt="" /><span className="brand-name">HexOffField<small>局外海克斯 · 伤害论英雄</small></span></a>
         {user && <nav className="site-nav" aria-label="主导航">
-          <a href="#" aria-current={!historyActive && !adminActive && !libraryActive && !roomHistoryActive && !profileActive ? 'page' : undefined}><UsersRound aria-hidden="true" />房间</a>
-          {hasRoom && <a href="#room-matches" aria-current={roomHistoryActive ? 'page' : undefined}>房间历史</a>}
+          <a href="#" aria-current={!historyActive && !adminActive && !libraryActive && !profileActive && !updatesActive ? 'page' : undefined}><UsersRound aria-hidden="true" />房间</a>
           <a href="#cards" aria-current={libraryActive ? 'page' : undefined}>海克斯牌库</a>
-          <a href="#history" aria-current={historyActive ? 'page' : undefined}><Swords aria-hidden="true" />真实战绩</a>
+          <a href="#history" aria-current={historyActive ? 'page' : undefined}><Swords aria-hidden="true" />对局战绩</a>
           <a href="#profile" aria-current={profileActive ? 'page' : undefined}>个人中心</a>
           {user.isAdmin && <a href="#admin" aria-current={adminActive ? 'page' : undefined}>管理后台</a>}
+          <a href="#updates" aria-current={updatesActive ? 'page' : undefined}><Megaphone aria-hidden="true" />更新公告</a>
         </nav>}
         {user && (
           <div className="account">
@@ -122,7 +120,7 @@ function Auth({ pending, error, submit, clearError, requiresInvite }) {
         </div>
       </section>
       <section className="auth-form-area" aria-labelledby="auth-title">
-        <h1 id="auth-title">{register ? '创建账号' : '登录鹅毛登顶之战'}</h1>
+        <h1 id="auth-title">{register ? '创建账号' : '登录 HexOffField'}</h1>
         <div className="mode-switch" role="group" aria-label="账号操作">
           <button type="button" aria-pressed={!register} onClick={() => switchMode(false)} disabled={!!pending}>登录</button>
           <button type="button" aria-pressed={register} onClick={() => switchMode(true)} disabled={!!pending}>注册</button>
@@ -197,13 +195,14 @@ function Lobby({ code, setCode, pending, error, act, clearError, heading }) {
   )
 }
 
-function LiveApp({ showHistory, historySelection, showRoomHistory, roomSelection, showAdmin, showLibrary, showProfile }) {
+function LiveApp({ showHistory, historySelection, showAdmin, showLibrary, showProfile, showUpdates }) {
   const [state, setState] = useState(null)
   const [pending, setPending] = useState('')
   const [error, setError] = useState(null)
   const [syncError, setSyncError] = useState(false)
   const [code, setCode] = useState('')
   const [settings, setSettings] = useState(false)
+  const [dismissedBrand, setDismissedBrand] = useState(null)
   const inFlight = useRef(null)
   const mutating = useRef(false)
   const heading = useRef(null)
@@ -212,10 +211,16 @@ function LiveApp({ showHistory, historySelection, showRoomHistory, roomSelection
   const bindingInvite = room?.draft?.bindingInvite
   const incomingBinding = bindingInvite && !bindingInvite.declined && !bindingInvite.expired && bindingInvite.targetId === user?.id
     && !targetSelectionClosed(room?.gameflow?.phase)
+  const brand = !room?.draft?.settled && room?.draft?.selections?.find(
+    choice => appliesImperialBrand(choice.card) && choice.targetUserId === user?.id,
+  )
+  const brandKey = brand && `imperial-brand:${room.code}:${room.draft.id}:${brand.userId}:${user.id}`
+  const showBrand = !!brandKey && !settings && !incomingBinding && dismissedBrand !== brandKey
+    && sessionStorage.getItem(brandKey) == null
   const isOwner = !!room && room.ownerId === user?.id
   const readsHistory = !!user && showHistory && !isOwner && !!(user.riotId || user.pendingRiotId)
   const collectorStatus = useCollectorConnection(isOwner ? room.code : readsHistory ? 'history' : null, state?.collectorStatus, readsHistory)
-  const screen = state && (user && showProfile ? 'profile' : user && showLibrary ? 'cards' : user && showAdmin ? 'admin' : user && showHistory ? 'history' : room && showRoomHistory ? 'room-history' : room ? 'room' : user ? 'lobby' : 'auth')
+  const screen = state && (user && showUpdates ? 'updates' : user && showProfile ? 'profile' : user && showLibrary ? 'cards' : user && showAdmin ? 'admin' : user && showHistory ? 'history' : room ? 'room' : user ? 'lobby' : 'auth')
   const clearError = () => setError(null)
   const logout = () => act('logout', '/auth/logout')
   const openSettings = () => { clearError(); setSettings(true) }
@@ -283,26 +288,32 @@ function LiveApp({ showHistory, historySelection, showRoomHistory, roomSelection
 
   return (
     <>
-      <Header user={user} pending={pending} logout={logout} openSettings={openSettings} historyActive={screen === 'history'} adminActive={screen === 'admin'} libraryActive={screen === 'cards'} hasRoom={!!room} roomHistoryActive={screen === 'room-history'} profileActive={screen === 'profile'} />
+      <Header user={user} pending={pending} logout={logout} openSettings={openSettings} historyActive={screen === 'history'} adminActive={screen === 'admin'} libraryActive={screen === 'cards'} profileActive={screen === 'profile'} updatesActive={screen === 'updates'} />
+      {screen === 'updates' && <SiteUpdates key={user.id} heading={heading} />}
       {screen === 'profile' && <Profile key={user.id} user={user} openSettings={openSettings} />}
       {screen === 'cards' && <HexLibrary />}
       {screen === 'admin' && (user.isAdmin ? <Admin currentUser={user} registrationRequiresInvite={state.registrationRequiresInvite} /> : <main id="main" className="frame workspace"><p>需要管理员权限。</p><a href="#">返回房间</a></main>)}
-      {!state && <main id="main" className="frame loading" aria-live="polite">
-        <p>{syncError ? '暂时打不开页面，请重试。' : '正在打开鹅毛登顶之战…'}</p>
+      {!state && screen !== 'updates' && <main id="main" className="frame loading" aria-live="polite">
+        <p>{syncError ? '暂时打不开页面，请重试。' : '正在打开 HexOffField…'}</p>
         {syncError && <button className="button secondary" onClick={() => void refresh()}>重试</button>}
       </main>}
       {screen === 'auth' && <Auth pending={pending} error={error?.message} clearError={clearError} requiresInvite={state.registrationRequiresInvite}
         submit={(action, body) => act(action, `/auth/${action}`, body)} />}
       {screen === 'lobby' && <Lobby code={code} setCode={setCode} pending={pending} error={settings ? null : error} act={act} clearError={clearError} heading={heading} />}
       {screen === 'room' && <Room key={room.code} room={room} user={user} pending={pending} error={settings ? null : error} syncError={syncError}
-        act={act} heading={heading} collectorStatus={collectorStatus} openSettings={openSettings} clearError={clearError} incomingBinding={incomingBinding} />}
-      {screen === 'history' && <History key={`history-${user.id}`} selection={historySelection} user={user} collectorStatus={collectorStatus} openSettings={openSettings} />}
-      {screen === 'room-history' && <RoomHistory key={`room-history-${room.code}`} selection={roomSelection} />}
+        act={act} heading={heading} simulationEnabled={state.simulationEnabled} collectorStatus={collectorStatus} openSettings={openSettings} clearError={clearError} incomingBinding={incomingBinding || showBrand} />}
+      {screen === 'history' && <History key={`history-${user.id}`} selection={historySelection} user={user} collectorStatus={collectorStatus} openSettings={openSettings} hasRoom={!!room} />}
       {user && settings && <SettingsDialog key={`settings-${user.id}`} user={user} pending={pending} error={error}
         save={(riotId) => act('bind', '/profile/riot-id', { riotId })} close={closeSettings} clearError={clearError} />}
       {incomingBinding && <BindingInviteDialog key={bindingInvite.id} invite={bindingInvite} roundId={room.draft.id}
         sender={room.members.find(member => member.id === bindingInvite.senderId)?.nickname ?? '队友'}
         pending={pending} error={error} act={act} />}
+      {showBrand && <ImperialBrandDialog key={brandKey}
+        sender={room.members.find(member => member.id === brand.userId)?.nickname ?? '队友'}
+        onDismiss={() => {
+          sessionStorage.setItem(brandKey, 'seen')
+          setDismissedBrand(brandKey)
+        }} />}
       {import.meta.env.VITE_ICP_NUMBER && <footer className="site-filing"><a href="https://beian.miit.gov.cn/" target="_blank" rel="noreferrer">{import.meta.env.VITE_ICP_NUMBER}</a></footer>}
     </>
   )
@@ -317,7 +328,6 @@ export default function App() {
     return () => window.removeEventListener('hashchange', onHashChange)
   }, [])
 
-  const matched = hash.match(/^#history(?:\/([A-Z0-9_]{1,24}\/\d{1,20}))?\/?$/)
-  const roomMatch = hash.match(/^#room-matches(?:\/([A-Z0-9_]{1,24}\/\d{1,20}))?\/?$/)
-  return <LiveApp showHistory={!!matched} historySelection={matched?.[1]} showRoomHistory={!!roomMatch} roomSelection={roomMatch?.[1]} showAdmin={/^#admin\/?$/.test(hash)} showLibrary={/^#cards\/?$/.test(hash)} showProfile={/^#profile\/?$/.test(hash)} />
+  const matched = hash.match(/^#(?:history|room-matches)(?:\/([A-Z0-9_]{1,24}\/\d{1,20}))?\/?$/)
+  return <LiveApp showHistory={!!matched} historySelection={matched?.[1]} showAdmin={/^#admin\/?$/.test(hash)} showLibrary={/^#cards\/?$/.test(hash)} showProfile={/^#profile\/?$/.test(hash)} showUpdates={/^#updates\/?$/.test(hash)} />
 }

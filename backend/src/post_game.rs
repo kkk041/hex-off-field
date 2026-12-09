@@ -1,4 +1,6 @@
 //! Effects on agreed post-match penalties/rewards, after all damage is final.
+use std::collections::BTreeMap;
+
 use crate::{
     city::{self, City, CityComparison},
     hex_rules::Rule,
@@ -103,12 +105,48 @@ fn apply_twin(entrants: &[Entrant<'_>], rows: &mut [ResultRow]) -> Option<(usize
     Some((holder, target))
 }
 
-pub(crate) fn apply(report: &MatchReport, entrants: &[Entrant<'_>], rows: &mut [ResultRow], city: Option<City>) -> Option<CityComparison> {
-    if report.game_duration < 300 {
-        return city.and_then(|city| city::award(city, report.game_duration, entrants, rows));
+fn apply_rebel_hunt(entrants: &[Entrant<'_>], rows: &mut [ResultRow]) {
+    let comparisons = rows.iter().enumerate().filter_map(|(index, row)| {
+        if row.card_disabled || row.card.as_ref()?.id != crate::draft::REBEL_HUNT_ID { return None; }
+        let target = entrants[index].hand.and_then(|hand| hand.target_user_id).and_then(|target| {
+            entrants.iter().enumerate().position(|(other, entrant)| {
+                other != index && entrant.user_id == target && entrant.player.team_id == entrants[index].player.team_id
+            })
+        });
+        Some((index, target.map(|target| (target, rows[target].adjusted_damage))))
+    }).collect::<Vec<_>>();
+    for (index, target) in comparisons {
+        let row = &mut rows[index];
+        let Some((target, target_damage)) = target else {
+            note(row, "反贼未同队参赛，讨伐未生效。".into());
+            continue;
+        };
+        let own_damage = row.adjusted_damage;
+        let target_name = &entrants[target].nickname;
+        if own_damage > target_damage {
+            row.excluded_from_ranking = true;
+            note(row, format!("讨伐成功 · {own_damage} 比 {target_name} 的 {target_damage} 高，退出伤害排名。"));
+            if let Some(outcome) = &mut row.post_game {
+                outcome.reward_access = Some("restored");
+            }
+        } else {
+            row.adjusted_damage -= own_damage / 10;
+            if row.display_damage.is_some() {
+                row.display_damage = Some(row.adjusted_damage.to_string().chars().rev().collect());
+            }
+            note(row, format!("讨伐失败 · {own_damage} 未超过 {target_name} 的 {target_damage}，扣除 {} 伤害。", own_damage / 10));
+        }
     }
-    let twin = apply_twin(entrants, rows);
-    let city_comparison = city.and_then(|city| city::award(city, report.game_duration, entrants, rows));
+}
+
+pub(crate) fn apply(report: &MatchReport, entrants: &[Entrant<'_>], rows: &mut [ResultRow], city: Option<City>, decisions: &BTreeMap<i64, bool>) -> Option<CityComparison> {
+    let twin = if report.game_duration >= 300 { apply_twin(entrants, rows) } else { None };
+    crate::new_hex::apply_imperial_brand(entrants, rows, decisions);
+    if report.game_duration < 300 {
+        return city.and_then(|city| city::award(city, report, entrants, rows));
+    }
+    let city_comparison = city.and_then(|city| city::award(city, report, entrants, rows));
+    apply_rebel_hunt(entrants, rows);
     if let Some((holder, partner)) = twin {
         let team = entrants[holder].player.team_id;
         let minimum = entrants.iter().zip(rows.iter())
