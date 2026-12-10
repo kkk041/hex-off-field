@@ -210,8 +210,6 @@ label { font-weight: 650; font-size: 14px; }
 .identity-content h2 { font-size: 23px; line-height: 1.25; }
 .identity-content > p { margin-top: 8px; color: var(--muted); font-size: 14px; line-height: 1.6; }
 .identity-content > .error { color: var(--danger); }
-.identity-form { display: grid; gap: 8px; margin-top: 18px; }
-.identity-format { color: var(--muted); font-size: 13px; line-height: 1.5; }
 .identity-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 10px; }
 
 @media (max-width: 960px) {

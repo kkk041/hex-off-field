@@ -21,9 +21,11 @@ const newSymbols = {
   femaleKills: HeartRadar,
   changeDigit: Dices,
   roomAverage: LifeBuoy,
+  roomAverageFlexible: LifeBuoy,
   slowCook: CookingPot,
   quickDraw: Crosshair,
   scars: Bandage,
+  scars60: Bandage,
   television: Tv,
   hatred: Eraser,
   imperialBrand: DescendingSeal,
@@ -80,7 +82,7 @@ function CoinBurst({ color, strokeWidth, ...size }) {
 export default function HexEmblem({ card, className = '' }) {
   const id = useId().replace(/:/g, '')
   const match = card.id?.match(/^v2_(convert|tactic|team|fun)_(\d+)/)
-  const special = { underdog: Heart, mercy: Heart, mercyUncapped: Heart, pressure: Crown, pressureRatio: Crown, reverseDisplay: Repeat2, reverseDamage: Repeat2, warGod: Swords, warGod07: Swords, selfDestruct: Bomb, diveBomb: Plane, commanderBanner: Swords, duel: Swords, twin: TwinFlower, dateTail: CalendarDays, fiveItems: PackageMinus, noItemsEight: Hourglass }[card.rule?.variant]
+  const special = { underdog: Heart, mercy: Heart, mercyUncapped: Heart, pressure: Crown, pressureRatio: Crown, reverseDisplay: Repeat2, reverseDamage: Repeat2, warGod: Swords, warGod07: Swords, warGod08: Swords, selfDestruct: Bomb, diveBomb: Plane, commanderBanner: Swords, duel: Swords, twin: TwinFlower, dateTail: CalendarDays, fiveItems: PackageMinus, noItemsEight: Hourglass }[card.rule?.variant]
   const Icon = card.rule?.metric === 'remainingGold' ? CoinBurst : newSymbols[card.rule?.variant] ?? special ?? (match ? symbols[match[1]]?.[Number(match[2]) - 1] ?? Hexagon : card.rule?.kind === 'fun' ? PartyPopper : card.rule?.kind === 'conversion' ? ArrowDownUp : Sparkles)
   const [light, deep] = palettes[card.category] ?? ['#ebc889', '#947247']
   return <span className={`hex-emblem hex-sigil ${className}`} aria-hidden="true" style={{ '--sigil-light': light, '--sigil-deep': deep }}>

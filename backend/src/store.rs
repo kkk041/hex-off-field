@@ -10,7 +10,7 @@ use sqlx::{
 };
 
 use crate::{
-    collector::{Gameflow, ObservedGameflow},
+    collector::{GamePhase, Gameflow, ObservedGameflow},
     draft::{DraftError, DraftView},
     history::GameKey,
     matches::{RoomDamageLeaders, latest_room_game, room_damage_leaders},
@@ -117,6 +117,8 @@ struct Member {
     puuid: Option<String>,
     #[sqlx(skip)]
     in_lol_party: Option<bool>,
+    #[sqlx(skip)]
+    in_match: bool,
 }
 
 #[derive(Serialize)]
@@ -344,6 +346,12 @@ impl Store {
                 for member in &mut members {
                     member.in_lol_party = member.puuid.as_ref().map(|puuid| party.contains(puuid));
                 }
+            }
+        }
+        if gameflow.as_ref().is_some_and(|flow| matches!(flow.phase, GamePhase::InProgress | GamePhase::InGame)) {
+            for member in &mut members {
+                member.in_match = member.id == room.owner_id || (member.identity_verified
+                    && draft.as_ref().is_some_and(|draft| draft.has_active_player(member.id)));
             }
         }
         tx.commit().await?;

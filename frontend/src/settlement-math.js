@@ -20,8 +20,9 @@ export function calculationFacts(result, game) {
   if (rule?.kind === 'fun' && rule.variant === 'previousHalf') return [['结算基准', '上一局原始对英雄伤害 × 50%，向下取整']]
   if (rule?.kind === 'fun' && rule.variant === 'strong') return [['扣减比例', '原始对英雄伤害的30%'], ['取整方式', '扣除的伤害向下取整']]
   if (rule?.kind === 'fun' && rule.variant === 'underdog') return [['牌效', '固定增加8,000伤害'], ['计算方式', `${fmt(result.originalDamage)} + 8,000 = ${fmt(result.originalDamage + 8000)}`], ['选择限制', '每轮全房间只会出现一张，刷新也算'], ['作者寄语', '希望选择此海克斯的人心里有数']]
-  if (rule?.kind === 'milestone' && ['warGod', 'warGod07'].includes(rule.variant)) {
-    const rate = rule.variant === 'warGod07' ? '0.7%' : '1%'
+  const warGodRate = rule?.kind === 'milestone' && ({ warGod: '1%', warGod07: '0.7%', warGod08: '0.8%' })[rule.variant]
+  if (warGodRate) {
+    const rate = warGodRate
     return [['击杀次数', fmt(stat(player, 'kills'))], ['每次击杀加成', `原始伤害的${rate}`], ['加成上限', '无上限'], ['计算方式', `原始伤害 × 击杀次数 × ${rate}，加分向下取整`]]
   }
   if (rule?.kind === 'milestone' && rule.variant === 'fiveItems') {
@@ -35,9 +36,16 @@ export function calculationFacts(result, game) {
       case 'femaleKills': return [['叠加方式', '亲手击杀敌方女性英雄，每次加1.2%原始伤害。同一英雄重复击杀照算，无上限。'], ['群雄争霸', '双方都没有女性英雄时，伤害加10%。']]
       case 'changeDigit': return [['换算方式', '随机抽一位数字，翻倍或减半']]
       case 'roomAverage': return [['换算方式', '同队四名房间成员的原始伤害平均值']]
+      case 'roomAverageFlexible': return [['触发条件', '至少 3 名房间成员同队参赛'], ['换算方式', '其余同队房间成员的原始伤害平均值，向下取整后替代原伤']]
       case 'slowCook': return [['打满分钟数', fmt(minutes)], ['加成比例', percent(minutes * .008)]]
       case 'quickDraw': return [['打满分钟数', fmt(minutes)], ['伤害变化', percent((250 - minutes * 8) / 1000)]]
-      case 'scars': return [['总承受伤害', fmt(stat(player, 'totalDamageTaken'))], ['转换系数', '80%']]
+      case 'scars':
+      case 'scars60': {
+        const taken = stat(player, 'totalDamageTaken')
+        const rate = rule.variant === 'scars60' ? 60 : 80
+        const baseline = Number.isFinite(taken) ? `${fmt(taken)} × ${rate}% = ${fmt(Math.floor(taken * rate / 100))}（向下取整）` : '缺少承伤数据，沿用原始伤害'
+        return [['总承受伤害', fmt(taken)], ['替代原伤', baseline]]
+      }
       case 'slapQuarter': return [['控制得分', fmt(stat(player, 'timeCCingOthers'))], ['每点加成', '原始伤害的0.25%']]
       case 'slap': return [['控制得分', fmt(stat(player, 'timeCCingOthers'))], ['每点加成', '原始伤害的0.1%']]
     }

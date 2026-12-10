@@ -383,11 +383,13 @@ fn war_god_counts_kills_only_without_the_normal_bonus_cap() {
     let mut r = report();
     let card = crate::draft::catalog_card("v6_tactic_war_god").unwrap();
     let revised = crate::draft::catalog_card("v6_tactic_war_god_r2").unwrap();
+    let latest = crate::draft::catalog_card("v6_tactic_war_god_r3").unwrap();
     for kills in [0, 1, 15, 50, 100, 250] {
         r.players[0].stats.insert("kills".into(), kills);
         r.players[0].stats.insert("assists".into(), 999);
         assert_eq!(score(&r, card).0, 10000 + 100 * kills);
         assert_eq!(score(&r, revised).0, 10000 + 70 * kills);
+        assert_eq!(score(&r, latest).0, 10000 + 80 * kills);
     }
     r.players[0].stats.insert(crate::matches::DAMAGE.into(), 10001);
     r.players[0].stats.insert("kills".into(), 3);
@@ -635,7 +637,7 @@ fn duration_damage_taken_and_control_use_the_requested_rates() {
     game.game_duration = 15 * 60 + 59;
     for (id, expected) in [
         ("v15_slow_cook", 11200), ("v15_quick_draw", 11300),
-        ("v15_scars", 40000), ("v15_slap", 10350), ("v15_slap_r2", 10875),
+        ("v15_scars", 40000), ("v15_scars_r2", 30000), ("v15_slap", 10350), ("v15_slap_r2", 10875),
     ] {
         assert_eq!(score(&game, crate::draft::catalog_card(id).unwrap()).0, expected);
     }
@@ -711,6 +713,20 @@ fn rank_effects_remove_a_card_transfer_damage_and_exempt_one_player() {
     }
     let average = crate::draft::catalog_card("v15_average").unwrap();
     assert_eq!(evaluate(average, &game, &entrants[0], &entrants).0, 33750);
+    assert_eq!(evaluate(average, &game, &entrants[0], &entrants[..3]).0, 40000);
+    let flexible = crate::draft::catalog_card("v15_average_r2").unwrap();
+    for (count, expected) in [(1, 40000), (2, 40000), (3, 30000), (4, 35000), (5, 33750)] {
+        assert_eq!(evaluate(flexible, &game, &entrants[0], &entrants[..count]).0, expected);
+    }
+    let opponent = game.players.iter().find(|player| player.team_id != entrants[0].player.team_id).unwrap();
+    let mixed = entrants[..3].iter().enumerate().map(|(index, entrant)| Entrant {
+        player: if index == 2 { opponent } else { entrant.player },
+        nickname: entrant.nickname.clone(),
+        hand: entrant.hand,
+        user_id: entrant.user_id,
+        previous_damage: None,
+    }).collect::<Vec<_>>();
+    assert_eq!(evaluate(flexible, &game, &mixed[0], &mixed).0, 40000);
 }
 
 #[test]
@@ -1413,7 +1429,7 @@ fn commander_banner_uses_independent_evidence_and_never_rewards_tied_or_zero_kil
 #[test]
 fn balance_revisions_keep_old_effects_and_tighten_easy_conditions() {
     use crate::draft::{BALANCE_REVISIONS, catalog_card};
-    assert_eq!(BALANCE_REVISIONS.len(), 82);
+    assert_eq!(BALANCE_REVISIONS.len(), 85);
     let mut r = report();
     let old = catalog_card("v2_tactic_02").unwrap();
     let revised = catalog_card("v2_tactic_02_r2").unwrap();

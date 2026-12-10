@@ -37,7 +37,7 @@ function CardFace({ card, outgoing = false }) {
   </div>
 }
 
-function DraftCard({ option, slot, waiting, disabled, teammates, targetLocked, bindingPending, rebel, userId, onPick, onRefresh }) {
+function DraftCard({ option, slot, refreshing, picking, disabled, teammates, targetLocked, bindingPending, rebel, userId, onPick, onRefresh }) {
   const { card, refreshed } = option
   const hunt = isRebelHunt(card)
   const cannotHunt = hunt && (!rebel || rebel.id === userId)
@@ -74,14 +74,14 @@ function DraftCard({ option, slot, waiting, disabled, teammates, targetLocked, b
       <div className="hex-actions">
         <button type="button" className="button quiet hex-refresh" onClick={onRefresh} disabled={disabled || refreshed}
           aria-label={`${refreshed ? '已刷新' : '刷新'} ${card.name}`}>
-          <RefreshCw aria-hidden="true" className={waiting ? 'hex-spinning' : undefined} />
-          {waiting ? '刷新中…' : refreshed ? '已刷新' : '刷新'}
+          <RefreshCw aria-hidden="true" className={refreshing ? 'hex-spinning' : undefined} />
+          {refreshing ? '刷新中…' : refreshed ? '已刷新' : '刷新'}
         </button>
         <button type="button" className="button secondary hex-pick"
           onClick={() => onPick(needsTarget ? targetUserId : undefined)}
           disabled={disabled || cannotHunt || strictTarget && targetLocked || consent && bindingPending || ((strictTarget || needsTarget && teammates.length > 0) && !targetUserId)}
           aria-label={consent ? '发送绑定邀请' : `选择 ${card.name}`}>
-          {consent ? bindingPending ? '等待回应' : '发送邀请' : '选择'}
+          {picking ? '确认中…' : strictTarget && targetLocked ? '已截止' : consent ? bindingPending ? '等待回应' : '发送邀请' : '选择'}
         </button>
       </div>
     </li>
@@ -103,7 +103,8 @@ export default function HexDraft({ room, userId, isOwner, pending, error, act })
   const mayStart = isOwner && (!draft || roundComplete) && room.members.some(member => member.id === userId && member.inLolParty === true)
   const locked = selected || roundComplete || seconds === 0
   const teammates = room.members.filter(member => member.id !== userId && draft?.dealtUserIds?.includes(member.id))
-  const targetLocked = targetSelectionClosed(room.gameflow?.phase)
+  const targetLocked = targetSelectionClosed(room.gameflow?.phase) || error?.code === 'targetSelectionClosed'
+  const hasTargetOptions = draft?.options.some(option => requiresTarget(option.card))
   const invite = draft?.bindingInvite
   const bindingPending = !!invite && !invite.declined && !invite.expired
   const sentInvite = invite?.senderId === userId
@@ -174,6 +175,8 @@ export default function HexDraft({ room, userId, isOwner, pending, error, act })
         <HexCardAuthor card={selected} />
       </div>}
       {!selected && !!draft?.options.length && <>
+        {error ? <p className="hex-choice-message" role="alert">{error.message}</p>
+          : targetLocked && !locked && hasTargetOptions && <p className="hex-choice-message" role="status">对局已开始。请在倒计时结束前选择一张无需指定目标的牌，或先刷新牌面。</p>}
         {sentInvite && bindingPending && !targetLocked && <p className="hex-hint" role="status">已发出双生花邀请，选择其他牌可以撤回。</p>}
         {(sentInvite || receivedInvite) && (invite.declined || invite.expired) && <p className="hex-hint" role="status">
           {invite.declined ? sentInvite ? '队友已拒绝双生花邀请。' : '你已拒绝双生花邀请。' : '双生花邀请已超时。'}请继续选择你的海克斯。
@@ -183,7 +186,8 @@ export default function HexDraft({ room, userId, isOwner, pending, error, act })
           {draft.options.map((option, slot) => (
             <DraftCard key={slot} option={option} slot={slot} teammates={teammates} userId={userId}
               rebel={room.members.find(member => member.id === draft.rebelUserId)} targetLocked={targetLocked} bindingPending={bindingPending}
-              waiting={pending === `draft-refresh-${slot}`} disabled={!!pending || !!locked}
+              refreshing={pending === `draft-refresh-${slot}`} picking={pending === `draft-pick-${slot}`}
+              disabled={!!pending || !!locked}
               onPick={target => update('pick', slot, option.card.id, target)}
               onRefresh={() => update('refresh', slot, option.card.id)} />
           ))}
@@ -194,7 +198,7 @@ export default function HexDraft({ room, userId, isOwner, pending, error, act })
         </p>
       </>}
       {draft && draft.options.length === 0 && <p className="hex-hint">你将在下一轮收到牌。</p>}
-      {error && <p className="error hex-hint" role="alert">{error.message}</p>}
+      {error && (selected || !draft?.options.length) && <p className="error hex-hint" role="alert">{error.message}</p>}
     </section>
   )
 }

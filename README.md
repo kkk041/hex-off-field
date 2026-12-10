@@ -26,6 +26,13 @@ npm.cmd run dev
 在玩 LOL 的电脑双击 `room-collector/后台启动采集器.cmd`。用同一台电脑打开HexOffField的房间，登录国服 LOL 后，网页会自动连接本机采集器。队友可在房间填写 Riot ID，由采集器通过 LCU 校验。
 
 本地开发时，请使用 `http://127.0.0.1:5173`。部署到 HTTPS 域名后，可用 `python room-collector/collector.py watch --server https://你的站点` 指定允许连接的网站。
+公网用户在「个人设置 → 下载采集器」下载 Windows x64 的独立 `.cmd`。准备当房主的人在同一台电脑登录网站和国服 LOL，双击运行后打开自己的房间。网页未自动连上时，在设置生成配对码，到采集器窗口按 P 输入。游戏结束前保持采集器窗口开启。
+
+发布下载文件时，使用官方 Python 3.14.11 Windows x64 embeddable ZIP 生成采集器。前端构建后将下载文件放到前端静态目录的 `downloads/` 下。公网域名变化时，用新的域名重新生成。
+
+```powershell
+python room-collector/build_download.py --origin https://你的站点 --python-zip path/to/python-3.14.11-embed-amd64.zip --output frontend/dist/downloads
+```
 
 采集器约每隔 5 秒检查客户端并把状态发给 Axum。房间页面沿用 2 秒轮询。采集器离线、LOL 未登录或登录账号不匹配时才提示房主。30 秒没收到状态更新会判为离线。
 

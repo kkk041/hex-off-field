@@ -66,13 +66,15 @@ struct ApiError {
     #[serde(skip)]
     status: StatusCode,
     message: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<&'static str>,
 }
 
 type ApiResult<T> = Result<T, ApiError>;
 
 impl ApiError {
     fn new(status: StatusCode, message: &'static str) -> Self {
-        Self { status, message }
+        Self { status, message, code: None }
     }
 
     fn unauthorized() -> Self {
@@ -143,6 +145,10 @@ impl From<StoreError> for ApiError {
             StoreError::ReviewForbidden => Self::new(StatusCode::FORBIDDEN, "只有房主可以确认挑战结果。"),
             StoreError::ReviewClosed => Self::new(StatusCode::CONFLICT, "这张牌已经确认，或无需确认。"),
             StoreError::Draft(error) => {
+                let code = match &error {
+                    DraftError::GameStarted | DraftError::TargetPickRetry => Some("targetSelectionClosed"),
+                    _ => None,
+                };
                 let (status, message) = match error {
                     DraftError::OwnerOnly => (StatusCode::FORBIDDEN, "由房主发起选牌。"),
                     DraftError::NotDealt => (StatusCode::FORBIDDEN, "你将在下一轮收到牌。"),
@@ -169,10 +175,14 @@ impl From<StoreError> for ApiError {
                     ),
                     DraftError::GameStarted => (
                         StatusCode::CONFLICT,
-                        "对局已开始，不能再指定挑战对手，请在开局前完成选择。",
+                        "对局已经开始，请改选一张无需指定目标的海克斯。",
+                    ),
+                    DraftError::TargetPickRetry => (
+                        StatusCode::CONFLICT,
+                        "对局已经开始，已留出 30 秒改选，请选一张无需指定目标的海克斯。",
                     ),
                 };
-                Self::new(status, message)
+                Self { status, message, code }
             }
             StoreError::Database(error) => {
                 eprintln!("SQLite 操作失败: {error}");

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { ArrowLeft, Castle, ChevronDown, ChevronUp, Clock3, Swords, TrendingDown } from 'lucide-react'
 import { request } from './api.js'
+import useRoomHistoryData, { hasPendingReview } from './useRoomHistoryData.js'
 import { compareSettlementResults, lowestDamageIds, lowestSettlementIds, orderedTeams, ourTeamId } from './scoreboard.js'
 import ClientMatchChart from './ClientMatchChart.jsx'
 import SettlementBoard from './Settlement.jsx'
@@ -13,7 +14,8 @@ const base = 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-dat
 const defaultAssets = base + '/default'
 const localizedAssets = base + '/zh_cn'
 const emptyAssets = { champion: {}, item: {}, augment: {} }
-let assetRequest
+const catalogPaths = { champion: 'champion-summary', item: 'items', augment: 'cherry-augments' }
+const catalogRequests = new Map()
 const numbers = new Intl.NumberFormat('zh-CN')
 const compact = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 2 })
 const time = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
@@ -28,19 +30,28 @@ function catalog(url) {
   return fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer' }).then((response) => {
     if (!response.ok) throw new Error('Catalog unavailable')
     return response.json()
-  }).then((rows) => Object.fromEntries(rows.map((row) => [row.id, row]))).catch(() => ({}))
+  }).then((rows) => Object.fromEntries(rows.map((row) => [row.id, row])))
+}
+
+function loadCatalog(kind) {
+  if (!catalogRequests.has(kind)) {
+    catalogRequests.set(kind, catalog(`${localizedAssets}/v1/${catalogPaths[kind]}.json`).catch(() => {
+      catalogRequests.delete(kind)
+      return null
+    }))
+  }
+  return catalogRequests.get(kind)
 }
 
 export function useAssets() {
   const [assets, setAssets] = useState(emptyAssets)
   useEffect(() => {
-    assetRequest ??= Promise.all([
-      catalog(localizedAssets + '/v1/champion-summary.json'),
-      catalog(localizedAssets + '/v1/items.json'),
-      catalog(localizedAssets + '/v1/cherry-augments.json'),
-    ]).then(([champion, item, augment]) => ({ champion, item, augment }))
     let active = true
-    assetRequest.then((value) => { if (active) setAssets(value) })
+    for (const kind of Object.keys(catalogPaths)) {
+      loadCatalog(kind).then(value => {
+        if (active && value) setAssets(previous => ({ ...previous, [kind]: value }))
+      })
+    }
     return () => { active = false }
   }, [])
   return assets
@@ -189,7 +200,6 @@ function MatchDetail({ game, assets, heading, chart: sharedChart }) {
   </>
 }
 
-const hasPendingReview = game => game?.settlement?.players.some(player => player.manualReview === 'pending')
 
 function CityMatchNotice({ settlement, pendingReview }) {
   const [expanded, setExpanded] = useState(false)
@@ -320,25 +330,14 @@ function RoomMatchContent({ game, assets, reload }) {
   </>
 }
 
-export function LatestRoomResult({ roomCode, latestGame, gameflow }) {
+export function LatestRoomResult({ game, reload }) {
   const assets = useAssets()
-  const gameKey = latestGame ? roomGameKey(latestGame) : null
-  const key = `${roomCode}/${gameKey}`
-  const { data: game, error, retry } = useRoomHistoryData(
-    gameKey && `/rooms/matches/${gameKey}`, { retryErrors: true },
-  )
-  const preparing = ['ChampSelect', 'Matchmaking', 'ReadyCheck', 'GameStart'].includes(gameflow?.phase)
-  const previous = !!latestGame && (preparing || (gameflow?.gameId && gameflow.gameId !== latestGame.gameId))
+  if (!game) return null
 
-  return <section className="room-latest-result" aria-label={previous ? '上一局赛果' : '本局赛果'}>
-    {!gameKey && <p className="history-empty" role="status">对局结束后，伤害数据和赛果会自动展现在这里。</p>}
-    {error && <p className="error" role="status">{error} 正在自动重试。</p>}
-    {gameKey && !game && !error && <p className="history-empty" role="status">正在同步本局赛果…</p>}
-    {game && <div className="room-result-content">
-      {game.platformId === 'SIMULATION' && <p className="simulation-label">模拟赛果</p>}
-      <RoomMatchContent key={key} game={game} assets={assets} reload={retry} />
-    </div>}
-  </section>
+  return <div className="room-result-content">
+    {game.platformId === 'SIMULATION' && <p className="simulation-label">模拟赛果</p>}
+    <RoomMatchContent game={game} assets={assets} reload={reload} />
+  </div>
 }
 
 export default function History({ selection, user, collectorStatus, openSettings, hasRoom }) {
@@ -452,45 +451,6 @@ export default function History({ selection, user, collectorStatus, openSettings
       </section>
     </div>
   </main>
-}
-
-function useRoomHistoryData(path, { poll = false, retryErrors = false } = {}) {
-  const [data, setData] = useState(null)
-  const [failure, setFailure] = useState(null)
-  const [revision, setRevision] = useState(0)
-
-  useEffect(() => {
-    if (!path) return
-    const controller = new AbortController()
-    let timer
-    let waitingForReview = false
-    async function load() {
-      let failed = false
-      try {
-        const value = await request(path, undefined, controller.signal)
-        if (controller.signal.aborted) return
-        waitingForReview = hasPendingReview(value)
-        setFailure(null)
-        setData({ path, value })
-      } catch (error) {
-        failed = true
-        if (!controller.signal.aborted) setFailure({ path, message: error.message })
-      } finally {
-        if ((poll || waitingForReview || retryErrors && failed) && !controller.signal.aborted) {
-          timer = window.setTimeout(load, poll ? 3000 : 2000)
-        }
-      }
-    }
-    setFailure(null)
-    void load()
-    return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [path, poll, retryErrors, revision])
-
-  return {
-    data: data?.path === path ? data.value : null,
-    error: failure?.path === path ? failure.message : null,
-    retry: () => setRevision(value => value + 1),
-  }
 }
 
 function EmptyHistory({ user, status, openSettings }) {

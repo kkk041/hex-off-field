@@ -1,18 +1,21 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, useCallback, useEffect, useRef, useState } from 'react'
 import {
-  ArrowRight, Eye, EyeOff, LogOut, Megaphone, Settings, Swords, UsersRound,
+  ArrowRight, Eye, EyeOff, LogOut, Megaphone, Settings, Swords, UserRound, UsersRound, X,
 } from 'lucide-react'
 import { request } from './api.js'
 import { useCollectorConnection } from './useCollectorConnection.js'
-import History from './History.jsx'
+import CollectorDownload from './CollectorDownload.jsx'
+import DeferredContent from './DeferredContent.jsx'
 import Avatar from './Avatar.jsx'
 import Room, { BindingInviteDialog, ImperialBrandDialog } from './Room.jsx'
 import { appliesImperialBrand, targetSelectionClosed } from './card-constraints.js'
-import Admin from './Admin.jsx'
-import HexLibrary from './HexLibrary.jsx'
-import Profile from './Profile.jsx'
+import './settings.css'
 
-import SiteUpdates from './SiteUpdates.jsx'
+const Admin = lazy(() => import('./Admin.jsx'))
+const HexLibrary = lazy(() => import('./HexLibrary.jsx'))
+const History = lazy(() => import('./History.jsx'))
+const Profile = lazy(() => import('./Profile.jsx'))
+const SiteUpdates = lazy(() => import('./SiteUpdates.jsx'))
 
 function Header({ user, pending, logout, openSettings, historyActive, adminActive, libraryActive, profileActive, updatesActive }) {
   return (
@@ -45,11 +48,19 @@ function Header({ user, pending, logout, openSettings, historyActive, adminActiv
 
 function SettingsDialog({ user, pending, error, save, close, clearError }) {
   const dialog = useRef(null)
+  const heading = useRef(null)
+  const status = user.bindingError ? 'error' : user.pendingRiotId ? 'pending' : user.riotId ? 'linked' : 'empty'
+  const statusLabel = { error: '待确认', pending: '校验中', linked: '已绑定', empty: '未绑定' }[status]
 
   useEffect(() => {
     const element = dialog.current
+    const opener = document.activeElement
     element.showModal()
-    return () => element.close()
+    heading.current?.focus()
+    return () => {
+      element.close()
+      if (opener?.isConnected) opener.focus()
+    }
   }, [])
 
   function submit(event) {
@@ -59,26 +70,37 @@ function SettingsDialog({ user, pending, error, save, close, clearError }) {
   }
 
   return (
-    <dialog ref={dialog} className="identity-dialog" aria-labelledby="identity-title" aria-describedby="identity-help"
+    <dialog ref={dialog} className="settings-dialog" aria-labelledby="settings-title"
       onCancel={(event) => { event.preventDefault(); if (!pending) close() }}>
-      <div className="identity-content">
-        <h2 id="identity-title">我的 LOL 账号</h2>
-        <p id="identity-help">填写你在国服 LOL 里的名字，打完就能找到你的战绩。</p>
-        {error && <p id="identity-error" className="error" role="alert">{error.message}</p>}
-        <form className="identity-form" onSubmit={submit}>
-          <label htmlFor="riot-id">游戏昵称和标签</label>
-          <input id="riot-id" name="riotId" required maxLength={164} defaultValue={user.pendingRiotId ?? user.riotId ?? ''}
-            placeholder="峡谷队友#12345" autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={!!pending}
-            aria-describedby={error ? 'identity-error' : 'identity-format'} onChange={clearError} />
-          <p id="identity-format" className="identity-format">把昵称和 # 后面的标签一起填上。</p>
-          {user.pendingRiotId && <p className="identity-format" role="status">{identityStatus(user)}</p>}
-          <div className="identity-actions">
-            <button type="button" className="button quiet" disabled={!!pending} onClick={close}>关闭</button>
-            <button type="submit" className="button primary" disabled={!!pending}>
-              {pending === 'bind' ? '正在保存…' : user.bindingError ? '重试' : '保存'}<ArrowRight aria-hidden="true" />
-            </button>
+      <header className="settings-header">
+        <h2 id="settings-title" ref={heading} tabIndex={-1}>个人设置</h2>
+        <button type="button" className="button quiet icon-button settings-close" disabled={!!pending}
+          onClick={close} aria-label="关闭个人设置">
+          <X aria-hidden="true" />
+        </button>
+      </header>
+      <div className="settings-grid">
+        <section className="settings-panel" aria-labelledby="settings-account-title">
+          <div className="settings-panel-heading">
+            <span className="settings-panel-icon" aria-hidden="true"><UserRound /></span>
+            <h3 id="settings-account-title">LOL 游戏账号</h3>
+            <span className="settings-status" data-tone={status}>{statusLabel}</span>
           </div>
-        </form>
+          <p className="settings-description">绑定国服账号，自动同步对局战绩。</p>
+          <form className="settings-form" onSubmit={submit}>
+            <label htmlFor="riot-id">游戏昵称和标签</label>
+            <input id="riot-id" name="riotId" required maxLength={164} defaultValue={user.pendingRiotId ?? user.riotId ?? ''}
+              placeholder="峡谷队友#12345" autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={!!pending}
+              aria-invalid={!!error} aria-describedby={error ? 'identity-error' : 'identity-format'} onChange={clearError} />
+            {error ? <p id="identity-error" className="error" role="alert">{error.message}</p>
+              : <p id="identity-format" className="settings-hint">格式示例：峡谷队友#12345</p>}
+            {user.pendingRiotId && <p className="settings-binding-note" data-tone={status} role="status">{identityStatus(user)}</p>}
+            <button type="submit" className="button primary settings-save" disabled={!!pending}>
+              {pending === 'bind' ? '正在保存…' : user.bindingError ? '重新校验' : '保存账号'}<ArrowRight aria-hidden="true" />
+            </button>
+          </form>
+        </section>
+        <CollectorDownload />
       </div>
     </dialog>
   )
@@ -200,6 +222,7 @@ function LiveApp({ showHistory, historySelection, showAdmin, showLibrary, showPr
   const [pending, setPending] = useState('')
   const [error, setError] = useState(null)
   const [syncError, setSyncError] = useState(false)
+  const [siteResponseMs, setSiteResponseMs] = useState(null)
   const [code, setCode] = useState('')
   const [settings, setSettings] = useState(false)
   const [dismissedBrand, setDismissedBrand] = useState(null)
@@ -231,13 +254,20 @@ function LiveApp({ showHistory, historySelection, showAdmin, showLibrary, showPr
     const controller = new AbortController()
     inFlight.current = controller
     try {
-      const result = await request('/state', undefined, controller.signal)
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(5000)])
+      const startedAt = performance.now()
+      const result = await request('/state', undefined, signal)
       if (!controller.signal.aborted) {
+        const sample = performance.now() - startedAt
+        setSiteResponseMs(previous => previous == null ? sample : (previous + sample) / 2)
         setState(result)
         setSyncError(false)
       }
     } catch {
-      if (!controller.signal.aborted) setSyncError(true)
+      if (!controller.signal.aborted) {
+        setSiteResponseMs(null)
+        setSyncError(true)
+      }
     } finally {
       if (inFlight.current === controller) inFlight.current = null
     }
@@ -249,18 +279,22 @@ function LiveApp({ showHistory, historySelection, showAdmin, showLibrary, showPr
   }, [refresh])
 
   const signedIn = !!user
+  const drafting = screen === 'room' && room.draft?.locked < room.draft?.participants
+  const refreshInterval = drafting ? 1000 : 2000
   useEffect(() => {
     if (!signedIn) return
     function refreshWhenVisible() {
       if (document.visibilityState === 'visible') void refresh()
     }
-    const interval = window.setInterval(refreshWhenVisible, 2000)
+    const interval = window.setInterval(refreshWhenVisible, refreshInterval)
     document.addEventListener('visibilitychange', refreshWhenVisible)
+    window.addEventListener('online', refreshWhenVisible)
     return () => {
       window.clearInterval(interval)
       document.removeEventListener('visibilitychange', refreshWhenVisible)
+      window.removeEventListener('online', refreshWhenVisible)
     }
-  }, [signedIn, refresh])
+  }, [signedIn, refresh, refreshInterval])
 
   useEffect(() => { heading.current?.focus() }, [screen])
 
@@ -268,31 +302,39 @@ function LiveApp({ showHistory, historySelection, showAdmin, showLibrary, showPr
     if (mutating.current) return
     mutating.current = true
     inFlight.current?.abort()
+    inFlight.current = null
     setPending(action)
     clearError()
+    const draftAction = action.startsWith('draft-pick-') || action.startsWith('draft-refresh-')
+    let syncDraft = false
     try {
-      const result = await request(path, body)
+      const result = await request(path, body, draftAction ? AbortSignal.timeout(5000) : undefined)
       setState(result)
       setSyncError(false)
       if (action === 'join' || action === 'logout') setCode('')
       if (action === 'logout') closeSettings()
     } catch (failure) {
       const identityError = action === 'bind' ? identityErrors[failure.status] : null
-      setError({ action, message: identityError ?? failure.message })
+      setError({ action, code: failure.code, roundId: draftAction ? body.roundId : undefined, message: identityError ?? failure.message })
+      syncDraft = draftAction && failure.status !== 401
       if (user && failure.status === 401) setState({ user: null, room: null })
     } finally {
       mutating.current = false
       setPending('')
+      if (syncDraft) void refresh()
     }
   }
 
   return (
     <>
       <Header user={user} pending={pending} logout={logout} openSettings={openSettings} historyActive={screen === 'history'} adminActive={screen === 'admin'} libraryActive={screen === 'cards'} profileActive={screen === 'profile'} updatesActive={screen === 'updates'} />
-      {screen === 'updates' && <SiteUpdates key={user.id} heading={heading} />}
-      {screen === 'profile' && <Profile key={user.id} user={user} openSettings={openSettings} />}
-      {screen === 'cards' && <HexLibrary />}
-      {screen === 'admin' && (user.isAdmin ? <Admin currentUser={user} registrationRequiresInvite={state.registrationRequiresInvite} /> : <main id="main" className="frame workspace"><p>需要管理员权限。</p><a href="#">返回房间</a></main>)}
+      <DeferredContent key={screen} fallback={<main id="main" className="frame loading" role="status">正在打开页面…</main>}>
+        {screen === 'updates' && <SiteUpdates key={user.id} heading={heading} />}
+        {screen === 'profile' && <Profile key={user.id} user={user} openSettings={openSettings} />}
+        {screen === 'cards' && <HexLibrary />}
+        {screen === 'admin' && (user.isAdmin ? <Admin currentUser={user} registrationRequiresInvite={state.registrationRequiresInvite} /> : <main id="main" className="frame workspace"><p>需要管理员权限。</p><a href="#">返回房间</a></main>)}
+        {screen === 'history' && <History key={`history-${user.id}`} selection={historySelection} user={user} collectorStatus={collectorStatus} openSettings={openSettings} hasRoom={!!room} />}
+      </DeferredContent>
       {!state && screen !== 'updates' && <main id="main" className="frame loading" aria-live="polite">
         <p>{syncError ? '暂时打不开页面，请重试。' : '正在打开 HexOffField…'}</p>
         {syncError && <button className="button secondary" onClick={() => void refresh()}>重试</button>}
@@ -300,9 +342,8 @@ function LiveApp({ showHistory, historySelection, showAdmin, showLibrary, showPr
       {screen === 'auth' && <Auth pending={pending} error={error?.message} clearError={clearError} requiresInvite={state.registrationRequiresInvite}
         submit={(action, body) => act(action, `/auth/${action}`, body)} />}
       {screen === 'lobby' && <Lobby code={code} setCode={setCode} pending={pending} error={settings ? null : error} act={act} clearError={clearError} heading={heading} />}
-      {screen === 'room' && <Room key={room.code} room={room} user={user} pending={pending} error={settings ? null : error} syncError={syncError}
+      {screen === 'room' && <Room key={room.code} room={room} user={user} pending={pending} error={settings ? null : error} syncError={syncError} siteResponseMs={siteResponseMs}
         act={act} heading={heading} simulationEnabled={state.simulationEnabled} collectorStatus={collectorStatus} openSettings={openSettings} clearError={clearError} incomingBinding={incomingBinding || showBrand} />}
-      {screen === 'history' && <History key={`history-${user.id}`} selection={historySelection} user={user} collectorStatus={collectorStatus} openSettings={openSettings} hasRoom={!!room} />}
       {user && settings && <SettingsDialog key={`settings-${user.id}`} user={user} pending={pending} error={error}
         save={(riotId) => act('bind', '/profile/riot-id', { riotId })} close={closeSettings} clearError={clearError} />}
       {incomingBinding && <BindingInviteDialog key={bindingInvite.id} invite={bindingInvite} roundId={room.draft.id}

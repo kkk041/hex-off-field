@@ -157,6 +157,7 @@ impl Rule {
         match self {
             Self::Milestone { variant } if variant == "warGod" => Some(10),
             Self::Milestone { variant } if variant == "warGod07" => Some(7),
+            Self::Milestone { variant } if variant == "warGod08" => Some(8),
             _ => None,
         }
     }
@@ -232,6 +233,10 @@ impl Rule {
             Self::Interaction { variant } if variant == "pressureRatio" => (
                 "原伤独占榜首时，第3、4名各扣自身原伤的10%。".into(),
                 "至少4位同队房间成员；第3、4名有并列则不触发。不设固定点数上限；同牌不叠加，不重新排位。".into()),
+            Self::Milestone { variant } if variant == "warGod08" => (
+                "每次击杀增加原始伤害的0.8%，无加成上限。".into(),
+                "只计算击杀，不含助攻。30次击杀加24%。加分向下取整，仅影响自己。".into(),
+            ),
             Self::Milestone { variant } if variant == "warGod07" => (
                 "每次击杀增加原始伤害的0.7%，无加成上限。".into(),
                 "只计算击杀，不含助攻。30次击杀加21%。加分向下取整，仅影响自己。".into(),

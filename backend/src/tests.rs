@@ -128,7 +128,7 @@ async fn only_room_owner_can_kick_a_current_teammate_without_erasing_hands() {
     let updates = api.call("/updates", None, guest, "").await;
     assert_eq!(updates.status(), 200);
     assert_eq!(updates.headers()["cache-control"], "no-store");
-    assert_eq!(updates.json::<Value>().await.unwrap()[0]["date"], "2026-12-09");
+    assert_eq!(updates.json::<Value>().await.unwrap()[0]["date"], "2026-12-10");
     let kick = json!({"roomCode":code,"userId":guest_id});
     assert_eq!(
         api.post("/rooms/kick", kick.clone(), "").await.status(),
@@ -381,8 +381,19 @@ async fn champ_select_deals_once_for_the_owner_room_and_reuses_prepared_hands() 
         )
     };
     let host_only = || Some(vec!["owner-puuid".into()]);
+    let spectator = store.register("spectator", "旁观队友", LEGACY_HASH).await.unwrap();
+    store.join_room(spectator.id, &code).await.unwrap();
     heartbeat(GamePhase::InProgress, None, None).await.unwrap();
+    let in_game = serde_json::to_value(store.room_for(guest.id).await.unwrap()).unwrap();
+    for member in in_game["members"].as_array().unwrap() {
+        assert_eq!(member["inMatch"], member["id"] != spectator.id);
+        assert!(member["inLolParty"].is_null());
+    }
     heartbeat(GamePhase::Lobby, host_only(), None).await.unwrap();
+    let lobby = serde_json::to_value(store.room_for(guest.id).await.unwrap()).unwrap();
+    for member in lobby["members"].as_array().unwrap() {
+        assert_eq!(member["inMatch"], false);
+    }
     heartbeat(GamePhase::ChampSelect, None, None).await.unwrap();
     let room = serde_json::to_value(store.room_for(guest.id).await.unwrap()).unwrap();
     assert_eq!(room["draft"]["id"], 2);

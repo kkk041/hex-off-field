@@ -13,6 +13,7 @@ use crate::{
 const ROUND_MS: i64 = 60_000;
 const BINDING_RESPONSE_MS: i64 = 10_000;
 const BINDING_PICK_MS: i64 = 30_000;
+const TARGET_PICK_RETRY_MS: i64 = 30_000;
 const SLOTS: usize = 3;
 pub(crate) const REBEL_HUNT_ID: &str = "rebel_hunt";
 pub(crate) static REBEL_HUNT: LazyLock<Card> = LazyLock::new(|| {
@@ -92,6 +93,7 @@ pub enum DraftError {
     CatalogSmall,
     UniqueTaken,
     GameStarted,
+    TargetPickRetry,
     PartyUnavailable,
     InvitePending,
     InviteTooLate,
@@ -158,6 +160,9 @@ struct Round {
     simulation: bool,
     deadline_at: i64,
     original_deadline_at: Option<i64>,
+    target_pick_retry_used: bool,
+    party_confirmed: bool,
+    party_started: bool,
     participants: i64,
     locked: i64,
     settled: bool,
@@ -225,6 +230,8 @@ pub struct DraftView {
     participants: i64,
     locked: i64,
     settled: bool,
+    #[serde(skip)]
+    party_started_with_confirmed_roster: bool,
     options: Vec<OptionView>,
     selections: Vec<SelectionView>,
     dealt_user_ids: Vec<i64>,
@@ -357,7 +364,7 @@ async fn latest_round(
     room_id: i64,
 ) -> Result<Option<Round>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT r.id, r.deadline_at, r.little_k, r.city_solo_user_id, r.original_deadline_at, r.reduced_city_bonus, r.isolated_city, r.shared_city, r.chaos_cap_enabled, r.rebel_user_id, r.simulation,
+        "SELECT r.id, r.deadline_at, r.little_k, r.city_solo_user_id, r.original_deadline_at, r.target_pick_retry_used, r.party_confirmed, r.party_started, r.reduced_city_bonus, r.isolated_city, r.shared_city, r.chaos_cap_enabled, r.rebel_user_id, r.simulation,
             (SELECT COUNT(*) FROM hex_hands WHERE round_id = r.id) AS participants,
             (SELECT COUNT(*) FROM hex_hands WHERE round_id = r.id AND (selected_slot IS NOT NULL OR binding_card_id IS NOT NULL)) AS locked,
             EXISTS(SELECT 1 FROM room_match WHERE hex_round_id = r.id) AS settled
@@ -453,6 +460,10 @@ async fn lock_selection(
 }
 
 impl DraftView {
+    pub(crate) fn has_active_player(&self, user_id: i64) -> bool {
+        self.party_started_with_confirmed_roster && self.dealt_user_ids.contains(&user_id)
+    }
+
     pub async fn load(
         connection: &mut SqliteConnection,
         room_id: i64,
@@ -518,6 +529,8 @@ impl DraftView {
             participants: round.participants,
             locked: round.locked,
             settled: round.settled,
+            party_started_with_confirmed_roster: round.party_confirmed && round.party_started
+                && !round.simulation && !round.settled,
             options,
             selections,
             dealt_user_ids,
@@ -916,9 +929,6 @@ impl Store {
             } else {
                 target_user_id
             };
-            if card.requires_target() {
-                check_target_timing(&mut tx, room.owner_id).await?;
-            }
             if card.requires_target() && target_user_id.is_none() {
                 return Err(DraftError::InvalidTarget.into());
             }
@@ -940,6 +950,25 @@ impl Store {
                         || matches!(card_id.as_str(), "fun_002" | "fun_003"))
                 {
                     return Err(DraftError::InvalidTarget.into());
+                }
+            }
+            if card.requires_target() {
+                match check_target_timing(&mut tx, room.owner_id).await {
+                    Err(StoreError::Draft(DraftError::GameStarted))
+                        if !round.target_pick_retry_used
+                            && round.deadline_at < locked_at + TARGET_PICK_RETRY_MS =>
+                    {
+                        sqlx::query("UPDATE hex_rounds SET deadline_at=?,
+                            original_deadline_at=COALESCE(original_deadline_at, deadline_at),
+                            target_pick_retry_used=1 WHERE id=?")
+                            .bind(locked_at + TARGET_PICK_RETRY_MS)
+                            .bind(round_id)
+                            .execute(&mut *tx)
+                            .await?;
+                        tx.commit().await?;
+                        return Err(DraftError::TargetPickRetry.into());
+                    }
+                    result => result?,
                 }
             }
             if card.rule.as_ref().is_some_and(crate::hex_rules::Rule::requires_consent) {
@@ -1567,6 +1596,21 @@ mod unique_tests {
                 .await,
             Err(StoreError::Draft(DraftError::GameStarted))
         ));
+        let short_deadline = now() + 2_000;
+        sqlx::query("UPDATE hex_rounds SET deadline_at=? WHERE id=?")
+            .bind(short_deadline).bind(round).execute(&store.0).await.unwrap();
+        assert!(matches!(store.update_draft(users[0], pick(Some(users[1])), true).await,
+            Err(StoreError::Draft(DraftError::TargetPickRetry))));
+        let retry: (i64, i64, bool) = sqlx::query_as(
+            "SELECT deadline_at,original_deadline_at,target_pick_retry_used FROM hex_rounds WHERE id=?",
+        ).bind(round).fetch_one(&store.0).await.unwrap();
+        assert!(retry.0 >= short_deadline + 27_000);
+        assert_eq!((retry.1, retry.2), (short_deadline, true));
+        assert!(matches!(store.update_draft(users[0], pick(Some(users[1])), true).await,
+            Err(StoreError::Draft(DraftError::GameStarted))));
+        let unchanged: i64 = sqlx::query_scalar("SELECT deadline_at FROM hex_rounds WHERE id=?")
+            .bind(round).fetch_one(&store.0).await.unwrap();
+        assert_eq!(unchanged, retry.0);
         sqlx::query("UPDATE collectors SET gameflow=NULL WHERE user_id=?")
             .bind(users[0])
             .execute(&store.0)

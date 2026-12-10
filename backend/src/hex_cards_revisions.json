@@ -1359,5 +1359,48 @@
         "variant": "warGod07"
       }
     }
+  },
+  {
+    "family": "v6_tactic_war_god",
+    "replaces": "v6_tactic_war_god_r2",
+    "card": {
+      "id": "v6_tactic_war_god_r3",
+      "category": "战术",
+      "name": "战神",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "milestone",
+        "variant": "warGod08"
+      }
+    }
+  },
+  {
+    "family": "v15_average",
+    "card": {
+      "id": "v15_average_r2",
+      "category": "战术",
+      "name": "绝对保底",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "milestone",
+        "variant": "roomAverageFlexible"
+      }
+    }
+  },
+  {
+    "family": "v15_scars",
+    "card": {
+      "id": "v15_scars_r2",
+      "category": "战术",
+      "name": "肉身成圣",
+      "effect": "",
+      "detail": "",
+      "rule": {
+        "kind": "milestone",
+        "variant": "scars60"
+      }
+    }
   }
 ]

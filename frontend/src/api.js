@@ -30,6 +30,7 @@ async function identifyTab() {
 
 export async function request(path, body, signal) {
   let response
+  let data
   try {
     tab ??= identifyTab()
     const headers = { 'X-Bridge-Tab': await tab }
@@ -42,16 +43,22 @@ export async function request(path, body, signal) {
         body: JSON.stringify(body),
       }),
     })
+    data = await response.json().catch(error => {
+      if (error instanceof SyntaxError) return null
+      throw error
+    })
   } catch (error) {
+    if (signal?.aborted) error = signal.reason
     if (error.name === 'AbortError') throw error
+    if (error.name === 'TimeoutError') throw Object.assign(new Error('服务器还没确认这次操作，正在同步当前选牌。'), { code: 'draftTimeout' })
     throw new Error('暂时连不上服务，请稍后重试。')
   }
 
-  const data = await response.json().catch(() => null)
   if (!response.ok || !data) {
     const message = errorCopy.get(data?.message) ?? data?.message ?? '暂时连不上服务，请稍后重试。'
     throw Object.assign(new Error(message), {
       status: response.status,
+      code: data?.code,
     })
   }
   return data

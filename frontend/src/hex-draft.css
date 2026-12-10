@@ -72,6 +72,7 @@
 .hex-actions .hex-pick:hover:not(:disabled) { background: var(--gold); color: var(--stage); }
 .hex-hint { margin-top: 14px; text-align: center; }
 .hex-hint.error { color: #ffb3b0; }
+.hex-choice-message { margin: 13px 0 0; padding: 9px 12px; border: 1px solid #8b6e40; border-radius: 7px; color: #ffe0a0; background: #332b20; font-size: 13px; line-height: 1.5; }
 .hex-result { display: flex; align-items: flex-start; gap: 14px; margin-top: 14px; padding: 18px; border: 1px solid #8c744b; background: #0e1a28d9; border-radius: 12px; }
 .hex-result-mark { display: grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: 50%; background: var(--gold); color: var(--stage); }
 .hex-result h3 { margin: 4px 0 8px; color: var(--stage-ink); font-size: 23px; }

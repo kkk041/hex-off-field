@@ -33,6 +33,12 @@ function SettlementRow({ player, rank, game, renderIcon, onReview, pendingReview
   const cardBadge = <HexCardBadge card={result.card} automatic={result.automatic} />
   const deltaLabel = cityApplied ? '海克斯与城邦净变化' : delta < 0 ? '海克斯净扣分' : '海克斯加成'
   const facts = calculationFacts(result, game)
+  const rule = result.appliedCard?.rule ?? result.card?.rule
+  const taken = game.players.find(player => player.participantId === result.participantId)?.stats?.totalDamageTaken
+  const scarsRate = rule?.kind === 'milestone' && !result.cardDisabled
+    ? ({ scars: 80, scars60: 60 })[rule.variant]
+    : undefined
+  const replacement = scarsRate && Number.isFinite(taken) ? Math.floor(taken * scarsRate / 100) : null
   async function submit(approved) {
     setSaving(true)
     setError('')
@@ -57,11 +63,17 @@ function SettlementRow({ player, rank, game, renderIcon, onReview, pendingReview
         </div> : cardBadge}
       </div>
     </div>
-    <div className="settlement-equation" aria-label={`原始伤害 ${result.originalDamage} 加上${deltaLabel} ${delta} 等于最终伤害 ${result.adjustedDamage}`}>
+    {replacement != null ? <div className="settlement-equation" aria-label={`总承伤 ${taken} 乘 ${scarsRate}% 得到替代原伤 ${replacement}，最终伤害 ${result.adjustedDamage}`}>
+      <div className="settlement-original"><span>原始伤害</span><strong>{fmt(result.originalDamage)}</strong></div>
+      <b aria-hidden="true">→</b>
+      <div className="settlement-bonus"><span>承伤 × {scarsRate}%</span><strong>{fmt(replacement)}</strong></div>
+      <b aria-hidden="true">{replacement === result.adjustedDamage ? '=' : '→'}</b>
+      <div className="settlement-final"><span>{pendingReview ? '暂算伤害' : '最终伤害'}</span><strong>{fmt(result.adjustedDamage)}</strong></div>
+    </div> : <div className="settlement-equation" aria-label={`原始伤害 ${result.originalDamage} 加上${deltaLabel} ${delta} 等于最终伤害 ${result.adjustedDamage}`}>
       <div className="settlement-original"><span>原始伤害</span><strong>{fmt(result.originalDamage)}</strong></div><b aria-hidden="true">{delta < 0 ? '−' : '+'}</b>
       <div className={`settlement-bonus${delta < 0 ? ' is-negative' : ''}`}><span>{deltaLabel}</span><strong>{fmt(Math.abs(delta))}</strong></div><b aria-hidden="true">=</b>
       <div className="settlement-final"><span>{pendingReview ? '暂算伤害' : '最终伤害'}</span><strong>{fmt(result.adjustedDamage)}</strong></div>
-    </div>
+    </div>}
     <button type="button" className="button quiet settlement-detail-button" aria-label={`${result.nickname}的计算详情`} aria-expanded={expanded} aria-controls={`calculation-${player.participantId}`} onClick={() => setExpanded(v => !v)}>{expanded ? '收起' : '详情'}{expanded ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}</button>
     </div>
     {result.displayDamage != null && <p className="settlement-reverse">两极反转彩蛋 <strong>{result.displayDamage}</strong><span>仅倒序展示，排名按真实分数</span></p>}
@@ -79,7 +91,7 @@ function SettlementRow({ player, rank, game, renderIcon, onReview, pendingReview
     </div>}
     {expanded && <section id={`calculation-${player.participantId}`} className="settlement-calculation" aria-label={`${result.nickname}的计算详情`}>
       {result.cityAdjustment && <p>{cityAdjustmentText(result.cityAdjustment)}</p>}
-      <p>{cityApplied ? `海克斯结算后 ${fmt(result.preCityDamage)}，计入${cityComparison ? `「${cityRole}」的` : ''}城邦规则后为 ${fmt(result.adjustedDamage)}。` : delta === 0 ? '本局海克斯净变化为0，具体过程见下方。' : '海克斯净变化包含个人牌效与好友互动。'}</p>
+      <p>{cityApplied ? `海克斯结算后 ${fmt(result.preCityDamage)}，计入${cityComparison ? `「${cityRole}」的` : ''}城邦规则后为 ${fmt(result.adjustedDamage)}。` : replacement != null ? `用 ${fmt(taken)} × ${scarsRate}% 得到 ${fmt(replacement)}，替代原始伤害。` : delta === 0 ? '本局海克斯净变化为0，具体过程见下方。' : '海克斯净变化包含个人牌效与好友互动。'}</p>
       <p className="calculation-rule"><strong>{result.card?.name ?? '未选牌'}</strong>{result.card?.effect}</p>{result.card?.detail && <p>{result.card.detail}</p>}
       {!!facts.length && <dl>{facts.map(([label, value], i) => <div key={i}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
       {result.appliedCard && <p>本局实际抽中：{result.appliedCard.name} · {result.appliedCard.effect}</p>}
