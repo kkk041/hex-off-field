@@ -7,7 +7,7 @@ use crate::{
     draft::LockedHand,
     hex_rules::Rule,
     matches::{MatchReport, Player},
-    settlement::Entrant,
+    settlement::{Entrant, ResultRow},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -17,6 +17,60 @@ pub(crate) enum ReviewStatus {
     Approved,
     Rejected,
     Ineligible,
+}
+
+pub(crate) const MAX_PREDICTED_DAMAGE: i64 = 9_007_199_254_735_991;
+const PREDICTION_MARGIN: i64 = 5_000;
+const PREDICTION_RATE: i64 = 18;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DamagePrediction {
+    expected: i64,
+    lower: i64,
+    upper: i64,
+}
+
+impl DamagePrediction {
+    pub(crate) fn new(expected: i64) -> Self {
+        Self {
+            expected,
+            lower: expected.saturating_sub(PREDICTION_MARGIN).max(0),
+            upper: expected.saturating_add(PREDICTION_MARGIN),
+        }
+    }
+
+    fn contains(&self, raw: i64) -> bool {
+        (self.lower..=self.upper).contains(&raw)
+    }
+}
+
+fn prediction_amount(raw: i64) -> i64 {
+    (i128::from(raw.max(0)) * i128::from(PREDICTION_RATE) / 100) as i64
+}
+
+pub(crate) fn deduct_prediction_damage(entrants: &[Entrant<'_>], rows: &mut [ResultRow]) {
+    let approved: Vec<_> = entrants.iter().zip(rows.iter()).enumerate()
+        .filter(|(_, (_, row))| row.damage_prediction.is_some() && row.manual_review == Some(ReviewStatus::Approved))
+        .map(|(index, (entrant, row))| (index, entrant.player.team_id, row.nickname.clone()))
+        .collect();
+    for (index, (entrant, row)) in entrants.iter().zip(rows).enumerate() {
+        let amount = prediction_amount(row.original_damage);
+        let mut deducted = 0i64;
+        for (source, team_id, holder_name) in &approved {
+            if index == *source || entrant.player.team_id != *team_id {
+                continue;
+            }
+            deducted = deducted.saturating_add(amount);
+            row.team_effects.push(format!("土块：{holder_name}达标，按你的原伤扣除 {amount}（{PREDICTION_RATE}%）。"));
+        }
+        if deducted > 0 {
+            if deducted > row.adjusted_damage {
+                row.team_effects.push("土块：累计扣分超过当前伤害，结算伤害最低记为 0。".into());
+            }
+            row.adjusted_damage = row.adjusted_damage.saturating_sub(deducted).max(0);
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -33,6 +87,8 @@ pub(crate) struct ReviewContext {
     pub decisions: BTreeMap<i64, bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub city: Option<City>,
+    #[serde(default)]
+    pub extras: crate::round_effects::RoundExtras,
     entrants: Vec<ReviewEntrant>,
 }
 
@@ -51,11 +107,13 @@ impl ReviewContext {
         entrants: &[Entrant<'_>],
         decisions: &BTreeMap<i64, bool>,
         city: Option<City>,
+        extras: &crate::round_effects::RoundExtras,
     ) -> Self {
         Self {
             team_towers: report.team_towers,
             decisions: decisions.clone(),
             city,
+            extras: extras.clone(),
             entrants: entrants
                 .iter()
                 .map(|entrant| ReviewEntrant {
@@ -95,7 +153,25 @@ pub(crate) fn evaluate(
     player: &Player,
     raw: i64,
     decision: Option<bool>,
+    prediction: Option<&DamagePrediction>,
 ) -> Option<(ReviewStatus, i64, String)> {
+    if rule.uses_damage_prediction() {
+        return Some(match prediction {
+            None => (ReviewStatus::Ineligible, raw, "赛前未锁定预估伤害。".into()),
+            Some(prediction) if !prediction.contains(raw) => (
+                ReviewStatus::Ineligible, raw, "原始对英雄伤害超出预估区间。".into(),
+            ),
+            Some(_) => match decision {
+                None => (ReviewStatus::Pending, raw, "伤害已落在预估区间内，等待房主确认本局没有故意控分。".into()),
+                Some(false) => (ReviewStatus::Rejected, raw, "房主判定未达标，土块不生效。".into()),
+                Some(true) => {
+                    let bonus = prediction_amount(raw);
+                    (ReviewStatus::Approved, raw.saturating_add(bonus),
+                        format!("房主确认达标。自身原伤 {raw} × {PREDICTION_RATE}% 增加 {bonus}，同队参赛的房间队友各按自己的原伤扣 {PREDICTION_RATE}%。"))
+                }
+            },
+        });
+    }
     let rate = rule.manual_rate()?;
     let Rule::Milestone { variant } = rule else {
         return None;

@@ -128,7 +128,26 @@ async fn only_room_owner_can_kick_a_current_teammate_without_erasing_hands() {
     let updates = api.call("/updates", None, guest, "").await;
     assert_eq!(updates.status(), 200);
     assert_eq!(updates.headers()["cache-control"], "no-store");
-    assert_eq!(updates.json::<Value>().await.unwrap()[0]["date"], "2026-12-10");
+    let updates = updates.json::<Value>().await.unwrap();
+    let published: Value = serde_json::from_str(include_str!("site_updates.json")).unwrap();
+    assert_eq!(updates[0]["date"], published[0]["date"]);
+    let farewell_path = "/rooms/cities/perfect-farewell";
+    let confirmed = json!({"roomCode":code,"confirmed":true});
+    assert_eq!(api.post(farewell_path, confirmed.clone(), guest).await.status(), 403);
+    assert_eq!(api.post(farewell_path, json!({"roomCode":code,"confirmed":false}), owner).await.status(), 422);
+    assert_eq!(api.state(owner).await["room"]["farewellQueued"], false);
+    assert_eq!(api.post(farewell_path, confirmed, owner).await.status(), 200);
+    assert_eq!(api.state(guest).await["room"]["farewellQueued"], true);
+    let room_id = sqlx::query_scalar("SELECT id FROM rooms WHERE owner_id=?")
+        .bind(owner_id).fetch_one(&store.0).await.unwrap();
+    let mut tx = store.room_write().await.unwrap();
+    crate::draft::deal_round(&mut tx, room_id, vec![*owner_id, *guest_id, *other_id], None, false).await.unwrap();
+    tx.commit().await.unwrap();
+    let farewell = api.state(guest).await;
+    assert_eq!(farewell["room"]["farewellQueued"], false);
+    assert_eq!(farewell["room"]["draft"]["city"], "perfectFarewell");
+    // Reset this independent scenario so the existing kick assertions can start a new draft.
+    sqlx::query("DELETE FROM hex_rounds WHERE room_id=?").bind(room_id).execute(&store.0).await.unwrap();
     let kick = json!({"roomCode":code,"userId":guest_id});
     assert_eq!(
         api.post("/rooms/kick", kick.clone(), "").await.status(),
@@ -438,7 +457,7 @@ async fn champ_select_deals_once_for_the_owner_room_and_reuses_prepared_hands() 
     let room = serde_json::to_value(store.room_for(owner.id).await.unwrap()).unwrap();
     assert_eq!(room["draft"]["id"], 5);
     assert_eq!(room["draft"]["locked"], 0);
-    assert_eq!(room["draft"]["options"].as_array().unwrap().len(), 3);
+    assert_eq!(room["draft"]["options"].as_array().unwrap().len(), 4);
 
     // A new LCU session also catches a requeue that fell between polls.
     heartbeat(GamePhase::ChampSelect, host_only(), Some("600")).await.unwrap();
@@ -882,7 +901,7 @@ async fn admin_permissions_versions_and_account_disable_are_enforced() {
     let before = api.state(&cookies[0]).await;
     let old = before["room"]["draft"]["options"][0]["card"].clone();
     let round = before["room"]["draft"]["id"].clone();
-    let invalid = json!({"id":old["id"],"enabled":true,"card":{"id":"ignored","name":"越界测试","category":"战术","effect":"骗过说明","rule":{"kind":"boost","condition":"always","rate":0.16}}});
+    let invalid = json!({"id":old["id"],"enabled":true,"card":{"id":"ignored","name":"越界测试","category":"增伤","effect":"骗过说明","rule":{"kind":"boost","condition":"always","rate":0.16}}});
     assert_eq!(
         api.post("/admin/cards", invalid.clone(), &cookies[1])
             .await
@@ -895,7 +914,7 @@ async fn admin_permissions_versions_and_account_disable_are_enforced() {
             .status(),
         422
     );
-    let edited = json!({"id":old["id"],"enabled":true,"card":{"id":"ignored","name":"新版测试","category":"战术","effect":"不会使用此说明","rule":{"kind":"boost","condition":"always","rate":0.1}}});
+    let edited = json!({"id":old["id"],"enabled":true,"card":{"id":"ignored","name":"新版测试","category":"增伤","effect":"不会使用此说明","rule":{"kind":"boost","condition":"always","rate":0.1}}});
     api.post("/admin/cards", edited.clone(), &cookies[0])
         .await
         .error_for_status()
@@ -977,14 +996,14 @@ async fn admin_permissions_versions_and_account_disable_are_enforced() {
     assert_eq!(account["hands"].as_array().unwrap().len(), 1);
     assert_eq!(account["hands"][0]["selectedCard"]["id"], old["id"]);
     assert_eq!(account["hands"][0]["selectedCard"]["effect"], old["effect"]);
-    assert_eq!(account["hands"][0]["options"].as_array().unwrap().len(), 3);
+    assert_eq!(account["hands"][0]["options"].as_array().unwrap().len(), 4);
     let overview: Value = api
         .call("/admin", None, &cookies[0], "")
         .await
         .json()
         .await
         .unwrap();
-    assert_eq!(overview["counts"]["cards"], 72);
+    assert_eq!(overview["counts"]["cards"], 77);
     assert!(
         overview["cards"]
             .as_array()
@@ -1016,17 +1035,22 @@ async fn admin_permissions_versions_and_account_disable_are_enforced() {
     assert!(public_cards.iter().all(|card| card["enabled"] == true));
     let library: Vec<Value> = api.call("/cards?includeDisabled=true", None, &cookies[1], "")
         .await.error_for_status().unwrap().json().await.unwrap();
-    assert!(library.iter().any(|card| card["id"] == retired_id && card["enabled"] == false));
+    let disabled_id = "v2_fun_05_balance_20261213";
+    assert!(library.iter().any(|card| card["id"] == retired_id && card["status"] == "retired"));
+    assert!(library.iter().any(|card| card["id"] == disabled_id && card["status"] == "disabled"));
+    let retired_path = format!("/admin/cards/{retired_id}/enable");
+    assert_eq!(api.post(&retired_path, json!({}), &cookies[0]).await.status(), 404);
     let body_sql = "SELECT body FROM hex_catalog WHERE id=? AND current=1";
-    let saved: String = sqlx::query_scalar(body_sql).bind(retired_id).fetch_one(&store.0).await.unwrap();
-    let enable_path = format!("/admin/cards/{retired_id}/enable");
+    let saved: String = sqlx::query_scalar(body_sql).bind(disabled_id).fetch_one(&store.0).await.unwrap();
+    let enable_path = format!("/admin/cards/{disabled_id}/enable");
     assert_eq!(api.post(&enable_path, json!({}), &cookies[1]).await.status(), 403);
     api.post(&enable_path, json!({}), &cookies[0]).await.error_for_status().unwrap();
-    let unchanged: String = sqlx::query_scalar(body_sql).bind(retired_id).fetch_one(&store.0).await.unwrap();
+    let unchanged: String = sqlx::query_scalar(body_sql).bind(disabled_id).fetch_one(&store.0).await.unwrap();
     assert_eq!(saved, unchanged);
     let library: Vec<Value> = api.call("/cards", None, &cookies[1], "")
         .await.error_for_status().unwrap().json().await.unwrap();
-    assert!(library.iter().any(|card| card["id"] == retired_id && card["enabled"] == true));
+    assert!(library.iter().all(|card| card["id"] != retired_id));
+    assert!(library.iter().any(|card| card["id"] == disabled_id && card["status"] == "enabled"));
     api.post(
         &format!("/admin/users/{}", guest.id),
         json!({"disabled":true}),
@@ -1095,22 +1119,36 @@ async fn bundled_balance_publishes_once_preserving_saved_cards_admin_edits_and_d
         .register("balance_admin", "管理员", LEGACY_HASH)
         .await
         .unwrap();
-    let edit = serde_json::from_value(json!({"id":"v2_convert_05_buff_v9","enabled":true,"card":{
-        "id":"ignored","category":"战术","name":"自定义保留","effect":"","rule":{"kind":"boost","condition":"always","rate":0.09}
+    let edit = serde_json::from_value(json!({"id":"v2_convert_05_balance_20261213_death_share","enabled":true,"card":{
+        "id":"ignored","category":"增伤","name":"自定义保留","effect":"","rule":{"kind":"boost","condition":"always","rate":0.09}
     }})).unwrap();
     store
         .admin_save_card(admin.id, edit)
         .await
         .unwrap()
         .unwrap();
+    // Simulate display labels written before the two-category catalog.
+    sqlx::query("UPDATE hex_catalog SET body=json_set(body,'$.category', CASE family
+        WHEN 'v2_fun_01' THEN '趣味' WHEN 'v3_team_mercy' THEN '协作' ELSE '转化' END)
+        WHERE family IN ('v2_convert_02', 'v3_team_mercy', 'v2_fun_01')")
+        .execute(&store.0).await.unwrap();
     store.0.close().await;
     let reopened = Store::open(&path).await.unwrap();
+    let categories: Vec<(String, String)> = sqlx::query_as(
+        "SELECT DISTINCT family,json_extract(body,'$.category') FROM hex_catalog
+         WHERE family IN ('v2_convert_02', 'v3_team_mercy', 'v2_fun_01') ORDER BY family",
+    ).fetch_all(&reopened.0).await.unwrap();
+    assert_eq!(categories, vec![
+        ("v2_convert_02".into(), "增伤".into()),
+        ("v2_fun_01".into(), "增伤".into()),
+        ("v3_team_mercy".into(), "趣味".into()),
+    ]);
     let current: String =
         sqlx::query_scalar("SELECT id FROM hex_catalog WHERE family='v2_convert_02' AND current=1")
             .fetch_one(&reopened.0)
             .await
             .unwrap();
-    assert_eq!(current, "v2_convert_02_buff_v9");
+    assert_eq!(current, "v2_convert_02_enchanter_20261213");
     let still_old: String =
         sqlx::query_scalar("SELECT body FROM hex_catalog WHERE id='v2_convert_02'")
             .fetch_one(&reopened.0)
@@ -1141,13 +1179,13 @@ async fn bundled_balance_publishes_once_preserving_saved_cards_admin_edits_and_d
     .fetch_one(&reopened.0)
     .await
     .unwrap();
-    assert_eq!(disabled, ("v2_convert_04".into(), 0));
+    assert_eq!(disabled, ("v2_convert_04_death_share".into(), 0));
     let edited: String =
         sqlx::query_scalar("SELECT id FROM hex_catalog WHERE family='v2_convert_05' AND current=1")
             .fetch_one(&reopened.0)
             .await
             .unwrap();
-    assert_eq!(edited, "v2_convert_05_r6");
+    assert_eq!(edited, "v2_convert_05_r8");
     let capped_current: i64 = sqlx::query_scalar("SELECT count(*) FROM hex_catalog WHERE current=1 AND enabled=1 AND json_extract(body,'$.rule.kind')='conversion' AND (json_extract(body,'$.rule.absoluteCap')>0 OR json_extract(body,'$.rule.cap')>0)")
         .fetch_one(&reopened.0).await.unwrap();
     assert_eq!(capped_current, 0);
@@ -1406,7 +1444,15 @@ async fn room_draft_refreshes_each_slot_once_and_locks_current_cards() {
     for option in draft["options"].as_array().unwrap() {
         assert!(seen.insert(option["card"]["id"].as_str().unwrap().to_owned()));
     }
-    assert_eq!(seen.len(), 3);
+    assert_eq!(seen.len(), 4);
+    for slot in 0..3 {
+        assert_eq!(draft["options"][slot]["card"]["category"], "增伤");
+        assert_eq!(draft["options"][slot]["refreshable"], true);
+    }
+    assert_eq!(draft["options"][3]["card"]["category"], "趣味");
+    assert_eq!(draft["options"][3]["refreshable"], false);
+    let fun_slot = json!({"roundId":id,"slot":3,"cardId":draft["options"][3]["card"]["id"]});
+    assert_eq!(api.post("/rooms/draft/refresh", fun_slot, host).await.status(), 409);
     let mut current = draft.clone();
     for slot in 0..3 {
         let previous_card = current["options"][slot]["card"]["id"].clone();
@@ -1421,7 +1467,7 @@ async fn room_draft_refreshes_each_slot_once_and_locks_current_cards() {
             .unwrap();
         let after = &refreshed["room"]["draft"];
         assert_eq!(after["deadlineAt"], draft["deadlineAt"]);
-        for other in (0..3).filter(|&other| other != slot) {
+        for other in (0..4).filter(|&other| other != slot) {
             assert_eq!(after["options"][other], current["options"][other]);
         }
         assert!(
@@ -1433,6 +1479,7 @@ async fn room_draft_refreshes_each_slot_once_and_locks_current_cards() {
             )
         );
         assert_eq!(after["options"][slot]["refreshed"], true);
+        assert_eq!(after["options"][slot]["card"]["category"], "增伤");
         assert_eq!(
             api.post("/rooms/draft/pick", payload, host).await.status(),
             409
@@ -1451,7 +1498,7 @@ async fn room_draft_refreshes_each_slot_once_and_locks_current_cards() {
         );
         current = after.clone();
     }
-    assert_eq!(seen.len(), 6);
+    assert_eq!(seen.len(), 7);
     assert_eq!(
         api.state(host).await["room"]["draft"]["options"],
         current["options"]
@@ -1511,7 +1558,7 @@ async fn room_draft_refreshes_each_slot_once_and_locks_current_cards() {
     let auto = api.state(guest).await["room"]["draft"].clone();
     assert_eq!(auto["automatic"], true);
     assert_eq!(auto["locked"], 2);
-    assert!((0..3).contains(&auto["selectedSlot"].as_i64().unwrap()));
+    assert!((0..4).contains(&auto["selectedSlot"].as_i64().unwrap()));
     assert_eq!(auto["options"], waiting["options"]);
     let guest_slot = auto["selectedSlot"].as_u64().unwrap() as usize;
     assert!(
@@ -1541,12 +1588,12 @@ async fn room_draft_refreshes_each_slot_once_and_locks_current_cards() {
             .as_array()
             .unwrap()
             .len(),
-        3
+        4
     );
     let round = api.state(host).await["room"]["draft"]["id"].as_i64().unwrap();
-    sqlx::query("UPDATE hex_hands SET cards=json_set(cards, '$[0]', 'v12_team_twin') WHERE round_id=? AND user_id=?")
+    sqlx::query("UPDATE hex_hands SET cards=json_set(cards, '$[6]', 'v12_team_twin') WHERE round_id=? AND user_id=?")
         .bind(round).bind(host_id).execute(&store.0).await.unwrap();
-    let pick = json!({"roundId":round,"slot":0,"cardId":"v12_team_twin","targetUserId":guest_id});
+    let pick = json!({"roundId":round,"slot":3,"cardId":"v12_team_twin","targetUserId":guest_id});
     let original_deadline = now() + 2_000;
     sqlx::query("UPDATE hex_rounds SET deadline_at=? WHERE id=?")
         .bind(original_deadline).bind(round).execute(&store.0).await.unwrap();
@@ -1563,6 +1610,8 @@ async fn room_draft_refreshes_each_slot_once_and_locks_current_cards() {
     ).bind(round).fetch_one(&store.0).await.unwrap();
     assert_eq!(original, original_deadline);
     assert_eq!(extended - expires_at, 30_000);
+    assert_eq!(invite["expiresAt"], expires_at);
+    assert!((29_000..=30_000).contains(&(expires_at - shared["room"]["draft"]["serverNow"].as_i64().unwrap())));
     let mut response = json!({"roundId":round,"inviteId":invite["id"],"accept":true});
     assert_eq!(api.post("/rooms/draft/binding", response.clone(), late).await.status(), 403);
     response["accept"] = json!(false);
@@ -1577,14 +1626,30 @@ async fn room_draft_refreshes_each_slot_once_and_locks_current_cards() {
         .bind(now() - 1).bind(round).execute(&store.0).await.unwrap();
     crate::draft::settle_expired(&store).await.unwrap();
     assert_eq!(api.state(guest).await["room"]["draft"]["locked"], 0);
-    // Restore time for the existing reject-then-reinvite flow.
+    // Simulate a later invitation expiring with a separate 30-second pick window.
     sqlx::query("UPDATE hex_rounds SET deadline_at=? WHERE id=?")
-        .bind(now() + 60_000).bind(round).execute(&store.0).await.unwrap();
+        .bind(now() + 62_000).bind(round).execute(&store.0).await.unwrap();
+    assert_eq!(api.post("/rooms/draft/pick", pick.clone(), host).await.status(), 200);
+    let expired_at = now() - 1;
+    sqlx::query("UPDATE hex_binding_invites SET expires_at=? WHERE round_id=?")
+        .bind(expired_at).bind(round).execute(&store.0).await.unwrap();
+    sqlx::query("UPDATE hex_rounds SET deadline_at=? WHERE id=?")
+        .bind(expired_at + 30_000).bind(round).execute(&store.0).await.unwrap();
+    let expired = api.state(guest).await;
+    let draft = &expired["room"]["draft"];
+    let expired_response = json!({"roundId":round,"inviteId":draft["bindingInvite"]["id"],"accept":true});
+    assert_eq!(draft["bindingInvite"]["expired"], true);
+    assert_eq!(api.post("/rooms/draft/binding", expired_response, guest).await.status(), 409);
+    crate::draft::settle_expired(&store).await.unwrap();
+    assert_eq!(api.state(guest).await["room"]["draft"]["locked"], 0);
+    // Guest can now pick manually. Leave enough time to test another invitation.
 
     sqlx::query("UPDATE hex_hands SET cards=json_set(cards, '$[0]', 'v2_tactic_01') WHERE round_id=? AND user_id=?")
         .bind(round).bind(guest_id).execute(&store.0).await.unwrap();
     let guest_pick = json!({"roundId":round,"slot":0,"cardId":"v2_tactic_01"});
     assert_eq!(api.post("/rooms/draft/pick", guest_pick.clone(), guest).await.status(), 200);
+    sqlx::query("UPDATE hex_rounds SET deadline_at=? WHERE id=?")
+        .bind(now() + 62_000).bind(round).execute(&store.0).await.unwrap();
     assert_eq!(api.post("/rooms/draft/pick", pick, host).await.status(), 200);
     response["accept"] = json!(true);
     assert_eq!(api.post("/rooms/draft/binding", response.clone(), guest).await.status(), 409);
@@ -1606,6 +1671,12 @@ async fn room_draft_refreshes_each_slot_once_and_locks_current_cards() {
     let recorded: (String, String) = sqlx::query_as("SELECT card_id,options FROM hex_pick_events WHERE round_id=? AND user_id=?")
         .bind(round).bind(guest_id).fetch_one(&store.0).await.unwrap();
     assert_eq!(recorded, ("v12_team_twin".into(), "[]".into()));
+    let sender_pick: (String, String) = sqlx::query_as("SELECT card_id,options FROM hex_pick_events WHERE round_id=? AND user_id=?")
+        .bind(round).bind(host_id).fetch_one(&store.0).await.unwrap();
+    assert_eq!(sender_pick.0, "v12_team_twin");
+    let offers: Vec<String> = serde_json::from_str(&sender_pick.1).unwrap();
+    assert_eq!(offers.len(), 4);
+    assert_eq!(offers[3], "v12_team_twin");
 
     let next = json!({"roomCode":room,"previousRoundId":round,"simulation":true});
     // A recipient who has not picked must also count as locked and skip timeout selection.
@@ -1616,9 +1687,9 @@ async fn room_draft_refreshes_each_slot_once_and_locks_current_cards() {
     assert_eq!(api.post("/rooms/draft/start", next, host).await.status(), 200);
     let draft = api.state(host).await["room"]["draft"].clone();
     let round = draft["id"].as_i64().unwrap();
-    sqlx::query("UPDATE hex_hands SET cards=json_set(cards, '$[0]', 'v12_team_twin') WHERE round_id=? AND user_id=?")
+    sqlx::query("UPDATE hex_hands SET cards=json_set(cards, '$[6]', 'v12_team_twin') WHERE round_id=? AND user_id=?")
         .bind(round).bind(host_id).execute(&store.0).await.unwrap();
-    let pick = json!({"roundId":round,"slot":0,"cardId":"v12_team_twin","targetUserId":guest_id});
+    let pick = json!({"roundId":round,"slot":3,"cardId":"v12_team_twin","targetUserId":guest_id});
     assert_eq!(api.post("/rooms/draft/pick", pick, host).await.status(), 200);
     let guest_draft = api.state(guest).await["room"]["draft"].clone();
     let invite_id = &guest_draft["bindingInvite"]["id"];
@@ -2023,6 +2094,20 @@ async fn migrate_legacy_identities_and_report_a_room_match() {
     scored["gameDuration"] = json!(180);
     scored["players"][0]["stats"]["totalDamageDealtToChampions"] = json!(25000);
     scored["players"][0]["stats"]["totalHeal"] = json!(5000);
+    // Room uploads include additional client and event statistics beyond the base scoreboard.
+    let stats = scored["players"][0]["stats"].as_object_mut().unwrap();
+    for index in stats.len()..129 {
+        stats.insert(format!("extraClientStat{index}"), json!(1));
+    }
+    let mut over_limit = scored.clone();
+    let stats = over_limit["players"][0]["stats"].as_object_mut().unwrap();
+    for index in stats.len()..161 {
+        stats.insert(format!("extraClientStat{index}"), json!(1));
+    }
+    assert_eq!(
+        api.bearer("/match/report", Some(over_limit), &token).await.status(),
+        422
+    );
     assert_eq!(
         api.bearer("/match/report", Some(scored.clone()), &token)
             .await
@@ -2047,6 +2132,7 @@ async fn migrate_legacy_identities_and_report_a_room_match() {
         25000
     );
     assert!(room_result["players"][0].get("puuid").is_none());
+    assert_eq!(room_result["players"][0]["stats"]["extraClientStat128"], 1);
     let host_result = &room_result["settlement"]["players"][0];
     assert_eq!(host_result["card"]["id"], "dmg_001");
     assert_eq!(host_result["originalDamage"], 25000);
@@ -2159,4 +2245,43 @@ async fn migrate_legacy_identities_and_report_a_room_match() {
         401
     );
     assert_eq!(api.state(owner).await["collectorStatus"], "unpaired");
+}
+
+#[tokio::test]
+async fn profile_changes_the_signed_in_users_nickname_and_serves_a_versioned_avatar() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("profile.sqlite")).await.unwrap();
+    let user = store.register("profile_test", "旧昵称", LEGACY_HASH).await.unwrap();
+    let secret = "c".repeat(64);
+    let hash = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&secret));
+    store.add_session(&hash, user.id, now() + 60_000).await.unwrap();
+    let cookie = format!("tongzhuo_session={secret}");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = Api { client: Client::new(), url: format!("http://{}", listener.local_addr().unwrap()) };
+    let router = api::router(store, false, true);
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    let png = "89504e470d0a1a0a0000000d4948445200000001000000010804000000b51c0c020000000b4944415478da6364f80f00010501012718e3660000000049454e44ae426082";
+    let save = json!({"nickname":"  新昵称  ","avatarPng":png});
+    assert_eq!(api.post("/profile/details", save.clone(), "").await.status(), 401);
+    assert_eq!(api.post("/profile/details", json!({"nickname":"新昵称","avatarPng":"3c7376673e"}), &cookie).await.status(), 400);
+    let state: Value = api.post("/profile/details", save, &cookie).await.error_for_status().unwrap().json().await.unwrap();
+    let version = state["user"]["avatarUpdatedAt"].as_i64().unwrap();
+    assert_eq!(state["user"]["nickname"], "新昵称");
+    let path = format!("/profile/avatar/{}/{version}", user.id);
+    let image = api.call(&path, None, &cookie, "").await.error_for_status().unwrap();
+    assert_eq!(image.headers()["content-type"], "image/png");
+    assert_eq!(hex::encode(image.bytes().await.unwrap()), png);
+    assert_eq!(api.call(&path, None, "", "").await.status(), 401);
+
+    let appearance = "/profile/appearance";
+    let chains = json!({"lowestDamageEffect":"chains"});
+    assert_eq!(state["user"]["lowestDamageEffect"], "chains");
+    assert_eq!(api.post(appearance, chains.clone(), "").await.status(), 401);
+    assert_eq!(api.post(appearance, json!({"lowestDamageEffect":"ghostTear"}), &cookie).await.status(), 400);
+    assert_eq!(api.post(appearance, json!({"lowestDamageEffect":"unsupported"}), &cookie).await.status(), 400);
+    api.post(appearance, chains, &cookie).await.error_for_status().unwrap();
+    let state = api.state(&cookie).await;
+    assert_eq!(state["user"]["lowestDamageEffect"], "chains");
+    assert_eq!(state["user"]["avatarUpdatedAt"], version);
 }

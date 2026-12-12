@@ -20,6 +20,28 @@ export const cityEvents = {
     effect: '己方每击杀一次，每位房间队友各抽 1～5% 伤害加成。己方每死亡一次，再各抽 1～5% 扣减。',
     detail: '计入游戏里同队五人的击杀和死亡，加减相抵后按净变化结算。',
   },
+  quickRefine: {
+    route: 'quick-refine',
+    name: '顷刻炼化',
+    scope: '全房共享',
+    effect: '亲手击杀后 1 秒内再次击杀敌方英雄，每次伤害加 3%。',
+    detail: '按毫秒比较你相邻两次亲手击杀，首杀不计。连续三杀若两段间隔都不超过 1 秒，就加 6%。无加成上限。',
+  },
+  perfectFarewell: {
+    route: 'perfect-farewell',
+    name: '完美谢幕',
+    scope: '房主手动开启',
+    manual: true,
+    effect: '最后一局，用每个人在这个房间的平均伤害决出排名。',
+    detail: '只算各自参加的有效对局，包含本局。按海克斯结算伤害取平均，四舍五入。以往没有海克斯结算的场次使用原始伤害。',
+  },
+  totalMadness: {
+    route: 'total-madness',
+    name: '彻底疯狂',
+    scope: '全房共享',
+    effect: '全员的结算伤害逐位倒序，用反转后的伤害排名。',
+    detail: '海克斯和伤害互动先算完，再反转。比如 123,450 会变成 54,321。',
+  },
   dormVsSolo: {
     route: 'dorm-vs-solo',
     name: '孤立无援',
@@ -36,6 +58,15 @@ export function cityRuleDetail(city, damageCapPercent) {
 }
 
 export function cityAdjustmentText(adjustment) {
+  if (adjustment.kind === 'perfectFarewell') {
+    const prior = Number(adjustment.previousDamage).toLocaleString('zh-CN')
+    return '前 ' + adjustment.previousGames + ' 局共 ' + prior + ' 伤害 · 加上本局后取平均'
+  }
+  if (adjustment.kind === 'totalMadness') return '倒序得到 ' + adjustment.reversedDigits
+  if (adjustment.kind === 'quickRefine') {
+    if (adjustment.quickKills == null) return '未读到完整击杀时间线'
+    return adjustment.quickKills + ' 次极速接杀 · 伤害 +' + adjustment.percent + '%'
+  }
   if (adjustment.kind === 'heartsteel') {
     if (adjustment.equipped == null) return '装备记录不全 · 伤害照常结算'
     return adjustment.equipped ? '持有心之钢 · 伤害 +10%' : '未出心之钢 · 伤害照常结算'

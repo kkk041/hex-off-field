@@ -1,6 +1,8 @@
-export const isUniqueCard = card => (card?.rule?.kind === 'postGame' && card.rule.variant !== 'rebelHunt')
+export const isUniqueCard = card => (card?.rule?.kind === 'postGame' && !['rebelHunt', 'damagePrediction'].includes(card.rule.variant))
   || (card?.rule?.kind === 'fun' && ['underdog', 'previousHalf'].includes(card.rule.variant))
   || (card?.rule?.kind === 'milestone' && card.rule.variant === 'noItemsEight')
+  || (card?.rule?.kind === 'interaction' && card.rule.variant === 'bloodSwap')
+export const requiresDamagePrediction = card => card?.rule?.kind === 'postGame' && card.rule.variant === 'damagePrediction'
 export const requiresConsent = card => card?.rule?.kind === 'postGame' && card.rule.variant === 'twin'
 export const appliesImperialBrand = card => card?.rule?.kind === 'postGame' && card.rule.variant === 'imperialBrand'
 export const isRebelHunt = card => card?.id === 'rebel_hunt'
@@ -9,7 +11,3 @@ export const targetLabel = card => ({ duel: '挑战对手', imperialBrand: '要�
 export const targetSelectionClosed = phase => [
   'GameStart', 'InProgress', 'InGame', 'Reconnect', 'WaitingForStats', 'PreEndOfGame', 'EndOfGame',
 ].includes(phase)
-export function categoryForRule(rule) {
-  if (rule.kind === 'postGame') return ['dateTail', 'scratch'].includes(rule.variant) ? '趣味' : '协作'
-  return { conversion: '转化', fun: '趣味', interaction: '协作', milestone: '战术' }[rule.kind] ?? '战术'
-}

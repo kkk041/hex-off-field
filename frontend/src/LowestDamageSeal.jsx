@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import './settlement.css'
 
 const LINK_WIDTH = 42
 const LINK_HEIGHT = 24
@@ -76,11 +77,28 @@ function drawChain(context, startX, startY, endX, endY) {
   context.restore()
 }
 
-export default function LowestDamageSeal({ count }) {
+function paintChains(context, width, height, scale) {
+  const inset = 12
+  drawChain(context, inset, inset, width - inset, height - inset)
+  context.shadowColor = '#10060b'
+  context.shadowOffsetY = 2 * scale
+  context.shadowBlur = 2 * scale
+  drawChain(context, width - inset, inset, inset, height - inset)
+}
+
+export const lowestDamageEffects = [{ id: 'chains', label: '锁链封印', paint: paintChains }]
+
+export function resolveLowestDamageEffect(id) {
+  return lowestDamageEffects.find(effect => effect.id === id) ?? lowestDamageEffects[0]
+}
+
+export default function LowestDamageSeal({ count, effect }) {
+  const { paint } = resolveLowestDamageEffect(effect)
   const canvasRef = useRef(null)
 
   useEffect(() => {
     const canvas = canvasRef.current
+    if (!canvas) return
     const context = canvas.getContext('2d')
     if (!context) return
 
@@ -91,16 +109,11 @@ export default function LowestDamageSeal({ count }) {
       canvas.width = Math.ceil(width * scale)
       canvas.height = Math.ceil(height * scale)
       context.setTransform(scale, 0, 0, scale, 0, 0)
-      const inset = 12
-      drawChain(context, inset, inset, width - inset, height - inset)
-      context.shadowColor = '#10060b'
-      context.shadowOffsetY = 2 * scale
-      context.shadowBlur = 2 * scale
-      drawChain(context, width - inset, inset, inset, height - inset)
+      paint(context, width, height, scale)
     })
     observer.observe(canvas)
     return () => observer.disconnect()
-  }, [])
+  }, [paint])
 
   return <>
     <canvas className="settlement-seal-chains" ref={canvasRef} aria-hidden="true" />

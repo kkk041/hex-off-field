@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { ArrowLeft, Castle, ChevronDown, ChevronUp, Clock3, Swords, TrendingDown } from 'lucide-react'
 import { request } from './api.js'
 import useRoomHistoryData, { hasPendingReview } from './useRoomHistoryData.js'
+import ClaimVote from './ClaimVote.jsx'
 import { compareSettlementResults, lowestDamageIds, lowestSettlementIds, orderedTeams, ourTeamId } from './scoreboard.js'
 import ClientMatchChart from './ClientMatchChart.jsx'
 import SettlementBoard from './Settlement.jsx'
@@ -43,17 +44,19 @@ function loadCatalog(kind) {
   return catalogRequests.get(kind)
 }
 
-export function useAssets() {
+export function useAssets({ champions = true, items = false, augments = false } = {}) {
   const [assets, setAssets] = useState(emptyAssets)
   useEffect(() => {
     let active = true
+    const needs = { champion: champions, item: items, augment: augments }
     for (const kind of Object.keys(catalogPaths)) {
+      if (!needs[kind]) continue
       loadCatalog(kind).then(value => {
         if (active && value) setAssets(previous => ({ ...previous, [kind]: value }))
       })
     }
     return () => { active = false }
-  }, [])
+  }, [champions, items, augments])
   return assets
 }
 
@@ -99,9 +102,12 @@ function rowStats(stats) {
   return [stats.kills, stats.deaths, stats.assists].map((value) => display(value)).join(' / ')
 }
 
+const itemKeys = Array.from({ length: 7 }, (_, index) => `item${index}`)
+const augmentKeys = Array.from({ length: 6 }, (_, index) => `playerAugment${index + 1}`)
+
 function Loadout({ stats, assets }) {
-  const items = Array.from({ length: 7 }, (_, index) => stats[`item${index}`] ?? 0)
-  const augments = Array.from({ length: 6 }, (_, index) => stats[`playerAugment${index + 1}`]).filter((id) => id > 0)
+  const items = itemKeys.map(key => stats[key] ?? 0)
+  const augments = augmentKeys.map(key => stats[key]).filter((id) => id > 0)
   return <div className="history-loadout">
     {!!augments.length && <div className="history-icon-group" aria-label="局内海克斯">
       {augments.map((id, index) => <AssetIcon key={index} kind="augment" id={id} assets={assets} />)}
@@ -161,7 +167,7 @@ function TeamPanel({ id, players, assets, ours = false, knownSide = true }) {
           <th scope="col">局内海克斯 / 装备</th><th scope="col">金币</th><th scope="col">补刀</th><th scope="col">推塔伤害</th></tr></thead>
         <tbody>{players.map((player) => <tr className={`${player.own ? 'history-match-self' : ''}${lowest.has(player.participantId) ? ' is-lowest-damage' : ''}`} key={player.participantId}>
           <th scope="row"><div className="history-player"><AssetIcon kind="champion" id={player.championId} assets={assets} />
-            <div><strong>{player.riotId || `玩家 ${player.participantId}`}{player.own && <small>我</small>}</strong>
+            <div><strong>{player.riotId || `玩家 ${player.participantId}`}{player.own && <span className="match-self-tag">我</span>}</strong>
               <span>{assets.champion[player.championId]?.name || `英雄 ${player.championId}`}</span>
               {lowest.has(player.participantId) && <span className="lowest-damage-badge"><TrendingDown aria-hidden="true" />
                 我方最低伤害{lowest.size > 1 && ' · 并列'}<b>{display(player.stats.totalDamageDealtToChampions)}</b>
@@ -180,9 +186,15 @@ function TeamPanel({ id, players, assets, ours = false, knownSide = true }) {
   </section>
 }
 
-function MatchDetail({ game, assets, heading, chart: sharedChart }) {
+function MatchDetail({ game, heading, chart: sharedChart, visible = true }) {
   const [localChart, setChart] = useState(false)
   const chart = sharedChart ?? localChart
+  const showLoadout = visible && !chart
+  const assets = useAssets({
+    champions: visible,
+    items: showLoadout && game.players.some(({ stats }) => itemKeys.some(key => stats[key] > 0)),
+    augments: showLoadout && game.players.some(({ stats }) => augmentKeys.some(key => stats[key] > 0)),
+  })
   const sides = orderedTeams(game)
   const ownTeam = ourTeamId(game)
   const ownPlayers = sides.find(([id]) => id === ownTeam)?.[1] ?? []
@@ -248,7 +260,7 @@ function CityMatchNotice({ settlement, pendingReview }) {
       </div>
     </section>
   }
-  if (settlement.city === 'heartsteel' || settlement.city === 'chaos') {
+  if (['heartsteel', 'chaos', 'quickRefine', 'perfectFarewell', 'totalMadness'].includes(settlement.city)) {
     const city = cityEvents[settlement.city]
     const adjusted = settlement.players.filter(player => player.cityAdjustment)
     return <section className="history-city-result history-city-comparison" aria-label="城邦结算">
@@ -286,27 +298,36 @@ function CityMatchNotice({ settlement, pendingReview }) {
   </p>
 }
 
-function AdjustedMatch({ game, assets, chart, onReview }) {
+function AdjustedMatch({ game, assets, chart, onReview, onVote, lowestDamageEffect }) {
   const pendingReview = hasPendingReview(game)
   const players = game.settlement.players.toSorted(compareSettlementResults)
     .map(result => ({ ...game.players.find(player => player.participantId === result.participantId), result }))
   return <>
     <CityMatchNotice settlement={game.settlement} pendingReview={pendingReview} />
-    {pendingReview && <p className="history-reading-note" role="status">还有挑战待房主确认，当前伤害为暂算结果。</p>}
+    {players.filter(player => player.result.claimVote).map(({ result }) =>
+      <ClaimVote key={result.participantId} vote={result.claimVote} nickname={result.nickname} onVote={onVote} />)}
+    {pendingReview && <p className="history-reading-note" role="status">赛后投票或挑战尚未完成，当前为暂算伤害。</p>}
     {chart ? <MatchChart players={pendingReview ? players : players.filter(p => !p.result.excludedFromRanking)} assets={assets} adjusted ourTeam={ourTeamId(game)}
       lowest={pendingReview || isCityTie(game.settlement) ? new Set() : lowestSettlementIds(game.settlement.players)} />
-      : <SettlementBoard game={game} players={players} onReview={onReview} pendingReview={pendingReview}
+      : <SettlementBoard game={game} players={players} onReview={onReview} pendingReview={pendingReview} lowestDamageEffect={lowestDamageEffect}
         renderIcon={player => <AssetIcon kind="champion" id={player.championId} assets={assets} />} />}
     {chart && !pendingReview && players.some(p => p.result.postGame) && <section className="post-game-chart-summary" aria-label="本局赛后互动"><h3>赛后互动</h3>{players.filter(p => p.result.postGame).map(p => <article key={p.participantId}><strong>{p.result.nickname}</strong><PostGameOutcome outcome={p.result.postGame} excluded={p.result.excludedFromRanking} /></article>)}</section>}
   </>
 }
 
-function RoomMatchContent({ game, assets, reload }) {
+function RoomMatchContent({ game, assets, reload, lowestDamageEffect }) {
   const [view, setView] = useState('adjusted')
   const [chart, setChart] = useState(false)
   async function review(participantId, approved) {
     try {
       await request(`/rooms/matches/${roomGameKey(game)}`, { participantId, approved })
+    } finally {
+      reload()
+    }
+  }
+  async function vote(approved) {
+    try {
+      await request('/rooms/matches/' + roomGameKey(game) + '/claim-vote', { approved })
     } finally {
       reload()
     }
@@ -324,19 +345,19 @@ function RoomMatchContent({ game, assets, reload }) {
     </div>
     {!game.settlement && <p className="history-reading-note">这局没有可用的赛前选牌记录。</p>}
     <div className="match-view-panels">
-      {game.settlement && <div className={`match-view-panel${view === 'adjusted' ? ' is-active' : ''}`} inert={view !== 'adjusted'} aria-hidden={view !== 'adjusted'}><AdjustedMatch game={game} assets={assets} chart={chart} onReview={review} /></div>}
-      <div className={`match-view-panel${view === 'original' || !game.settlement ? ' is-active' : ''}`} inert={view !== 'original' && !!game.settlement} aria-hidden={view !== 'original' && !!game.settlement}><MatchDetail game={game} assets={assets} chart={chart} /></div>
+      {game.settlement && <div className={`match-view-panel${view === 'adjusted' ? ' is-active' : ''}`} inert={view !== 'adjusted'} aria-hidden={view !== 'adjusted'}><AdjustedMatch game={game} assets={assets} chart={chart} onReview={review} onVote={vote} lowestDamageEffect={lowestDamageEffect} /></div>}
+      <div className={`match-view-panel${view === 'original' || !game.settlement ? ' is-active' : ''}`} inert={view !== 'original' && !!game.settlement} aria-hidden={view !== 'original' && !!game.settlement}><MatchDetail game={game} chart={chart} visible={view === 'original' || !game.settlement} /></div>
     </div>
   </>
 }
 
-export function LatestRoomResult({ game, reload }) {
+export function LatestRoomResult({ game, reload, lowestDamageEffect }) {
   const assets = useAssets()
   if (!game) return null
 
   return <div className="room-result-content">
     {game.platformId === 'SIMULATION' && <p className="simulation-label">模拟赛果</p>}
-    <RoomMatchContent game={game} assets={assets} reload={reload} />
+    <RoomMatchContent game={game} assets={assets} reload={reload} lowestDamageEffect={lowestDamageEffect} />
   </div>
 }
 
@@ -441,13 +462,13 @@ export default function History({ selection, user, collectorStatus, openSettings
         {!!game?.roomMembers?.length && <section className="room-match-members" aria-labelledby="room-match-members-title">
           <h3 id="room-match-members-title">本局房间队友</h3>
           <ul>{game.roomMembers.map((member, index) => <li key={index}>
-            <strong>{member.nickname}{member.own && <small>我</small>}</strong>
+            <strong>{member.nickname}{member.own && <span className="match-self-tag">我</span>}</strong>
             {member.riotId && <span>{member.riotId}</span>}
           </li>)}</ul>
         </section>}
         {game && (game.roomCode
-          ? <RoomMatchContent key={selectedKey} game={game} assets={assets} reload={retryGame} />
-          : <MatchDetail key={selectedKey} game={game} assets={assets} />)}
+          ? <RoomMatchContent key={selectedKey} game={game} assets={assets} reload={retryGame} lowestDamageEffect={user.lowestDamageEffect} />
+          : <MatchDetail key={selectedKey} game={game} />)}
       </section>
     </div>
   </main>

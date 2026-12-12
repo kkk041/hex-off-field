@@ -1,12 +1,31 @@
 import { useEffect, useState } from 'react'
 import { request } from './api.js'
+import ChangeDirection from './ChangeDirection.jsx'
 import './site-updates.css'
+
+const directionLabels = { up: '上调', down: '下调' }
 
 function UpdateGroup({ title, entries }) {
   if (!entries?.length) return null
   return <section className="site-update-group">
     <h3>{title}</h3>
-    <dl>{entries.map(([name, detail]) => <div key={name}><dt>{name}</dt><dd>{detail}</dd></div>)}</dl>
+    <dl>{entries.map(([name, detail]) => <div className="site-update-item" key={name}>
+      <dt>{name}</dt>
+      {typeof detail === 'string' ? <dd>{detail}</dd> : <dd>
+        {detail.changes?.length > 0 && <ul className="site-update-changes">
+          {detail.changes.map(({ label, from, to, direction }) => <li key={label}>
+            <span>{label}</span>
+            <span className="site-update-values">
+              <span className="site-update-from">{from}</span>
+              <span className="site-update-separator">→</span>
+              <strong>{to}</strong>
+              <ChangeDirection direction={direction} label={directionLabels[direction]} />
+            </span>
+          </li>)}
+        </ul>}
+        {detail.note && <p className="site-update-note">{detail.note}</p>}
+      </dd>}
+    </div>)}</dl>
   </section>
 }
 

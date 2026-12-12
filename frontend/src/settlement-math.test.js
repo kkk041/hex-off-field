@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { calculationFacts } from './settlement-math.js'
+import { calculationFacts, scarsReplacementRate } from './settlement-math.js'
 
 test('participation details use the complete allied team, not room entrants or enemy kills', () => {
   const player = (id, team, kills, assists) => ({ participantId: id, teamId: team, stats: { kills, assists } })
@@ -36,4 +36,19 @@ test('uncapped conversion explains full multiplication while saved capped cards 
   const old = Object.fromEntries(calculationFacts(result, game))
   assert.equal(old['比例封顶'], '10,000 × 20.0%')
   assert.equal(old['点数封顶'], '8,000')
+})
+
+
+test('scars replacement uses half the rate at 45% of room deaths', () => {
+  const players = [9, 11, 100].map((deaths, i) => ({ participantId: i + 1, teamId: 100, stats: { deaths, totalDamageTaken: 50000 } }))
+  const game = { players, settlement: { players: players.slice(0, 2) } }
+  const card = { rule: { kind: 'milestone', variant: 'scars60' }, halveOnHighDeathShare: true }
+  const result = { participantId: 1, card }
+  assert.equal(scarsReplacementRate(result, game), 30)
+  assert.match(Object.fromEntries(calculationFacts(result, game))['替代原伤'], /30% = 15,000/)
+  players[1].stats.deaths = 12
+  assert.equal(scarsReplacementRate(result, game), 60)
+  card.halveOnHighDeathShare = false
+  players[1].stats.deaths = 11
+  assert.equal(scarsReplacementRate(result, game), 60)
 })

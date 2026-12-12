@@ -28,6 +28,17 @@ async function identifyTab() {
   return id
 }
 
+export async function requestAvatar(userId, version, signal) {
+  tab ??= identifyTab()
+  const response = await fetch('/api/profile/avatar/' + userId + '/' + version, {
+    headers: { 'X-Bridge-Tab': await tab }, signal,
+  })
+  if (!response.ok || !response.headers.get('content-type')?.startsWith('image/png')) {
+    throw new Error('头像暂时无法加载。')
+  }
+  return response.blob()
+}
+
 export async function request(path, body, signal) {
   let response
   let data

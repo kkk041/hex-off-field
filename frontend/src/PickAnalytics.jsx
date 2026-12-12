@@ -1,14 +1,14 @@
+import { hexCategories, hexCategory } from './hex-categories.js'
 import { useMemo, useState } from 'react'
 import { BarChart3, RefreshCw } from 'lucide-react'
 import useAdminResource from './useAdminResource.js'
 import HexCardBadge from './HexCardBadge.jsx'
+import CardStatusFilter, { cardStatusLabels } from './CardStatusFilter.jsx'
 import './pick-analytics.css'
 
 const number = value => Number(value ?? 0).toLocaleString('zh-CN')
 const percent = value => `${(value * 100).toFixed(1)}%`
-const categories = ['转化', '战术', '协作', '趣味', '其他']
-const colors = ['#e6bd77', '#70cbd4', '#94aafa', '#c39bef', '#8a98aa']
-const categoryOf = entry => categories.includes(entry.card?.category) ? entry.card.category : '其他'
+const colors = ['#70cbd4', '#c39bef']
 const cardName = entry => entry.card?.name ?? '未知海克斯'
 
 function metric(card, type, total) {
@@ -17,13 +17,15 @@ function metric(card, type, total) {
 
 function CategoryChart({ cards, total }) {
   let offset = 0
-  const values = categories.map((name, index) => ({ name, color: colors[index], count: cards.filter(c => categoryOf(c) === name).reduce((sum, c) => sum + c.picks, 0) })).filter(c => c.count)
+  const values = hexCategories.map((name, index) => ({ name, color: colors[index], count: cards.filter(c => hexCategory(c.card) === name).reduce((sum, c) => sum + c.picks, 0) })).filter(c => c.count)
+  const unclassified = total - values.reduce((sum, value) => sum + value.count, 0)
   return <section className="pick-panel"><header><span className="pick-kicker">你的打法，藏在选择里</span><h2>类别偏好</h2></header>
     <div className="pick-category"><svg viewBox="0 0 160 160" role="img" aria-label={`类别选择分布：${values.map(v => `${v.name}${v.count}次`).join('，')}`}>
       <circle className="pick-ring-track" cx="80" cy="80" r="62" fill="none" strokeWidth="17" />
       {values.map(v => { const length = v.count / total * 100; const start = offset; offset += length; return <circle key={v.name} cx="80" cy="80" r="62" fill="none" stroke={v.color} strokeWidth="17" pathLength="100" strokeDasharray={`${length} ${100 - length}`} strokeDashoffset={-start} transform="rotate(-90 80 80)"><title>{v.name}：{v.count} 次，{percent(v.count / total)}</title></circle> })}
       <text x="80" y="78" textAnchor="middle" className="pick-ring-total">{number(total)}</text><text x="80" y="100" textAnchor="middle" className="pick-ring-label">次选择</text>
     </svg><ul>{values.map(v => <li key={v.name}><i style={{ background: v.color }} /><span>{v.name}</span><strong>{percent(v.count / total)}</strong><small>{v.count} 次</small></li>)}</ul></div>
+    {unclassified > 0 && <p className="pick-note">有 {number(unclassified)} 次历史选择缺少分类数据。</p>}
   </section>
 }
 
@@ -45,11 +47,16 @@ export function PickCharts({ data }) {
   const [type, setType] = useState('share')
   const [search, setSearch] = useState('')
   const [category, setCategory] = useState('全部')
+  const [status, setStatus] = useState('all')
   const [page, setPage] = useState(0)
   const [pageSize, setPageSize] = useState(10)
   const total = data.summary.picks
-  const cards = useMemo(() => data.cards.filter(c => type !== 'offered' || c.offered > 0).sort((a, b) => metric(b, type, total) - metric(a, type, total) || b.picks - a.picks), [data.cards, type, total])
-  const filtered = cards.filter(c => (category === '全部' || categoryOf(c) === category) && cardName(c).includes(search))
+  const cards = useMemo(() => [...data.cards].sort((a, b) => metric(b, type, total) - metric(a, type, total) || b.picks - a.picks), [data.cards, type, total])
+  const filtered = cards.filter(card =>
+    (category === '全部' || hexCategory(card.card) === category) &&
+    (status === 'all' || card.status === status) &&
+    cardName(card).includes(search.trim())
+  )
   const pages = Math.max(1, Math.ceil(filtered.length / pageSize))
   const current = Math.min(page, pages - 1)
   const favorite = data.cards.find(c => c.picks > 0)
@@ -58,11 +65,25 @@ export function PickCharts({ data }) {
     {!total ? <div className="pick-empty"><BarChart3 size={36} /><h2>暂无确认选牌记录</h2><p>在房间中确认选择后，这里就会开始记录。</p></div> : <>
       <div className="pick-two"><CategoryChart cards={data.cards} total={total} /><Trend trend={data.trend} days={data.days} /></div>
       <section className="pick-panel pick-ranking"><header><div><span className="pick-kicker">看看什么牌最有节目效果</span><h2>海克斯选择排行</h2></div><div className="pick-segment" role="group" aria-label="排行方式"><button type="button" aria-pressed={type === 'share'} onClick={() => { setType('share'); setPage(0) }}>已选占比</button><button type="button" aria-pressed={type === 'offered'} onClick={() => { setType('offered'); setPage(0) }}>候选选取率</button></div></header>
-        <p className="pick-note">{type === 'share' ? '已选占比 = 选中该牌次数 ÷ 全部确认选择次数。' : '候选选取率 = 选中这张牌的次数 ÷ 这张牌出现在最终三张候选里的次数。'} 包含自动选择。历史中 {data.summary.picks - data.summary.knownOptions} 次缺少候选记录，已从候选选取率中排除。</p>
-        <div className="pick-bars">{cards.filter(c => type === 'offered' || c.picks > 0).slice(0, 8).map((c, i) => <div className="pick-bar-row" key={c.family}><span className="pick-rank">{String(i + 1).padStart(2, '0')}</span><div className="pick-bar-label">{c.card ? <HexCardBadge card={c.card} /> : cardName(c)}<div className="pick-bar-track"><i style={{ width: percent(metric(c, type, total)) }} /></div></div><div className="pick-bar-value"><strong>{percent(metric(c, type, total))}</strong><small>{type === 'share' ? `${c.picks} 次` : `${c.knownPicks} / ${c.offered} 次`}</small></div></div>)}</div>
+        <p className="pick-note">{type === 'share' ? '已选占比 = 选中该牌次数 ÷ 全部确认选择次数。' : '候选选取率 = 选中这张牌的次数 ÷ 这张牌出现在最终候选里的次数。'} 包含自动选择。历史中 {data.summary.picks - data.summary.knownOptions} 次缺少候选记录，已从候选选取率中排除。</p>
+        <div className="pick-bars">{cards.filter(c => type === 'offered' ? c.offered > 0 : c.picks > 0).slice(0, 8).map((c, i) => <div className="pick-bar-row" key={c.family}><span className="pick-rank">{String(i + 1).padStart(2, '0')}</span><div className="pick-bar-label">{c.card ? <HexCardBadge card={c.card} /> : cardName(c)}<div className="pick-bar-track"><i style={{ width: percent(metric(c, type, total)) }} /></div></div><div className="pick-bar-value"><strong>{percent(metric(c, type, total))}</strong><small>{type === 'share' ? `${c.picks} 次` : `${c.knownPicks} / ${c.offered} 次`}</small></div></div>)}</div>
       </section>
-      <section className="pick-panel"><header><h2>完整选牌档案</h2><span className="pick-note">{filtered.length} 张海克斯</span></header><div className="pick-table-tools"><label>搜索海克斯<input value={search} placeholder="输入海克斯名称" onChange={e => { setSearch(e.target.value); setPage(0) }} /></label><label>类别<select value={category} onChange={e => { setCategory(e.target.value); setPage(0) }}>{['全部', ...categories].map(c => <option key={c}>{c}</option>)}</select></label></div>
-        <div className="pick-table-scroll"><table className="pick-table"><thead><tr><th>海克斯</th><th>已选次数</th><th>已选占比</th><th>最终候选次数</th><th>候选选取率</th><th>自动选择</th></tr></thead><tbody>{filtered.slice(current * pageSize, (current + 1) * pageSize).map(c => <tr key={c.family}><td>{c.card ? <HexCardBadge card={c.card} /> : cardName(c)}</td><td>{c.picks}</td><td>{percent(c.picks / total)}</td><td>{c.offered}</td><td>{c.offered ? percent(c.knownPicks / c.offered) : '暂无候选记录'}</td><td>{c.automatic}</td></tr>)}</tbody></table></div>
+      <section className="pick-panel">
+        <header><h2>完整选牌档案</h2><span className="pick-note">{filtered.length} 张海克斯</span></header>
+        <div className="pick-table-tools">
+          <label>搜索海克斯<input value={search} placeholder="输入海克斯名称" onChange={e => { setSearch(e.target.value); setPage(0) }} /></label>
+          <label>类别<select value={category} onChange={e => { setCategory(e.target.value); setPage(0) }}>{['全部', ...hexCategories].map(c => <option key={c}>{c}</option>)}</select></label>
+          <CardStatusFilter value={status} onChange={value => { setStatus(value); setPage(0) }} />
+        </div>
+        <div className="pick-table-scroll"><table className="pick-table">
+          <thead><tr><th>海克斯</th><th>当前状态</th><th>已选次数</th><th>已选占比</th><th>最终候选次数</th><th>候选选取率</th><th>自动选择</th></tr></thead>
+          <tbody>{filtered.slice(current * pageSize, (current + 1) * pageSize).map(card => <tr key={card.family}>
+            <td>{card.card ? <HexCardBadge card={card.card} /> : cardName(card)}</td>
+            <td>{cardStatusLabels[card.status] ?? '—'}</td>
+            <td>{card.picks}</td><td>{percent(metric(card, 'share', total))}</td><td>{card.offered}</td>
+            <td>{card.offered ? percent(card.knownPicks / card.offered) : '暂无候选记录'}</td><td>{card.automatic}</td>
+          </tr>)}</tbody>
+        </table></div>
         {!filtered.length && <p className="pick-note">没有匹配的海克斯。</p>}
         <div className="pick-pagination"><label>每页<select value={pageSize} onChange={e => { setPageSize(Number(e.target.value)); setPage(0) }}>{[10, 20, 50].map(n => <option key={n} value={n}>{n} 条</option>)}</select></label><span>第 {current + 1} / {pages} 页</span><button className="button secondary" disabled={!current} onClick={() => setPage(current - 1)}>上一页</button><button className="button secondary" disabled={current + 1 >= pages} onClick={() => setPage(current + 1)}>下一页</button></div>
       </section>

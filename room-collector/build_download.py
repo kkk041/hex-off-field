@@ -19,8 +19,8 @@ DNS_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
 
 
 def build(origin: str, runtime: Path, output: Path) -> Path:
-    if not re.fullmatch(rf"https://{DNS_LABEL}(?:\.{DNS_LABEL})+", origin):
-        raise ValueError("Use the exact HTTPS website origin, with no trailing slash.")
+    if origin != "http://127.0.0.1:5173" and not re.fullmatch(rf"https://{DNS_LABEL}(?:\.{DNS_LABEL})+", origin):
+        raise ValueError("Use the exact HTTPS website origin, or http://127.0.0.1:5173 for local development.")
     runtime_bytes = runtime.read_bytes()
     if hashlib.sha256(runtime_bytes).hexdigest() != PYTHON_SHA256:
         raise ValueError("Expected the official Python 3.14.11 Windows x64 embeddable ZIP.")

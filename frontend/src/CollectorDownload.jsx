@@ -35,24 +35,22 @@ export default function CollectorDownload() {
     }
   }
 
-  return <section className="settings-panel collector-download" aria-labelledby="collector-title">
-    <div className="settings-panel-heading">
-      <span className="settings-panel-icon" aria-hidden="true"><MonitorDown /></span>
-      <h3 id="collector-title">房主采集器</h3>
+  return <section className="profile-tool" aria-labelledby="collector-title">
+    <div className="profile-tool-row">
+      <span className="profile-tool-icon" aria-hidden="true"><MonitorDown /></span>
+      <div className="profile-tool-label">
+        <h2 id="collector-title">房主采集器</h2>
+        <p>房主在玩 LOL 的电脑运行 · Windows 64 位</p>
+      </div>
+      <a className="button profile-tool-download" href="/downloads/HexOffField-Collector.cmd" download="HexOffField-Collector.cmd"><Download aria-hidden="true" />下载</a>
     </div>
-    <p className="settings-description">房主用打 LOL 的电脑运行，队友无需安装。</p>
-    <a className="collector-download-link" href="/downloads/HexOffField-Collector.cmd" download="HexOffField-Collector.cmd">
-      <span className="collector-download-icon" aria-hidden="true"><Download /></span>
-      <span className="collector-download-copy"><strong>下载采集器</strong><small>Windows 64 位 · .cmd</small></span>
-    </a>
-    <p className="settings-hint">下载后双击运行，打开网页房间。结算前请保持采集器窗口开启。</p>
-    <details className="collector-pairing">
-      <summary>网页没自动连上？<ChevronDown aria-hidden="true" /></summary>
-      <div className="collector-pairing-content">
-        <p>生成配对码后，在采集器窗口按 P，粘贴并回车。配对码 5 分钟内有效。</p>
-        <button type="button" className="button secondary" disabled={busy} onClick={generate}>{busy ? '正在生成…' : '生成配对码'}</button>
+    <details className="profile-pairing">
+      <summary>手动配对<ChevronDown aria-hidden="true" /></summary>
+      <div className="profile-pairing-content">
+        <p>在采集器窗口按 P，输入生成的配对码。配对码 5 分钟内有效。</p>
+        <button type="button" className="button secondary" disabled={busy} onClick={generate}>{busy ? '生成中…' : '生成配对码'}</button>
         {error && <p role="alert" className="error">{error}</p>}
-        {pairing && <div className="collector-pair-code">
+        {pairing && <div className="profile-pair-code">
           <input ref={input} value={pairing.code} readOnly aria-label="采集器配对码" onFocus={event => event.currentTarget.select()} />
           <button type="button" className="button secondary" onClick={copy}>{pairing.copied ? '已复制' : '复制'}</button>
         </div>}

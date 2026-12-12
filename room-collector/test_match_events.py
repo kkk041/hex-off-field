@@ -84,6 +84,20 @@ class MatchEventTests(unittest.TestCase):
         self.assertEqual(report["players"][0]["stats"]["hexDamageLeaderKills"], 2)
         self.assertNotIn("nexusKills", report["players"][0]["stats"])
 
+    def test_quick_kills_count_followups_at_one_second_across_frames(self):
+        report, timeline, _ = fixture()
+        report["players"][0]["stats"]["kills"] = 4
+        report["players"][5]["stats"]["deaths"] = 4
+        first, second = timeline["frames"][0]["events"]
+        first["timestamp"] = 100_800
+        second["timestamp"] = 101_450
+        third = dict(second, timestamp=102_450)
+        fourth = dict(second, timestamp=103_451)
+        timeline["frames"] = [{"events": [first]}, {"events": [second, third, fourth]}]
+        enrich_report(report, timeline)
+        self.assertEqual(report["players"][0]["stats"]["hexQuickKills"], 2)
+        self.assertEqual(report["players"][1]["stats"]["hexQuickKills"], 0)
+
     def test_missing_evidence_is_never_invented(self):
         report, _, _ = fixture()
         before = copy.deepcopy(report)

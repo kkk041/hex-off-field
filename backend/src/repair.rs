@@ -5,7 +5,7 @@ use sqlx::FromRow;
 use crate::{
     draft::match_round,
     matches::{MatchReport, MemberSnapshot, Player, previous_damage},
-    settlement::{Entrant, settle_for_city},
+    settlement::{Entrant, settle_with_extras},
     store::Store,
 };
 
@@ -129,7 +129,12 @@ pub async fn missing_settlement(
             previous_damage: prior,
         });
     }
-    let settlement = settle_for_city(&report, &entrants, round.city).map_err(|e| format!("Settlement failed: {e:?}"))?;
+    let mut extras = crate::round_effects::RoundExtras::default();
+    if round.city == Some(crate::city::City::PerfectFarewell) && report.game_duration >= 300 {
+        extras.farewell = crate::city::farewell_history(&mut tx, &saved.room_key, report.started_at).await?;
+    }
+    let settlement = settle_with_extras(&report, &entrants, &Default::default(), round.city, &extras)
+        .map_err(|e| format!("Settlement failed: {e:?}"))?;
     if apply {
         let changed = sqlx::query(
             "UPDATE room_match SET hex_round_id=?,hex_result=?

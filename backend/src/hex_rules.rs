@@ -8,6 +8,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 pub(crate) const REMAINING_GOLD: &str = "remainingGold";
+const ENCHANTER_TOTAL_HEAL: &str = "enchanterTotalHeal";
+const ENCHANTER_NAMES: &str = "索拉卡、娑娜、迦娜、卡尔玛、璐璐、娜美、悠米、烈娜塔、米利欧";
+const ENCHANTER_IDS: [i64; 9] = [16, 37, 40, 43, 117, 267, 350, 888, 902];
 
 #[derive(Clone, Deserialize, Serialize, Debug)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
@@ -46,6 +49,7 @@ pub(crate) fn metric_name(key: &str) -> Option<&'static str> {
         "magicDamageDealtToChampions" => "对英雄魔法伤害",
         "totalHealsOnTeammates" => "对队友治疗量",
         "totalHeal" => "总治疗量",
+        ENCHANTER_TOTAL_HEAL => "软辅总治疗量",
         "totalDamageShieldedOnTeammates" => "对队友护盾量",
         "totalDamageTaken" => "承受伤害",
         "damageSelfMitigated" => "自我缓和伤害",
@@ -73,8 +77,17 @@ pub(crate) fn condition_name(key: &str) -> Option<&'static str> {
         "participation60" => "参团率≥60%",
         "takedowns20" => "击杀＋助攻≥20",
         "assistStyle" => "助攻≥击杀，且击杀＋助攻≥10",
+        "enchanterEscort" => "软辅且助攻≥20、参团率≥75%",
+        "enchanterEscort26" => "仅限软辅，助攻大于25",
+        "enchanterMortality" => "仅限软辅，死亡次数低于本方平均",
+        "enchanterControl" => "软辅且控制得分≥22、助攻≥15",
+        "enchanterSustain" => "软辅且总治疗量≥8000、参团率≥60%",
+        "enchanterBackline" => "软辅且死亡次数≤本方平均、助攻≥20",
+        "enchanterPush" => "软辅且对防御塔伤害≥400、助攻≥15",
         "cc30" => "控制敌人时间≥30秒",
+        "cc25" => "控制敌人时间≥25秒",
         "spent85" => "已花金币≥获得金币的85%",
+        "spent75" => "已花金币≥获得金币的75%",
         "win" => "赢下本局",
         "tower" => "参与推塔≥1次",
         "frontline" => "承受伤害≥原始伤害",
@@ -82,7 +95,9 @@ pub(crate) fn condition_name(key: &str) -> Option<&'static str> {
         "support30" => "总治疗量≥原始伤害的30%",
         "threeTypes" => "物理、魔法、真实伤害各占原始伤害≥10%",
         "oneType70" => "某一种对英雄伤害占比≥70%",
+        "oneType50" => "某一种对英雄伤害占比≥50%",
         "alive180" => "最长存活≥180秒，且参团率≥40%",
+        "alive120" => "最长存活≥120秒，且参团率≥30%",
         "doubleKill" => "本局取得过双杀",
         "spree3" => "最高连续击杀≥3",
         "level16" => "结束时等级≥16",
@@ -106,8 +121,12 @@ fn fun_description(key: &str) -> Option<&'static str> {
     Some(match key {
         "coin" => "抛硬币：一半概率加12%，一半不加分。",
         "dice" => "掷1～6点，每点增加2%伤害。",
+        "coinV2" => "抛硬币：一半概率加18%，一半加1%。",
+        "diceV2" => "掷1～6点，每点增加3%伤害。",
         "tail" => "伤害末位是0、6、8时加12%，其余加4%。",
+        "tailBoosted" => "原始伤害末位是0、6、8时加24%，其余加10%。",
         "kda" => "击杀＋助攻的个位是7时加15%，其余加5%。",
+        "kdaV2" => "击杀＋助攻的个位是7时加18%，其余加8%。",
         "assistParity" => "助攻是双数加10%，单数加5%。",
         "lucky" => "从同队房间成员抽1位；抽中自己加12%，否则加3%。",
         "box" => "等概率开出：总治疗×20%、缓和伤害×8%、伤害加6%。",
@@ -117,20 +136,53 @@ fn fun_description(key: &str) -> Option<&'static str> {
         "fortuneBuffed" => "随机抽到小吉、中吉、大吉，分别加6%、8%、11%。",
         "underdog" => "本局结算，直接增加8000伤害。",
         "strong" => "结算时扣除自己原始对英雄伤害的30%。",
+        "strong15" => "结算时扣除自己原始对英雄伤害的15%。",
         "previousHalf" => "用自己上一局原始对英雄伤害的50%结算本局。",
         "round" => "伤害补到下一个整千，最多增加原始伤害的8%。",
         "roundUncapped" => "伤害补到下一个整千。",
         "code" => "与随机1位同队房间成员伤害末位相同加12%，否则加6%。",
+        "codeV2" => "与随机1位同队房间成员伤害末位相同加18%，否则加8%。",
         "fortune" => "随机抽到小吉、中吉、大吉，分别加3%、6%、9%。",
         _ => return None,
     })
 }
 
 impl Rule {
+    fn requires_enchanter(&self) -> bool {
+        match self {
+            Self::Conversion { metric, .. } => metric == ENCHANTER_TOTAL_HEAL,
+            Self::Boost { condition, .. } => condition.starts_with("enchanter"),
+            Self::Milestone { variant } => variant == "enchanterHealDamage",
+            _ => false,
+        }
+    }
+
+    pub(crate) fn healing_replacement(&self, player: &Player) -> Option<i64> {
+        if !matches!(self, Self::Milestone { variant } if variant == "enchanterHealDamage")
+            || !ENCHANTER_IDS.contains(&player.champion_id)
+        {
+            return None;
+        }
+        player.stats.get("totalHeal").copied().filter(|amount| *amount >= 0)
+    }
+
+    pub(crate) fn category(&self) -> &'static str {
+        match self {
+            Self::Interaction { .. } | Self::PostGame { .. } => "趣味",
+            Self::Milestone { variant } if matches!(variant.as_str(),
+                "damageLoan" | "changeDigit" | "roomAverage" | "roomAverageFlexible" | "quickDraw"
+            ) => "趣味",
+            Self::Fun { variant } if matches!(variant.as_str(),
+                "reverseDisplay" | "reverseDamage" | "strong" | "strong15" | "previousHalf"
+            ) => "趣味",
+            _ => "增伤",
+        }
+    }
     pub(crate) fn unique_key(&self) -> Option<&str> {
         match self {
-            Self::PostGame { variant } if variant != "rebelHunt" => Some(variant),
+            Self::PostGame { variant } if !matches!(variant.as_str(), "rebelHunt" | "damagePrediction") => Some(variant),
             Self::Milestone { variant } if variant == "noItemsEight" => Some(variant),
+            Self::Interaction { variant } if variant == "bloodSwap" => Some(variant),
             Self::Fun { variant } if matches!(variant.as_str(), "underdog" | "previousHalf") => {
                 Some(variant)
             }
@@ -143,6 +195,16 @@ impl Rule {
     pub(crate) fn requires_consent(&self) -> bool {
         matches!(self, Self::PostGame { variant } if variant == "twin")
     }
+    pub(crate) fn strong_deduction_percent(&self) -> Option<i64> {
+        match self {
+            Self::Fun { variant } if variant == "strong" => Some(30),
+            Self::Fun { variant } if variant == "strong15" => Some(15),
+            _ => None,
+        }
+    }
+    pub(crate) fn uses_damage_prediction(&self) -> bool {
+        matches!(self, Self::PostGame { variant } if variant == "damagePrediction")
+    }
     pub(crate) fn uses_previous_half(&self) -> bool {
         matches!(self, Self::Fun { variant } if variant == "previousHalf")
     }
@@ -153,6 +215,16 @@ impl Rule {
             _ => None,
         }
     }
+    pub(crate) fn converts_taken_damage(&self) -> bool {
+        match self {
+            Self::Conversion { metric, .. } => matches!(metric.as_str(),
+                "totalDamageTaken" | "damageSelfMitigated" | "physicalDamageTaken" | "magicDamageTaken"),
+            Self::Milestone { variant } => matches!(variant.as_str(), "scars" | "scars60"),
+            Self::Fun { variant } => matches!(variant.as_str(), "box" | "boxRatio" | "boxUncapped" | "boxBuffed"),
+            _ => false,
+        }
+    }
+
     fn war_god_per_mille(&self) -> Option<i128> {
         match self {
             Self::Milestone { variant } if variant == "warGod" => Some(10),
@@ -162,7 +234,29 @@ impl Rule {
         }
     }
 
+    fn extra_description(&self) -> Option<(&'static str, &'static str)> {
+        Some(match self {
+            Self::PostGame { variant } if variant == "claimCredit" => (
+                "我的表现很不错！赛后请队友投票，决定这局的伤害。",
+                "全房唯一。除持牌人外，同队参赛的房间队友每人一票，60 秒内投完。赞成票多加20%，平票加10%，反对票多扣1%。弃权不计票。"),
+            Self::Milestone { variant } if variant == "damageLoan" => (
+                "本局借 20,000 伤害，下一局偿还。",
+                "下一场有效真实房间对局扣 20,000 加该局原始伤害的10%，最低扣到0。账号只能有一笔未还借款，还款当局不能再借。"),
+            Self::Milestone { variant } if variant == "lossStreak" => (
+                "此前连续 3 场独占房间伤害最低，本局伤害加35%。",
+                "按最近真实房间对局的最终伤害判定，至少两人参赛。并列、中断或结算未完成时不计入连输。"),
+            Self::Milestone { variant } if variant == "winStreak" => (
+                "此前连续 5 场独占房间伤害最高，本局伤害加50%。",
+                "获得局外海克斯作者的认可。按最近真实房间对局的最终伤害判定，至少两人参赛。并列、中断或结算未完成时不计入连胜。"),
+            Self::Milestone { variant } if variant == "killFocus" => (
+                "亲手击杀同一个敌方玩家的次数占自己总击杀的50%或以上，伤害加18%。",
+                "只算本人取得的人头。没有击杀或击杀时间线不完整时不触发。"),
+            _ => return None,
+        })
+    }
+
     pub(crate) fn valid(&self) -> bool {
+        if self.extra_description().is_some() { return true; }
         match self {
             Self::Conversion {
                 metric,
@@ -170,7 +264,11 @@ impl Rule {
                 cap,
                 absolute_cap,
             } => {
-                let max_rate = if metric == REMAINING_GOLD { 1.0 } else { 0.4 };
+                let max_rate = match metric.as_str() {
+                    REMAINING_GOLD => 1.0,
+                    "goldEarned" => 0.6,
+                    _ => 0.4,
+                };
                 metric_name(metric).is_some()
                     && rate.is_finite()
                     && *rate > 0.0
@@ -178,6 +276,7 @@ impl Rule {
                     && cap.is_finite()
                     && *cap >= 0.0
                     && *cap <= 0.4
+                    && (metric != ENCHANTER_TOTAL_HEAL || *cap == 0.0)
                     && (!matches!(
                         metric.as_str(),
                         "physicalDamageDealtToChampions" | "magicDamageDealtToChampions"
@@ -189,7 +288,11 @@ impl Rule {
                 condition_name(condition).is_some()
                     && rate.is_finite()
                     && *rate > 0.0
-                    && *rate <= 0.15
+                    && *rate <= match condition.as_str() {
+                        "enchanterEscort26" | "enchanterMortality" => 0.60,
+                        "alive120" | "spree3" => 0.18,
+                        _ => 0.15,
+                    }
             }
             Self::Fun { variant } => {
                 matches!(variant.as_str(), "reverseDisplay" | "reverseDamage")
@@ -204,13 +307,14 @@ impl Rule {
                     | "selfDestruct"
                     | "diveBomb"
                     | "theft"
+                    | "bloodSwap"
             ),
             Self::Milestone { variant } => {
                 variant == "commanderBanner" || self.war_god_per_mille().is_some()
                     || self.manual_rate().is_some()
                     || crate::new_hex::description(self).is_some()
             }
-            Self::PostGame { variant } => matches!(variant.as_str(), "duel" | "dateTail" | "twin")
+            Self::PostGame { variant } => matches!(variant.as_str(), "duel" | "dateTail" | "twin" | "claimCredit")
                 || crate::new_hex::description(self).is_some(),
         }
     }
@@ -250,6 +354,10 @@ impl Rule {
             Self::Interaction { variant } if variant == "diveBomb" => (
                 "自己减少10%伤害，其余同队好友各减少5%～10%。".into(),
                 "仅实际同队参赛的房间成员；自己固定扣原伤10%，其他人分别抽取5%～10%的整数比例，按各自原始伤害扣除。随机结果随本局固定；多张效果按原伤相加，最终不低于0。".into()),
+            Self::Interaction { variant } if variant == "bloodSwap" => (
+                "随机选一位同队房间队友，你们交换各自原始伤害的10%。".into(),
+                "全房唯一。双方各自的10%向下取整。没有可交换的同队房间队友时不触发。由「不想努力了」固定结算伤害的人不参与交换。".into(),
+            ),
             Self::Interaction { variant } if variant == "theft" => (
                 "偷取每位同队房间队友原始伤害的3%，加到自己的结算伤害。".into(),
                 "每笔向下取整。队友最多扣到0，持牌者只拿实际扣掉的分数。多人持牌时同时计算，偷来的分数不会再被偷。".into()),
@@ -289,7 +397,9 @@ impl Rule {
                     metric_name(metric).unwrap_or("未知数据"),
                     rate * 100.0
                 ),
-                if metric == REMAINING_GOLD && *cap == 0.0 {
+                if metric == ENCHANTER_TOTAL_HEAL && *cap == 0.0 {
+                    format!("{ENCHANTER_NAMES}可触发。以赛后总治疗量计算，缺数据不加分，无额外封顶。")
+                } else if metric == REMAINING_GOLD && *cap == 0.0 {
                     "按赛后时间线最后一条记录的余额算，可能和结束瞬间有差。读不到余额，这局就不加伤害。".into()
                 } else if *cap == 0.0 {
                     "按转换来源×转换系数全额加分，不设原伤比例或固定点数封顶；缺少数据不生效。".into()
@@ -307,18 +417,24 @@ impl Rule {
                     condition_name(condition).unwrap_or("未知条件"),
                     rate * 100.0
                 ),
-                "仅增加自己的结算伤害。".into(),
+                if self.requires_enchanter() {
+                    format!("{ENCHANTER_NAMES}可触发。按自己的原始伤害加分，缺数据不生效。")
+                } else {
+                    "仅增加自己的结算伤害。".into()
+                },
             ),
             Self::Fun { variant } => (
                 fun_description(variant).unwrap_or("未知趣味效果").into(),
                 match variant.as_str() {
                     "underdog" => "全房唯一。作者希望选择此海克斯的人心里有数；固定加8000，只影响自己，原始战绩不变。",
-                    "strong" => "扣除的伤害向下取整，只影响持牌者的结算伤害。",
+                    "strong" | "strong15" => "扣除的伤害向下取整，只影响持牌者的结算伤害。",
+                    "tailBoosted" => "按原始伤害计算，加分向下取整。",
                     "previousHalf" => "每轮全房唯一。本局实打伤害和队友牌效不计入持牌者的结算。上一局伤害取半后向下取整。查不到上一局时，本牌不生效。",
                     "box" => "转化最多增加原始伤害的10%且不超过3000；开出的数据缺失则不加分。",
                     "boxRatio" => "转化最多增加原始伤害的10%，不设固定点数上限；开出的数据缺失则不加分。",
                     "boxUncapped" | "boxBuffed" => "按抽中的百分比全额加分，无原伤比例或固定点数封顶；开出的数据缺失则不加分。",
                     "code" => "只有自己1人时固定加6%；不改变对方伤害。",
+                    "codeV2" => "没有同队房间队友时固定加8%；不改变对方伤害。",
                     "round" => "已经整千则不加分；按向下取整后的上限补齐。",
                     "roundUncapped" => "已经整千则不加分；否则补齐到下一个整千，不设原伤比例或固定点数封顶。",
                     "lucky" => "只有自己1人时固定加6%；同牌各自开奖，不叠加。",
@@ -338,33 +454,54 @@ pub(crate) fn normalize_card(card: &mut Card) -> bool {
     if !rule.valid() || card.name.trim().is_empty() || card.name.chars().count() > 12 {
         return false;
     }
-    if !matches!(card.category.as_str(), "转化" | "战术" | "协作" | "趣味") {
-        return false;
-    }
-    if (matches!(rule, Rule::Fun { .. })
-        || matches!(rule, Rule::PostGame { variant } if matches!(variant.as_str(), "dateTail" | "scratch")))
-        != (card.category == "趣味")
-    {
-        return false;
-    }
-    if matches!(rule, Rule::Conversion { .. }) != (card.category == "转化") {
-        return false;
-    }
-    if matches!(rule, Rule::Interaction { .. }) && card.category != "协作" {
-        return false;
-    }
-    if matches!(rule, Rule::Milestone { .. }) && card.category != "战术" {
-        return false;
-    }
-    if matches!(rule, Rule::PostGame { variant } if !matches!(variant.as_str(), "dateTail" | "scratch")) && card.category != "协作"
-    {
+    if card.category != rule.category() {
         return false;
     }
     card.name = card.name.trim().to_owned();
-    let (effect, detail) = rule.describe();
+    let (mut effect, detail) = rule.extra_description().map(|(effect,detail)| (effect.into(),detail.into()))
+        .unwrap_or_else(|| rule.describe());
+    if card.halve_on_high_death_share && rule.converts_taken_damage() {
+        let limit = if matches!(rule, Rule::Fun { .. }) { "缓和伤害转化减半" } else { "承伤转化减半" };
+        effect.push_str(&format!("若你的死亡次数占同队房间成员总死亡次数的45%或以上，{limit}。"));
+    }
     card.effect = effect;
     card.detail = Some(detail);
     true
+}
+
+pub(crate) struct DeathShare {
+    own: i128,
+    total: i128,
+}
+
+impl DeathShare {
+    pub(crate) fn halves_conversion(&self) -> bool {
+        self.total > 0 && self.own * 100 >= self.total * 45
+    }
+
+    pub(crate) fn note(&self) -> String {
+        if self.total == 0 {
+            return "同队房间成员均未死亡，按原比例转化".into();
+        }
+        let percent = self.own as f64 / self.total as f64 * 100.0;
+        let outcome = if self.halves_conversion() { "转化减半" } else { "按原比例转化" };
+        format!("你的死亡 {} / 同队房间总死亡 {}（{percent:.2}%），{outcome}", self.own, self.total)
+    }
+}
+
+pub(crate) fn death_share(own: &Entrant, room: &[Entrant]) -> Option<DeathShare> {
+    let deaths = |entry: &Entrant| entry.player.stats.get("deaths").copied().filter(|n| *n >= 0).map(i128::from);
+    let total = room.iter().filter(|entry| entry.player.team_id == own.player.team_id)
+        .try_fold(0, |sum, entry| Some(sum + deaths(entry)?))?;
+    Some(DeathShare { own: deaths(own)?, total })
+}
+
+pub(crate) fn death_share_note(share: Option<&DeathShare>) -> String {
+    share.map(DeathShare::note).unwrap_or_else(|| "死亡统计不完整，按原比例转化".into())
+}
+
+fn format_percent(rate: f64) -> String {
+    format!("{:.4}", rate * 100.0).trim_end_matches('0').trim_end_matches('.').into()
 }
 
 fn stat(p: &Player, key: &str) -> Option<f64> {
@@ -453,11 +590,22 @@ fn condition(
                     .iter()
                     .all(|v| *v <= s("assists").unwrap())
         }
+        "enchanterEscort" => s("assists")? >= 20.0 && kp()? >= 0.75,
+        "enchanterEscort26" => s("assists")? > 25.0,
+        "enchanterMortality" => s("deaths")? * (team.len() as f64) < sum("deaths")?,
+        "enchanterControl" => s("timeCCingOthers")? >= 22.0 && s("assists")? >= 15.0,
+        "enchanterSustain" => support(p)? >= 8000.0 && kp()? >= 0.60,
+        "enchanterBackline" => s("deaths")? * team.len() as f64 <= sum("deaths")? && s("assists")? >= 20.0,
+        "enchanterPush" => s("damageDealtToTurrets")? >= 400.0 && s("assists")? >= 15.0,
         "participation60" => kp()? >= 0.6,
         "takedowns20" => s("kills")? + s("assists")? >= 20.0,
         "assistStyle" => s("assists")? >= s("kills")? && s("kills")? + s("assists")? >= 10.0,
         "cc30" => s("timeCCingOthers")? >= 30.0,
-        "spent85" => s("goldEarned")? > 0.0 && s("goldSpent")? >= s("goldEarned")? * 0.85,
+        "cc25" => s("timeCCingOthers")? >= 25.0,
+        "spent85" | "spent75" => {
+            let fraction = if key == "spent75" { 0.75 } else { 0.85 };
+            s("goldEarned")? > 0.0 && s("goldSpent")? >= s("goldEarned")? * fraction
+        }
         "win" => report.winning_team_id? == p.team_id,
         "tower" => s("turretKills")? >= 1.0,
         "frontline" => s("totalDamageTaken")? >= raw,
@@ -476,7 +624,7 @@ fn condition(
         .collect::<Option<Vec<_>>>()?
         .iter()
         .all(|v| *v >= raw * 0.1),
-        "oneType70" => [
+        "oneType70" | "oneType50" => [
             "physicalDamageDealtToChampions",
             "magicDamageDealtToChampions",
             "trueDamageDealtToChampions",
@@ -485,8 +633,9 @@ fn condition(
         .map(|k| s(k))
         .collect::<Option<Vec<_>>>()?
         .iter()
-        .any(|v| *v >= raw * 0.7),
+        .any(|v| *v >= raw * if key == "oneType50" { 0.5 } else { 0.7 }),
         "alive180" => s("longestTimeSpentLiving")? >= 180.0 && kp()? >= 0.4,
+        "alive120" => s("longestTimeSpentLiving")? >= 120.0 && kp()? >= 0.3,
         "doubleKill" => s("largestMultiKill")? >= 2.0,
         "spree3" => s("largestKillingSpree")? >= 3.0,
         "level16" => s("champLevel")? >= 16.0,
@@ -578,7 +727,17 @@ pub(crate) fn evaluate(
     room: &[Entrant<'_>],
 ) -> (i64, String) {
     let raw = own.player.stats[DAMAGE];
-    if let Some(result) = card.rule.as_ref().and_then(|rule| crate::new_hex::personal(rule, report, own, room)) {
+    if card.rule.as_ref().is_some_and(Rule::requires_enchanter)
+        && !ENCHANTER_IDS.contains(&own.player.champion_id)
+    {
+        return (raw, "本局英雄不在软辅名单内，本牌未生效。".into());
+    }
+    let death_limit = card.halve_on_high_death_share;
+    let share = death_limit.then(|| death_share(own, room)).flatten();
+    let conversion_factor = if share.as_ref().is_some_and(DeathShare::halves_conversion) { 0.5 } else { 1.0 };
+    if let Some(result) = card.rule.as_ref().and_then(|rule| {
+        crate::new_hex::personal(rule, report, own, room, death_limit.then_some(share.as_ref()))
+    }) {
         return result;
     }
     if card.rule.as_ref().is_some_and(Rule::uses_previous_half) {
@@ -590,12 +749,12 @@ pub(crate) fn evaluate(
             None => (raw, "查不到上一局伤害，本牌未生效。".into()),
         };
     }
-    if matches!(&card.rule, Some(Rule::Fun { variant }) if variant == "strong") {
-        let deduction = (i128::from(raw) * 3 / 10) as i64;
+    if let Some(percent) = card.rule.as_ref().and_then(Rule::strong_deduction_percent) {
+        let deduction = (i128::from(raw) * i128::from(percent) / 100) as i64;
         let adjusted = raw - deduction;
         return (
             adjusted,
-            format!("原始伤害 {raw} × 30% 向下取整，扣除 {deduction}，剩余 {adjusted}"),
+            format!("原始伤害 {raw} × {percent}% 向下取整，扣除 {deduction}，剩余 {adjusted}"),
         );
     }
     if matches!(&card.rule, Some(Rule::Fun { variant }) if variant == "underdog") {
@@ -611,7 +770,7 @@ pub(crate) fn evaluate(
     let Some(rule) = &card.rule else {
         return (raw, "未提供新版规则".into());
     };
-    if rule.manual_rate().is_some() {
+    if rule.manual_rate().is_some() || rule.uses_damage_prediction() {
         return (raw, "等待房主确认挑战结果。".into());
     }
     let p = own.player;
@@ -635,6 +794,16 @@ pub(crate) fn evaluate(
             format!(
                 "击杀{kills}次 × {rate_label}%＝加成{total_label}%，无加成上限；原伤{raw}＋加分{bonus}＝{final_damage}"
             ),
+        );
+    }
+    if matches!(rule, Rule::Fun { variant } if variant == "tailBoosted") {
+        let digit = raw % 10;
+        let percent = if [0, 6, 8].contains(&digit) { 24 } else { 10 };
+        let bonus = (i128::from(raw) * percent / 100) as i64;
+        let final_damage = raw.saturating_add(bonus);
+        return (
+            final_damage,
+            format!("原伤尾号{digit}，加成{percent}%；原伤{raw}＋加分{bonus}＝{final_damage}"),
         );
     }
     let calculated: Option<(f64, String)> = (|| {
@@ -705,31 +874,35 @@ pub(crate) fn evaluate(
                 cap,
                 absolute_cap,
             } => {
-                let source = stat(p, metric)?;
+                let source = stat(p, if metric == ENCHANTER_TOTAL_HEAL { "totalHeal" } else { metric })?;
+                let actual_rate = rate * conversion_factor;
+                let effective_cap = cap * conversion_factor;
+                let effective_absolute_cap = *absolute_cap as f64 * conversion_factor;
                 let proportional = if *cap == 0.0 {
-                    source * rate
+                    source * actual_rate
                 } else {
-                    (source * rate).min(d * cap)
+                    (source * actual_rate).min(d * effective_cap)
                 };
                 let bonus = if *absolute_cap == 0 {
                     proportional
                 } else {
-                    proportional.min(*absolute_cap as f64)
+                    proportional.min(effective_absolute_cap)
                 };
                 let ceiling = if *cap == 0.0 {
                     "无原伤比例或固定点数封顶".into()
                 } else if *absolute_cap == 0 {
-                    format!("原伤×{:0.0}%，无固定点数上限", cap * 100.0)
+                    format!("原伤×{}%，无固定点数上限", format_percent(effective_cap))
                 } else {
-                    format!("min(原伤×{:0.0}%, {})", cap * 100.0, absolute_cap)
+                    format!("min(原伤×{}%, {effective_absolute_cap})", format_percent(effective_cap))
                 };
                 (
                     bonus,
                     format!(
-                        "{} {:0.0} × {:0.0}%；加分上限{ceiling}",
+                        "{} {:0.0} × {}%；加分上限{ceiling}{}",
                         metric_name(metric)?,
                         source,
-                        rate * 100.0
+                        format_percent(actual_rate),
+                        if death_limit { format!("；{}", death_share_note(share.as_ref())) } else { String::new() }
                     ),
                 )
             }
@@ -749,15 +922,25 @@ pub(crate) fn evaluate(
             }
             Rule::Fun { variant } => {
                 let n = roll(report, p, &card.id);
+                let mitigation_box = |rate| {
+                    let actual_rate = rate * conversion_factor;
+                    let source = stat(p, "damageSelfMitigated")?;
+                    let mut note = format!("盲盒：缓和伤害 {source:.0} × {}%", format_percent(actual_rate));
+                    if death_limit {
+                        note.push_str(&format!("；{}", death_share_note(share.as_ref())));
+                    }
+                    Some((source * actual_rate, note))
+                };
                 let friends: Vec<_> = room
                     .iter()
                     .filter(|e| e.player.team_id == p.team_id)
                     .collect();
                 let (bonus, note) = match variant.as_str() {
-                    "coin" => {
+                    "coin" | "coinV2" => {
                         let head = n % 2 == 0;
+                        let (heads, tails) = if variant == "coinV2" { (0.18, 0.01) } else { (0.12, 0.0) };
                         (
-                            d * if head { 0.12 } else { 0.0 },
+                            d * if head { heads } else { tails },
                             if head {
                                 "硬币正面".into()
                             } else {
@@ -765,9 +948,14 @@ pub(crate) fn evaluate(
                             },
                         )
                     }
-                    "dice" => {
+                    "dice" | "diceV2" => {
                         let point = n % 6 + 1;
-                        (d * point as f64 * 0.02, format!("骰子{point}点"))
+                        let bonus = if variant == "diceV2" {
+                            d * (point * 3) as f64 / 100.0
+                        } else {
+                            d * point as f64 * 0.02
+                        };
+                        (bonus, format!("骰子{point}点"))
                     }
                     "tail" => (
                         d * if [0, 6, 8].contains(&(raw % 10)) {
@@ -777,10 +965,11 @@ pub(crate) fn evaluate(
                         },
                         format!("伤害尾号{}", raw % 10),
                     ),
-                    "kda" => {
+                    "kda" | "kdaV2" => {
                         let digit = (stat(p, "kills")? + stat(p, "assists")?) as i64 % 10;
+                        let (hit, miss) = if variant == "kdaV2" { (0.18, 0.08) } else { (0.15, 0.05) };
                         (
-                            d * if digit == 7 { 0.15 } else { 0.05 },
+                            d * if digit == 7 { hit } else { miss },
                             format!("参与击杀合计尾号{digit}"),
                         )
                     }
@@ -811,10 +1000,7 @@ pub(crate) fn evaluate(
                     }
                     "boxBuffed" => match n % 3 {
                         0 => (stat(p, "totalHeal")? * 0.27, "盲盒：总治疗×27%".into()),
-                        1 => (
-                            stat(p, "damageSelfMitigated")? * 0.15,
-                            "盲盒：缓和伤害×15%".into(),
-                        ),
+                        1 => mitigation_box(0.15)?,
                         _ => (d * 0.08, "盲盒：伤害加8%".into()),
                     },
                     "box" | "boxRatio" | "boxUncapped" => match n % 3 {
@@ -832,20 +1018,15 @@ pub(crate) fn evaluate(
                                 }),
                             "盲盒：总治疗×20%".into(),
                         ),
-                        1 => (
-                            (stat(p, "damageSelfMitigated")? * 0.08)
-                                .min(if variant == "boxUncapped" {
-                                    f64::INFINITY
-                                } else {
-                                    d * 0.1
-                                })
-                                .min(if variant == "box" {
-                                    3000.0
-                                } else {
-                                    f64::INFINITY
-                                }),
-                            "盲盒：缓和伤害×8%".into(),
-                        ),
+                        1 => {
+                            let (bonus, note) = mitigation_box(0.08)?;
+                            let bonus = match variant.as_str() {
+                                "box" => bonus.min(d * 0.1 * conversion_factor).min(3000.0 * conversion_factor),
+                                "boxRatio" => bonus.min(d * 0.1 * conversion_factor),
+                                _ => bonus,
+                            };
+                            (bonus, note)
+                        },
                         _ => (d * 0.06, "盲盒：伤害加6%".into()),
                     },
                     "round" | "roundUncapped" => {
@@ -863,18 +1044,23 @@ pub(crate) fn evaluate(
                             },
                         )
                     }
-                    "code" => {
+                    "code" | "codeV2" => {
+                        let (hit, miss, solo_note) = if variant == "codeV2" {
+                            (0.18, 0.08, "单人固定加8%")
+                        } else {
+                            (0.12, 0.06, "单人固定加6%")
+                        };
                         let peers: Vec<_> = friends
                             .iter()
                             .filter(|e| e.user_id != own.user_id)
                             .collect();
                         if peers.is_empty() {
-                            (d * 0.06, "单人固定加6%".into())
+                            (d * miss, solo_note.into())
                         } else {
                             let peer = peers[n as usize % peers.len()];
                             let same = peer.player.stats[DAMAGE] % 10 == raw % 10;
                             (
-                                d * if same { 0.12 } else { 0.06 },
+                                d * if same { hit } else { miss },
                                 format!(
                                     "与{}的伤害尾号{}",
                                     peer.nickname,

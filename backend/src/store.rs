@@ -38,6 +38,8 @@ pub enum StoreError {
     InvalidSimulationRoster,
     ReviewForbidden,
     ReviewClosed,
+    ClaimForbidden,
+    ClaimClosed,
     Draft(DraftError),
     Database(sqlx::Error),
 }
@@ -62,6 +64,8 @@ pub struct Store(pub(crate) SqlitePool);
 pub struct User {
     pub id: i64,
     pub nickname: String,
+    pub avatar_updated_at: Option<i64>,
+    pub lowest_damage_effect: String,
     pub is_admin: bool,
     pub is_super_admin: bool,
     pub riot_id: Option<String>,
@@ -76,6 +80,8 @@ pub struct User {
 pub struct PublicUser {
     pub id: i64,
     pub nickname: String,
+    pub avatar_updated_at: Option<i64>,
+    pub lowest_damage_effect: String,
     pub is_admin: bool,
     pub is_super_admin: bool,
     pub riot_id: Option<String>,
@@ -93,6 +99,8 @@ impl User {
         PublicUser {
             id: self.id,
             nickname: self.nickname.clone(),
+            avatar_updated_at: self.avatar_updated_at,
+            lowest_damage_effect: self.lowest_damage_effect.clone(),
             is_admin: self.is_admin,
             is_super_admin: self.is_super_admin,
             riot_id,
@@ -111,6 +119,7 @@ impl User {
 struct Member {
     id: i64,
     nickname: String,
+    avatar_updated_at: Option<i64>,
     joined_at: i64,
     identity_verified: bool,
     #[serde(skip)]
@@ -133,6 +142,7 @@ pub struct Room {
     damage_leaders: RoomDamageLeaders,
     gameflow: Option<ObservedGameflow>,
     can_kick_members: bool,
+    farewell_queued: bool,
 }
 
 #[derive(FromRow)]
@@ -223,6 +233,48 @@ impl Store {
             sqlx::query("UPDATE hex_catalog SET enabled=0 WHERE family=? AND current=1")
                 .bind(family).execute(&mut *tx).await?;
         }
+        // Relabel catalog versions without changing IDs, rules, or draw status.
+        let prior_categories: Vec<String> = sqlx::query_scalar(
+            "SELECT body FROM hex_catalog WHERE json_extract(body,'$.category') IS NOT '增伤'",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        for body in prior_categories {
+            let card: crate::draft::Card = serde_json::from_str(&body)?;
+            let category = card.rule.as_ref().map(crate::hex_rules::Rule::category)
+                .or_else(|| crate::draft::LEGACY_CARDS.iter().find(|legacy| legacy.id == card.id)
+                    .map(|legacy| legacy.category.as_str()));
+            if let Some(category) = category.filter(|category| *category != card.category) {
+                sqlx::query("UPDATE hex_catalog SET body=json_set(body,'$.category',?) WHERE id=?")
+                    .bind(category).bind(&card.id).execute(&mut *tx).await?;
+            }
+        }
+        // Publish a new ID so dealt hands and saved results keep their rules.
+        // Carry forward administrator settings, including cards paused in the draw pool.
+        let current_cards: Vec<(String, i64, String, bool)> = sqlx::query_as(
+            "SELECT family,version,body,enabled FROM hex_catalog WHERE current=1",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        for (family, version, body, enabled) in current_cards {
+            let mut card: crate::draft::Card = serde_json::from_str(&body)?;
+            if family == "v2_tactic_17" && card.id.ends_with("_balance_20261213") && card.name == "高手" {
+                sqlx::query("UPDATE hex_catalog SET body=json_set(body,'$.name','连贯节奏') WHERE id=?")
+                    .bind(&card.id).execute(&mut *tx).await?;
+            }
+            let Some(rule) = card.rule.as_ref() else { continue };
+            if card.halve_on_high_death_share || !rule.converts_taken_damage() {
+                continue;
+            }
+            let old_id = card.id;
+            card.id = format!("{old_id}_death_share");
+            card.halve_on_high_death_share = true;
+            assert!(crate::hex_rules::normalize_card(&mut card));
+            sqlx::query("UPDATE hex_catalog SET current=0 WHERE id=?")
+                .bind(old_id).execute(&mut *tx).await?;
+            sqlx::query("INSERT INTO hex_catalog(id,family,version,body,enabled,current,created_at) VALUES(?,?,?,?,?,1,?)")
+                .bind(&card.id).bind(family).bind(version + 1).bind(serde_json::to_string(&card)?).bind(enabled).bind(now()).execute(&mut *tx).await?;
+        }
         tx.commit().await?;
         Ok(Self(pool))
     }
@@ -301,7 +353,7 @@ impl Store {
         let Some(token_hash) = token_hash else {
             return Ok(None);
         };
-        Ok(sqlx::query_as("SELECT u.* FROM users u JOIN sessions s ON s.user_id = u.id WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled=0")
+        Ok(sqlx::query_as("SELECT u.id,u.nickname,u.avatar_updated_at,u.lowest_damage_effect,u.is_admin,u.is_super_admin,u.riot_id,u.tag_line,u.pending_name,u.pending_tag,u.binding_error FROM users u JOIN sessions s ON s.user_id = u.id WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled=0")
             .bind(token_hash).bind(now()).fetch_optional(&self.0).await?)
     }
 
@@ -332,9 +384,11 @@ impl Store {
             tx.commit().await?;
             return Ok(None);
         };
-        let mut members: Vec<Member> = sqlx::query_as("SELECT u.id, u.nickname, m.joined_at, u.puuid IS NOT NULL AS identity_verified, u.puuid FROM members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ? ORDER BY m.id")
+        let mut members: Vec<Member> = sqlx::query_as("SELECT u.id, u.nickname, u.avatar_updated_at, m.joined_at, u.puuid IS NOT NULL AS identity_verified, u.puuid FROM members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ? ORDER BY m.id")
             .bind(room.id).fetch_all(&mut *tx).await?;
         let draft = DraftView::load(&mut tx, room.id, user_id).await?;
+        let farewell_queued = sqlx::query_scalar("SELECT farewell_queued FROM rooms WHERE id=?")
+            .bind(room.id).fetch_one(&mut *tx).await?;
         let latest_game = latest_room_game(&mut tx, &room.key).await?;
         let damage_leaders = room_damage_leaders(&mut tx, &room.key).await?;
         let gameflow = Gameflow::load(&mut tx, room.owner_id).await?;
@@ -365,6 +419,7 @@ impl Store {
             damage_leaders,
             gameflow,
             can_kick_members: room.owner_id == user_id,
+            farewell_queued,
         }))
     }
 

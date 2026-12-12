@@ -30,6 +30,7 @@ def enrich_report(report, timeline=None, eog=None):
         # Reconcile every player's kills AND deaths before awarding kill-based effects.
         kills, deaths, pairs = Counter(), Counter(), Counter()
         last_kill = {}
+        quick_kills = Counter()
         valid = True
         previous = -1
         for frame in frames:
@@ -53,6 +54,8 @@ def enrich_report(report, timeline=None, eog=None):
                 deaths[victim] += 1
                 if killer:
                     kills[killer] += 1
+                    if killer in last_kill and timestamp - last_kill[killer] <= 1000:
+                        quick_kills[killer] += 1
                     last_kill[killer] = timestamp
                     pairs[killer, victim] += 1
         if valid and all(type(p["stats"].get("kills")) is int
@@ -64,6 +67,7 @@ def enrich_report(report, timeline=None, eog=None):
                 highest = max(e["stats"]["totalDamageDealtToChampions"] for e in enemies)
                 targets = [e["participantId"] for e in enemies if e["stats"]["totalDamageDealtToChampions"] == highest]
                 p["stats"]["hexTimelineVerified"] = 1
+                p["stats"]["hexQuickKills"] = quick_kills[p["participantId"]]
                 if p["participantId"] in last_kill:
                     p["stats"]["hexLastKillAtMs"] = last_kill[p["participantId"]]
                 p["stats"]["hexDamageLeaderKills"] = sum(pairs[p["participantId"], target] for target in targets)

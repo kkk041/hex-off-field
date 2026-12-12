@@ -5,7 +5,7 @@ use serde::Deserialize;
 use crate::{
     draft::Card,
     hex_interactions::fixed_roll,
-    hex_rules::Rule,
+    hex_rules::{DeathShare, Rule, death_share_note},
     match_review::ReviewStatus,
     matches::{DAMAGE, MatchReport},
     settlement::{Entrant, ResultRow},
@@ -52,6 +52,10 @@ pub(crate) fn description(rule: &Rule) -> Option<(&'static str, &'static str)> {
                 "用承受伤害的80%替代你的原始伤害。",
                 "基于赛后总承伤，向下取整，好友互动仍可影响结算。",
             ),
+            "enchanterHealDamage" => (
+                "仅限软辅。用本局总治疗量等额替代原始伤害。",
+                "适用英雄和暖流回响相同。总治疗包含自疗和对队友治疗，缺数据时沿用原始伤害。好友互动和城邦照常结算。",
+            ),
             "scars60" => (
                 "用本局总承伤的60%替代你的原始伤害。",
                 "结果向下取整。缺少承伤数据时沿用原始伤害，好友互动仍可影响结算。",
@@ -67,6 +71,10 @@ pub(crate) fn description(rule: &Rule) -> Option<(&'static str, &'static str)> {
             _ => return None,
         },
         Rule::PostGame { variant } => match variant.as_str() {
+            "damagePrediction" => (
+                "赛前猜伤害，赛后误差不超过5,000且房主确认达标，自身加18%，同队房间队友各扣18%。",
+                "选牌时输入预估伤害，锁定后不可修改。正常输出，不得故意控分。以原始对英雄伤害核对，增减量各按本人的原始伤害计算。",
+            ),
             "television" => (
                 "若你垫底，从第一名转走其伤害的10%。",
                 "全房唯一。按个人牌效和伤害互动后的当时分数判定一次，并列垫底也能触发。第一名并列时随机选一位，全员同分时不触发。",
@@ -81,7 +89,7 @@ pub(crate) fn description(rule: &Rule) -> Option<(&'static str, &'static str)> {
             ),
             "rebelHunt" => (
                 "结算伤害高于反贼，退出本局伤害排名并保留领奖资格。打平或落后，自身伤害扣10%。",
-                "仅在房主确认上一场同房间对局的臣子未达标、且反贼也参加本轮选牌时，出现在最左侧。反贼可以刷新这张牌。以扣罚前的结算伤害比较，反贼未同队参赛时不生效。",
+                "仅在房主确认上一场同房间对局的臣子未达标、且反贼也参加本轮选牌时，占据可挑战玩家的趣味位，不能刷新。上局发出臣子烙印的人和反贼本人均获得普通趣味牌。以扣罚前的结算伤害比较，反贼未同队参赛时不生效。",
             ),
             "imperialBrand" => (
                 "指定一名队友打上臣子烙印。臣子需要在第二件成装买骑士之誓，达成加5%伤害，否则扣8%。",
@@ -175,6 +183,7 @@ pub(crate) fn personal(
     report: &MatchReport,
     own: &Entrant<'_>,
     room: &[Entrant<'_>],
+    death_limit: Option<Option<&DeathShare>>,
 ) -> Option<(i64, String)> {
     description(rule)?;
     let raw = own.player.stats[DAMAGE];
@@ -223,12 +232,22 @@ pub(crate) fn personal(
                 ),
             )
         }
+        "enchanterHealDamage" => match rule.healing_replacement(own.player) {
+            Some(healing) => (healing, format!("总治疗量 {healing} 等额替代原始伤害 {raw}。")),
+            None => (raw, "本局未读到总治疗量，继续使用原始伤害。".into()),
+        },
         "scars" | "scars60" => {
-            let rate = if variant == "scars60" { 60 } else { 80 };
+            let mut rate = if variant == "scars60" { 60 } else { 80 };
+            if death_limit.flatten().is_some_and(DeathShare::halves_conversion) {
+                rate /= 2;
+            }
             match own.player.stats.get("totalDamageTaken") {
                 Some(&taken) => {
                     let replacement = (i128::from(taken) * rate / 100) as i64;
-                    (replacement, format!("总承伤 {taken} × {rate}% = {replacement}，向下取整后替代原始伤害 {raw}。"))
+                    let limit_note = death_limit
+                        .map(|share| format!("{}。", death_share_note(share)))
+                        .unwrap_or_default();
+                    (replacement, format!("{limit_note}总承伤 {taken} × {rate}% = {replacement}，向下取整后替代原始伤害 {raw}。"))
                 }
                 None => (raw, "本局未读到承受伤害，继续使用原始伤害。".into()),
             }

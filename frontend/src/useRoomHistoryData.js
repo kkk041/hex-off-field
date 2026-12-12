@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { request } from './api.js'
 
-export const hasPendingReview = game => game?.settlement?.players.some(player => player.manualReview === 'pending')
+export const hasPendingReview = game => game?.settlement?.players.some(player => player.manualReview === 'pending' || player.claimVote?.pending)
 
 export default function useRoomHistoryData(path, { poll = false, retryErrors = false } = {}) {
   const [data, setData] = useState(null)

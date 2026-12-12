@@ -96,7 +96,7 @@ export default function ClientMatchChart({ players, renderIcon, assets, ourTeam,
                     return <li key={player.participantId} className={`client-chart-row${ours ? ' ours' : ' enemies'}${teamBreak ? ' team-break' : ''}${highlight ? ' lowest' : ''}`}
                       style={{ minHeight: `${Math.max(adjusted ? 90 : 72, chosen.length * 14 + 26)}px` }}>
                       <div className={`client-chart-champion${player.own ? ' self' : ''}`} title={`${name}${highlight ? adjusted ? ' · 结算最低' : ' · 我方最低伤害' : ''}`}>
-                        {renderIcon(player)}{highlight && <span className="client-chart-lowest-mark" aria-label={adjusted ? '结算最低' : '我方最低伤害'}>最低</span>}
+                        {renderIcon(player)}{player.own && <span className="match-self-tag">我</span>}{highlight && <span className="client-chart-lowest-mark" aria-label={adjusted ? '结算最低' : '我方最低伤害'}>最低</span>}
                       </div>
                       {adjusted && player.result?.card && <div className="client-chart-hex"><HexCardBadge card={player.result.card} iconOnly /></div>}
                       <div className="client-chart-bars">

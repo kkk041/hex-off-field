@@ -87,6 +87,45 @@ fn apply_theft(entrants: &[Entrant<'_>], rows: &mut [ResultRow], fixed_scores: &
     }
 }
 
+fn apply_blood_swap(
+    report: &MatchReport,
+    entrants: &[Entrant<'_>],
+    rows: &mut [ResultRow],
+    fixed_scores: &[bool],
+) {
+    let Some(holder) = rows.iter().position(|row| variant(row, "bloodSwap")) else {
+        return;
+    };
+    let team = entrants[holder].player.team_id;
+    let mut peers: Vec<_> = (0..rows.len())
+        .filter(|&i| i != holder && entrants[i].player.team_id == team && !fixed_scores[i])
+        .collect();
+    if peers.is_empty() {
+        explain(&mut rows[holder], "血浓于水：没有可交换的同队房间队友。".into());
+        return;
+    }
+    peers.sort_by_key(|&i| rows[i].participant_id);
+    let roll = fixed_roll(report, rows[holder].participant_id, 0, "bloodSwap");
+    let peer = peers[(roll % peers.len() as u64) as usize];
+    let offered = percent(rows[holder].original_damage, 10);
+    let received = percent(rows[peer].original_damage, 10);
+    // Only the net difference moves. Keep the exchange zero-sum even if earlier effects left a score at zero.
+    let max_gain = rows[peer].adjusted_damage.min(i64::MAX - rows[holder].adjusted_damage);
+    let max_loss = rows[holder].adjusted_damage.min(i64::MAX - rows[peer].adjusted_damage);
+    let delta = (received - offered).clamp(-max_loss, max_gain);
+    rows[holder].adjusted_damage += delta;
+    rows[peer].adjusted_damage -= delta;
+    let holder_name = rows[holder].nickname.clone();
+    let peer_name = rows[peer].nickname.clone();
+    explain(&mut rows[holder], format!(
+        "血浓于水：与{peer_name}交换。自己原伤的10%为 {offered}，对方为 {received}，实际净变化 {delta:+}。"
+    ));
+    explain(&mut rows[peer], format!(
+        "血浓于水：与{holder_name}交换。自己原伤的10%为 {received}，对方为 {offered}，实际净变化 {:+}。",
+        -delta,
+    ));
+}
+
 pub(crate) fn apply(report: &MatchReport, entrants: &[Entrant<'_>], rows: &mut [ResultRow]) {
     if report.game_duration < 300 {
         return;
@@ -326,6 +365,7 @@ pub(crate) fn apply(report: &MatchReport, entrants: &[Entrant<'_>], rows: &mut [
         }
     }
     apply_theft(entrants, rows, &fixed_scores);
+    apply_blood_swap(report, entrants, rows, &fixed_scores);
     for row in rows.iter_mut() {
         if row
             .card
@@ -333,11 +373,8 @@ pub(crate) fn apply(report: &MatchReport, entrants: &[Entrant<'_>], rows: &mut [
             .is_some_and(|c| matches!(&c.rule,Some(Rule::Fun{variant}) if variant=="reverseDamage"))
         {
             let before = row.adjusted_damage;
-            let digits: String = before.to_string().chars().rev().collect();
-            row.adjusted_damage = digits
-                .parse::<i128>()
-                .unwrap_or(i128::MAX)
-                .min(i64::MAX as i128) as i64;
+            let (damage, digits) = reverse_score(before);
+            row.adjusted_damage = damage;
             row.display_damage = None;
             let note = format!(
                 "两极反转：互动后伤害{before}→倒序{digits}→最终结算{}，参与真实排名",
@@ -353,4 +390,10 @@ pub(crate) fn apply(report: &MatchReport, entrants: &[Entrant<'_>], rows: &mut [
             row.display_damage = Some(row.adjusted_damage.to_string().chars().rev().collect());
         }
     }
+}
+
+pub(crate) fn reverse_score(damage: i64) -> (i64, String) {
+    let digits: String = damage.to_string().chars().rev().collect();
+    let score = digits.parse::<i128>().unwrap_or(i128::MAX).min(i128::from(i64::MAX)) as i64;
+    (score, digits)
 }
