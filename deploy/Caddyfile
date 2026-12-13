@@ -14,10 +14,15 @@
 		X-Frame-Options DENY
 		Referrer-Policy no-referrer
 		Permissions-Policy "camera=(), microphone=(), geolocation=()"
-		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://raw.communitydragon.org; connect-src 'self' http://127.0.0.1:38717 https://raw.communitydragon.org; font-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://raw.communitydragon.org; connect-src 'self' http://127.0.0.1:38717 https://raw.communitydragon.org; font-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
 		-Server
 	}
-	request_body {
+	# Avatar PNGs are hex-encoded in JSON. Match the backend's 325 KiB limit.
+	request_body /api/profile/details {
+		max_size 332800
+	}
+	@otherBodies not path /api/profile/details
+	request_body @otherBodies {
 		max_size 160KB
 	}
 	handle /api/* {
