@@ -9,8 +9,8 @@ use sha2::{Digest, Sha256};
 
 pub(crate) const REMAINING_GOLD: &str = "remainingGold";
 const ENCHANTER_TOTAL_HEAL: &str = "enchanterTotalHeal";
-const ENCHANTER_NAMES: &str = "索拉卡、娑娜、迦娜、卡尔玛、璐璐、娜美、悠米、烈娜塔、米利欧";
-const ENCHANTER_IDS: [i64; 9] = [16, 37, 40, 43, 117, 267, 350, 888, 902];
+const ENCHANTER_NAMES: &str = "索拉卡、娑娜、迦娜、卡尔玛、璐璐、娜美、赛娜、悠米、烈娜塔、米利欧";
+const ENCHANTER_IDS: [i64; 10] = [16, 37, 40, 43, 117, 235, 267, 350, 888, 902];
 
 #[derive(Clone, Deserialize, Serialize, Debug)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
@@ -247,7 +247,7 @@ impl Rule {
                 "按最近真实房间对局的最终伤害判定，至少两人参赛。并列、中断或结算未完成时不计入连输。"),
             Self::Milestone { variant } if variant == "winStreak" => (
                 "此前连续 5 场独占房间伤害最高，本局伤害加50%。",
-                "获得局外海克斯作者的认可。按最近真实房间对局的最终伤害判定，至少两人参赛。并列、中断或结算未完成时不计入连胜。"),
+                "获得局外海克斯作者的认可，本局可以不必C。按最近真实房间对局的最终伤害判定，至少两人参赛。并列、中断或结算未完成时不计入连胜。"),
             Self::Milestone { variant } if variant == "killFocus" => (
                 "亲手击杀同一个敌方玩家的次数占自己总击杀的50%或以上，伤害加18%。",
                 "只算本人取得的人头。没有击杀或击杀时间线不完整时不触发。"),

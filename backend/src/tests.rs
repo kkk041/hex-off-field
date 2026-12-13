@@ -1003,7 +1003,7 @@ async fn admin_permissions_versions_and_account_disable_are_enforced() {
         .json()
         .await
         .unwrap();
-    assert_eq!(overview["counts"]["cards"], 77);
+    assert_eq!(overview["counts"]["cards"], 73);
     assert!(
         overview["cards"]
             .as_array()

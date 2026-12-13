@@ -205,8 +205,10 @@ impl Store {
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
         let mut retired_new_families = Vec::new();
         for card in crate::draft::CARDS.iter() {
-            let inserted = sqlx::query("INSERT INTO hex_catalog(id,family,version,body,enabled,current,created_at) VALUES(?,?,1,?,1,1,?) ON CONFLICT DO NOTHING")
-                .bind(&card.id).bind(&card.id).bind(serde_json::to_string(card)?).bind(now()).execute(&mut *tx).await?;
+            let enabled = !matches!(card.id.as_str(),
+                "enchanter_push" | "enchanter_sustain" | "enchanter_backline" | "enchanter_control");
+            let inserted = sqlx::query("INSERT INTO hex_catalog(id,family,version,body,enabled,current,created_at) VALUES(?,?,1,?,?,1,?) ON CONFLICT DO NOTHING")
+                .bind(&card.id).bind(&card.id).bind(serde_json::to_string(card)?).bind(enabled).bind(now()).execute(&mut *tx).await?;
             if inserted.rows_affected() > 0 && matches!(card.id.as_str(),
                 "v2_fun_08" | "v2_tactic_02" | "v2_tactic_13" | "v2_tactic_11" | "v2_tactic_19"
             ) {

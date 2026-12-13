@@ -1664,7 +1664,7 @@ mod unique_tests {
                 .fetch_one(&store.0)
                 .await
                 .unwrap();
-        assert_eq!(active, 77);
+        assert_eq!(active, 73);
         let retired: (String, bool) = sqlx::query_as(
             "SELECT id,enabled FROM hex_catalog WHERE family='v2_convert_08' AND current=1",
         )

@@ -1063,7 +1063,7 @@ fn warm_echo_converts_total_healing_for_listed_enchanters_only() {
     let previous = catalog_card("v2_convert_02_buff_v9").unwrap();
     let mut game = report();
     game.players[0].stats.insert("totalHealsOnTeammates".into(), 500);
-    for champion_id in [16, 37, 40, 43, 117, 267, 350, 888, 902] {
+    for champion_id in [16, 37, 40, 43, 117, 235, 267, 350, 888, 902] {
         game.players[0].champion_id = champion_id;
         assert_eq!(score(&game, card).0, 12_560);
     }
