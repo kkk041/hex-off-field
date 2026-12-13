@@ -28,6 +28,18 @@
 			}
 		}
 	}
+	handle /downloads/HexOffField-Collector.cmd {
+		root * /srv
+		header {
+			Cache-Control "no-store"
+			Content-Type "application/octet-stream"
+			Content-Disposition "attachment; filename=HexOffField-Collector.cmd"
+		}
+		file_server
+	}
+	handle /downloads/* {
+		respond 404
+	}
 	handle /assets/* {
 		root * /srv
 		header Cache-Control "public, max-age=31536000, immutable"

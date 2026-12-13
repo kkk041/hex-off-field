@@ -15,7 +15,10 @@ function localCollectorDownload() {
       server.middlewares.use(async (request, response, next) => {
         if (request.url !== '/downloads/HexOffField-Collector.cmd' || !['GET', 'HEAD'].includes(request.method)) return next()
         const file = await stat(download).catch(() => null)
-        if (!file?.isFile()) return next()
+        if (!file?.isFile()) {
+          response.statusCode = 404
+          return response.end()
+        }
         response.setHeader('Content-Type', 'application/octet-stream')
         response.setHeader('Content-Length', file.size)
         response.setHeader('Content-Disposition', 'attachment; filename="HexOffField-Collector.cmd"')
