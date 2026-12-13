@@ -147,6 +147,8 @@ pub struct StartDraft {
     previous_round_id: Option<i64>,
     #[serde(default)]
     pub(crate) simulation: bool,
+    #[serde(default)]
+    manual: bool,
 }
 
 #[derive(Deserialize)]
@@ -279,6 +281,7 @@ pub struct DraftView {
     settled: bool,
     #[serde(skip)]
     party_started_with_confirmed_roster: bool,
+    prepared: bool,
     options: Vec<OptionView>,
     selections: Vec<SelectionView>,
     dealt_user_ids: Vec<i64>,
@@ -605,6 +608,7 @@ impl DraftView {
             participants: round.participants,
             locked: round.locked,
             settled: round.settled,
+            prepared: !round.simulation && !round.party_started && !round.settled,
             party_started_with_confirmed_roster: round.party_confirmed && round.party_started
                 && !round.simulation && !round.settled,
             options,
@@ -905,7 +909,7 @@ pub(crate) async fn cancel_interrupted_draft(
     let cancelled: Option<(i64, i64, Option<String>)> = sqlx::query_as(
         "UPDATE hex_rounds SET cancelled=1
          WHERE id=(SELECT max(h.id) FROM hex_rounds h JOIN rooms r ON r.id=h.room_id WHERE r.owner_id=?)
-           AND party_confirmed=1 AND party_started=0 AND cancelled=0
+           AND (party_confirmed=1 OR champ_select_id IS NOT NULL) AND party_started=0 AND cancelled=0
            AND NOT EXISTS(SELECT 1 FROM room_match WHERE hex_round_id=hex_rounds.id)
            AND (? OR champ_select_id <> ?) RETURNING id, room_id, finale_city",
     )
@@ -1024,7 +1028,8 @@ impl Store {
             return Err(DraftError::Stale.into());
         }
         if let Some(round) = current {
-            if round.locked != round.participants {
+            let prepared = !round.simulation && !round.party_started && !round.settled;
+            if round.locked != round.participants || (request.manual && prepared) {
                 return Err(DraftError::Active.into());
             }
         }
@@ -1034,17 +1039,20 @@ impl Store {
         let party = if request.simulation {
             None
         } else {
-            Some(observed.as_ref().and_then(|flow| flow.party_puuids.as_deref())
-                .ok_or(DraftError::PartyUnavailable)?)
+            let party = observed.as_ref().and_then(|flow| flow.party_puuids.as_deref());
+            if party.is_none() && !request.manual {
+                return Err(DraftError::PartyUnavailable.into());
+            }
+            party
         };
         let members = draft_members(&mut tx, room.id, party).await?;
         if !members.contains(&user_id) {
             return Err(DraftError::PartyUnavailable.into());
         }
         let round_id = deal_round(&mut tx, room.id, members, None, request.simulation).await?;
-        if let Some(flow) = observed.filter(|flow| !request.simulation && matches!(flow.phase, GamePhase::ChampSelect)) {
-            sqlx::query("UPDATE hex_rounds SET party_confirmed=1, champ_select_id=? WHERE id=?")
-                .bind(flow.champ_select_id).bind(round_id).execute(&mut *tx).await?;
+        if let Some(flow) = observed.as_ref().filter(|flow| !request.simulation && matches!(flow.phase, GamePhase::ChampSelect)) {
+            sqlx::query("UPDATE hex_rounds SET party_confirmed=?, champ_select_id=? WHERE id=?")
+                .bind(party.is_some()).bind(&flow.champ_select_id).bind(round_id).execute(&mut *tx).await?;
         }
         tx.commit().await?;
         Ok(())
@@ -1691,6 +1699,7 @@ mod unique_tests {
                 user.id,
                 StartDraft {
                     simulation: true,
+                    manual: false,
                     room_code: code.clone(),
                     previous_round_id: None,
                 },
@@ -1754,6 +1763,7 @@ mod unique_tests {
                 user.id,
                 StartDraft {
                     simulation: true,
+                    manual: false,
                     room_code: code,
                     previous_round_id: Some(round_id),
                 },
@@ -1885,6 +1895,7 @@ mod unique_tests {
                 users[0],
                 StartDraft {
                     simulation: true,
+                    manual: false,
                     room_code: room,
                     previous_round_id: None,
                 },
@@ -2055,6 +2066,7 @@ mod unique_tests {
                 user.id,
                 StartDraft {
                     simulation: true,
+                    manual: false,
                     room_code: room,
                     previous_round_id: None,
                 },
@@ -2104,6 +2116,7 @@ mod unique_tests {
                 a.id,
                 StartDraft {
                     simulation: true,
+                    manual: false,
                     room_code: code,
                     previous_round_id: None,
                 },

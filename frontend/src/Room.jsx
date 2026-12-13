@@ -216,7 +216,7 @@ export default function Room({ room, user, pending, error: actionError, syncErro
   const canManageMembers = owner && room.canKickMembers && !incomingBinding && room.members.length > 1
   const showMemberActions = canManageMembers && managingMembers
   const memberToKick = showMemberActions ? room.members.find(member => member.id === kickTarget) : null
-  const canStart = owner && !choosing && !waitingForParty
+  const canStart = owner && !choosing && !draft?.prepared && !targetSelectionClosed(room.gameflow?.phase)
   const farewellActive = draft?.city === 'perfectFarewell' && !draft.settled
   const notices = { unpaired: '在游戏电脑上启动采集器，即可自动识别对局。', offline: '采集器已离线，连接恢复后继续同步。', waitingForLol: '等待国服 LOL 客户端登录。', accountMismatch: '当前 LOL 账号与绑定账号不同。', identityConflict: '请检查游戏昵称和标签。' }
   useEffect(() => {
@@ -264,7 +264,7 @@ export default function Room({ room, user, pending, error: actionError, syncErro
     if (await act('farewell', '/rooms/cities/perfect-farewell', { roomCode: room.code, confirmed: true })) closeFarewell()
   }
   function startRound(simulation = false) {
-    void act('draft-start', '/rooms/draft/start', { roomCode: room.code, previousRoundId: draft?.id ?? null, simulation })
+    void act('draft-start', '/rooms/draft/start', { roomCode: room.code, previousRoundId: draft?.id ?? null, manual: !simulation, simulation })
   }
 
   return <main id="main" className="frame workspace room-page room-studio">
@@ -283,14 +283,16 @@ export default function Room({ room, user, pending, error: actionError, syncErro
         {!spectating && <section className={`room-equipped-card${selected ? ' has-card' : ''}`}>
           <header><h2><Sparkles aria-hidden="true" />我的局外海克斯</h2><span>{selected ? '已锁定' : canChoose ? '待选择' : '待开启'}</span></header>
           {selected ? <><div className="room-equipped-title"><HexEmblem card={selected} /><div><small>{selected.category}</small><h3>{selected.name}</h3></div></div><p>{selected.effect}</p><HexCardAuthor card={selected} /><button className="button quiet" onClick={() => setModalOpen(true)}>查看卡牌规则<ArrowUpRight aria-hidden="true" /></button></> : <>
-            {!owner && myPartyStatus === false && !canChoose ? <p>回到 LOL 队伍后就能参加选牌。</p> : <>
-              <p>{canChoose ? '牌已发好，挑选本局的额外玩法。' : waitingForParty ? '在 LOL 里组队，名单同步后就能发牌。' : '进入英雄选择后，会自动弹出选牌。也可以提前准备。'}</p>
-              <button className="button primary" disabled={!!pending || (!canChoose && !canStart)} onClick={canChoose ? () => setModalOpen(true) : () => startRound()}><Sparkles aria-hidden="true" />{canChoose ? '打开选牌' : waitingForParty ? '等待 LOL 队伍' : owner ? '提前选牌' : '等待房主进入选人'}</button>
-            </>}
+            <p>{canChoose ? '牌已发好，挑选本局的额外玩法。'
+              : !owner && myPartyStatus === false ? '回到 LOL 队伍后就能参加选牌。'
+              : owner ? (canStart ? '自动选牌没弹出时，可在开局前手动发牌。' : '等待下一局发牌。')
+              : '进入英雄选择后，会自动弹出选牌。'}</p>
+            {canChoose && <button type="button" className="button primary" disabled={!!pending} onClick={() => setModalOpen(true)}><Sparkles aria-hidden="true" />打开选牌</button>}
           </>}
           {requiresTarget(selected) && <p className="room-duel-target">{requiresConsent(selected) ? '已绑定' : '已指定'} {room.members.find(m => m.id === selectedTarget)?.nickname ?? '（队友已离房）'}</p>}
           {canSimulateDraft && <button type="button" className="button secondary room-redeal" onClick={() => startRound(true)} disabled={!!pending}>模拟选牌</button>}
-          {selected && canStart && <button className="button secondary room-redeal" onClick={() => startRound()} disabled={!!pending}>{pending === 'draft-start' ? '正在发牌…' : '重新开启一轮选牌'}</button>}
+          {canStart && <button type="button" className="button primary" onClick={() => startRound()} disabled={!!pending}><Sparkles aria-hidden="true" />{pending === 'draft-start' ? '正在发牌…' : '手动发牌'}</button>}
+          {error?.action === 'draft-start' && <p className="error" role="alert">{error.message}</p>}
         </section>}
         <section className="room-team-card"><header><h2><UsersRound aria-hidden="true" />房间队友</h2>
           <div className="room-team-header-actions"><span>{room.members.length} / {room.capacity}</span>
@@ -347,7 +349,7 @@ export default function Room({ room, user, pending, error: actionError, syncErro
       <div className="room-main-stage">
         {room.farewellQueued && <div className="room-selection-reminder" role="status"><div><Castle aria-hidden="true" /><span>完美谢幕已预约，将在下一局生效。</span></div></div>}
         <RoomCityBanner draft={draft} />
-        {error && !['leave', 'kick', 'draft-binding', 'farewell'].includes(error.action) && <p className="error room-action-error" role="alert">{error.message}</p>}
+        {error && !['leave', 'kick', 'draft-start', 'draft-binding', 'farewell'].includes(error.action) && <p className="error room-action-error" role="alert">{error.message}</p>}
         {canChoose && <div className="room-selection-reminder"><div><Sparkles aria-hidden="true" /><span>本轮海克斯还没选，进游戏前记得锁定。</span></div><button className="button primary" onClick={() => setModalOpen(true)}>去选牌</button></div>}
         {room.latestGame ? <RoomResult key={`${room.code}/${room.latestGame.platformId}/${room.latestGame.gameId}`} latestGame={room.latestGame} gameflow={room.gameflow} lowestDamageEffect={user.lowestDamageEffect} /> : spectating ? <section className="room-awaiting-game"><div className="room-awaiting-symbol"><Eye aria-hidden="true" /></div><h2>你正在观战</h2><p>房间打完后，这里会显示赛果。</p></section> : <section className="room-awaiting-game"><div className="room-awaiting-symbol"><Sparkles aria-hidden="true" /></div><span>准备就绪，再开一局</span><h2>{selected ? '你的海克斯已就位' : '先选好牌，再一起上场'}</h2><p>选人时选海克斯，结束后看伤害。<br />原始数据、局外加成与最终排名会一起出现在这里。</p><div className="room-steps"><span>01 选择英雄与海克斯</span><i /><span>02 完成对局</span><i /><span>03 查看伤害结算</span></div></section>}
       </div>

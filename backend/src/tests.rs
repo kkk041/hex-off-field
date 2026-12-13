@@ -246,6 +246,57 @@ async fn only_room_owner_can_kick_a_current_teammate_without_erasing_hands() {
 }
 
 #[tokio::test]
+async fn room_host_can_deal_without_a_lol_roster_and_auto_deal_reuses_the_round() {
+    use crate::collector::{GamePhase, Gameflow, LcuStatus};
+    use crate::draft::{DraftError, StartDraft};
+    use crate::store::StoreError;
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("manual-draft.sqlite")).await.unwrap();
+    let host = store.register("manual_host", "房主", LEGACY_HASH).await.unwrap().id;
+    let guest = store.register("manual_guest", "队友", LEGACY_HASH).await.unwrap().id;
+    let viewer = store.register("manual_viewer", "观众", LEGACY_HASH).await.unwrap().id;
+    store.create_room(host).await.unwrap();
+    let (room_id, code): (i64, String) = sqlx::query_as("SELECT id,code FROM rooms WHERE owner_id=?")
+        .bind(host).fetch_one(&store.0).await.unwrap();
+    store.join_room(guest, &code).await.unwrap();
+    sqlx::query("INSERT INTO room_spectators(user_id,room_id,joined_at) VALUES(?,?,?)")
+        .bind(viewer).bind(room_id).bind(now()).execute(&store.0).await.unwrap();
+    for (id, puuid) in [(host, "manual-host-puuid"), (guest, "manual-guest-puuid")] {
+        sqlx::query("UPDATE users SET puuid=? WHERE id=?").bind(puuid).bind(id)
+            .execute(&store.0).await.unwrap();
+    }
+    sqlx::query("INSERT INTO collectors(user_id,token_hash,puuid) VALUES(?,'manual-token','manual-host-puuid')")
+        .bind(host).execute(&store.0).await.unwrap();
+    let request = |previous| -> StartDraft {
+        serde_json::from_value(json!({"roomCode":code,"previousRoundId":previous,"manual":true})).unwrap()
+    };
+    assert!(matches!(store.start_draft(guest, request(None)).await, Err(StoreError::Draft(DraftError::OwnerOnly))));
+    assert!(matches!(store.start_draft(viewer, request(None)).await, Err(StoreError::RoomMissing)));
+    let champ_select = |party_puuids| Some(Gameflow {
+        phase: GamePhase::ChampSelect, game_id: None, party_puuids, champ_select_id: Some("90210".into()),
+    });
+    store.collector_heartbeat("manual-token", LcuStatus::Ready, champ_select(None)).await.unwrap();
+    store.start_draft(host, request(None)).await.unwrap();
+    let hands: Vec<(i64, i64, String)> = sqlx::query_as("SELECT round_id,user_id,cards FROM hex_hands ORDER BY user_id")
+        .fetch_all(&store.0).await.unwrap();
+    assert_eq!(hands.iter().map(|h| h.1).collect::<Vec<_>>(), vec![host, guest]);
+    let round = hands[0].0;
+    sqlx::query("UPDATE hex_hands SET selected_slot=0,locked_at=? WHERE round_id=?")
+        .bind(now()).bind(round).execute(&store.0).await.unwrap();
+    assert!(matches!(store.start_draft(host, request(Some(round))).await, Err(StoreError::Draft(DraftError::Active))));
+    store.collector_heartbeat("manual-token", LcuStatus::Ready,
+        champ_select(Some(vec!["manual-host-puuid".into(), "manual-guest-puuid".into()]))).await.unwrap();
+    let reused: Vec<(i64, i64, String)> = sqlx::query_as("SELECT round_id,user_id,cards FROM hex_hands ORDER BY user_id")
+        .fetch_all(&store.0).await.unwrap();
+    assert_eq!(reused, hands);
+    store.collector_heartbeat("manual-token", LcuStatus::Ready, Some(Gameflow {
+        phase: GamePhase::InProgress, game_id: Some("90210".into()), party_puuids: None, champ_select_id: None,
+    })).await.unwrap();
+    assert!(matches!(store.start_draft(host, request(Some(round))).await, Err(StoreError::Draft(DraftError::GameStarted))));
+}
+
+#[tokio::test]
 async fn champ_select_deals_once_for_the_owner_room_and_reuses_prepared_hands() {
     use crate::collector::{GamePhase, Gameflow, LcuStatus};
     let dir = tempfile::tempdir().unwrap();

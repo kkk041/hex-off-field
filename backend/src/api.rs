@@ -787,7 +787,12 @@ async fn start_draft(
     if request.simulation && !app.simulation_enabled {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "当前网站未开放模拟选牌。"));
     }
-    app.store.start_draft(user.id, request).await?;
+    match app.store.start_draft(user.id, request).await {
+        Err(StoreError::Draft(DraftError::GameStarted)) => {
+            return Err(ApiError::new(StatusCode::CONFLICT, "对局已经开始，请在下一局开打前发牌。"));
+        }
+        result => result?,
+    }
     snapshot(&app, Some(user)).await
 }
 
