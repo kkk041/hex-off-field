@@ -131,7 +131,7 @@ impl City {
             (Self::Isolated(..), Some(Rule::Milestone { variant })) => {
                 !matches!(variant.as_str(), "roomAverage" | "roomAverageFlexible")
             }
-            (Self::Heartsteel, Some(Rule::Milestone { variant })) => variant != "noItemsEight",
+            (Self::Heartsteel, Some(Rule::Milestone { variant })) => !matches!(variant.as_str(), "noItemsEight" | "noItemsSix"),
             (Self::Heartsteel, Some(Rule::PostGame { variant })) => variant != "imperialBrand",
             (Self::Chaos | Self::ChaosUncapped, Some(Rule::PostGame { variant })) => !matches!(
                 variant.as_str(), "twin" | "scratch" | "television"

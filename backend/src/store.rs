@@ -28,6 +28,7 @@ pub enum StoreError {
     AlreadyInRoom,
     RoomMissing,
     RoomFull,
+    NotSpectating,
     RoomOwnerOnly,
     InvalidKickTarget,
     CollectorUnauthorized,
@@ -130,6 +131,14 @@ struct Member {
     in_match: bool,
 }
 
+#[derive(FromRow, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Spectator {
+    id: i64,
+    nickname: String,
+    avatar_updated_at: Option<i64>,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Room {
@@ -137,6 +146,8 @@ pub struct Room {
     owner_id: i64,
     capacity: i64,
     members: Vec<Member>,
+    spectators: Vec<Spectator>,
+    spectating: bool,
     draft: Option<DraftView>,
     latest_game: Option<GameKey>,
     damage_leaders: RoomDamageLeaders,
@@ -159,6 +170,18 @@ pub(crate) async fn find_room(
 ) -> Result<Option<RoomRow>, sqlx::Error> {
     sqlx::query_as("SELECT r.id, r.code, r.owner_id, r.room_key AS key FROM rooms r JOIN members m ON m.room_id = r.id WHERE m.user_id = ?")
         .bind(user_id).fetch_optional(connection).await
+}
+
+// Viewing does not grant the permissions that require a player seat.
+pub(crate) async fn find_viewed_room(
+    connection: &mut SqliteConnection,
+    user_id: i64,
+) -> Result<Option<RoomRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT r.id, r.code, r.owner_id, r.room_key AS key FROM rooms r WHERE r.id = COALESCE(
+            (SELECT room_id FROM members WHERE user_id=?1),
+            (SELECT room_id FROM room_spectators WHERE user_id=?1))",
+    ).bind(user_id).fetch_optional(connection).await
 }
 
 async fn add_member(
@@ -382,12 +405,17 @@ impl Store {
 
     pub async fn room_for(&self, user_id: i64) -> Result<Option<Room>, StoreError> {
         let mut tx = self.0.begin().await?;
-        let Some(room) = find_room(&mut tx, user_id).await? else {
+        let Some(room) = find_viewed_room(&mut tx, user_id).await? else {
             tx.commit().await?;
             return Ok(None);
         };
         let mut members: Vec<Member> = sqlx::query_as("SELECT u.id, u.nickname, u.avatar_updated_at, m.joined_at, u.puuid IS NOT NULL AS identity_verified, u.puuid FROM members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ? ORDER BY m.id")
             .bind(room.id).fetch_all(&mut *tx).await?;
+        let spectators: Vec<Spectator> = sqlx::query_as(
+            "SELECT u.id, u.nickname, u.avatar_updated_at FROM room_spectators s
+             JOIN users u ON u.id=s.user_id WHERE s.room_id=? ORDER BY s.joined_at, s.user_id",
+        ).bind(room.id).fetch_all(&mut *tx).await?;
+        let spectating = spectators.iter().any(|spectator| spectator.id == user_id);
         let draft = DraftView::load(&mut tx, room.id, user_id).await?;
         let farewell_queued = sqlx::query_scalar("SELECT farewell_queued FROM rooms WHERE id=?")
             .bind(room.id).fetch_one(&mut *tx).await?;
@@ -416,6 +444,8 @@ impl Store {
             owner_id: room.owner_id,
             capacity: CAPACITY,
             members,
+            spectators,
+            spectating,
             draft,
             latest_game,
             damage_leaders,
@@ -432,7 +462,7 @@ impl Store {
 
     pub async fn create_room(&self, user_id: i64) -> Result<(), StoreError> {
         let mut tx = self.room_write().await?;
-        if find_room(&mut tx, user_id).await?.is_none() {
+        if find_viewed_room(&mut tx, user_id).await?.is_none() {
             let room_id = loop {
                 let code: String = (0..6)
                     .map(|_| ROOM_CODE_CHARS[rand::random_range(0..ROOM_CODE_CHARS.len())] as char)
@@ -451,7 +481,7 @@ impl Store {
 
     pub async fn join_room(&self, user_id: i64, code: &str) -> Result<(), StoreError> {
         let mut tx = self.room_write().await?;
-        if let Some(room) = find_room(&mut tx, user_id).await? {
+        if let Some(room) = find_viewed_room(&mut tx, user_id).await? {
             if room.code != code {
                 return Err(StoreError::AlreadyInRoom);
             }
@@ -468,10 +498,39 @@ impl Store {
             .bind(room_id)
             .fetch_one(&mut *tx)
             .await?;
+        if count < CAPACITY {
+            add_member(&mut tx, user_id, room_id).await?;
+        } else {
+            sqlx::query("INSERT INTO room_spectators (user_id,room_id,joined_at) VALUES (?,?,?)")
+                .bind(user_id).bind(room_id).bind(now()).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn take_room_seat(&self, user_id: i64, code: &str) -> Result<(), StoreError> {
+        let mut tx = self.room_write().await?;
+        let room = find_viewed_room(&mut tx, user_id).await?.ok_or(StoreError::RoomMissing)?;
+        if room.code != code {
+            return Err(StoreError::RoomMissing);
+        }
+        // Retry safely if the first request took the seat but its response was lost.
+        if find_room(&mut tx, user_id).await?.is_some() {
+            return Ok(());
+        }
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM members WHERE room_id=?")
+            .bind(room.id).fetch_one(&mut *tx).await?;
         if count >= CAPACITY {
             return Err(StoreError::RoomFull);
         }
-        add_member(&mut tx, user_id, room_id).await?;
+        let removed = sqlx::query("DELETE FROM room_spectators WHERE user_id=? AND room_id=?")
+            .bind(user_id).bind(room.id).execute(&mut *tx).await?.rows_affected();
+        if removed != 1 {
+            return Err(StoreError::NotSpectating);
+        }
+        let promoted_at = now();
+        sqlx::query("INSERT INTO members (user_id,room_id,joined_at,promoted_at) VALUES (?,?,?,?)")
+            .bind(user_id).bind(room.id).bind(promoted_at).bind(promoted_at).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -512,6 +571,8 @@ impl Store {
 
     pub async fn leave_room(&self, user_id: i64) -> Result<(), StoreError> {
         let mut tx = self.room_write().await?;
+        sqlx::query("DELETE FROM room_spectators WHERE user_id=?")
+            .bind(user_id).execute(&mut *tx).await?;
         if let Some(room) = find_room(&mut tx, user_id).await? {
             sqlx::query("DELETE FROM members WHERE user_id = ?")
                 .bind(user_id)

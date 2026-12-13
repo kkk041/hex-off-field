@@ -11,7 +11,7 @@ use crate::{
     match_review::{ReviewContext, ReviewRequest},
     settlement::{Entrant, settle_with_extras},
     round_effects::{self, Claim, RoundExtras},
-    store::{Store, StoreError, find_room, now},
+    store::{Store, StoreError, find_room, find_viewed_room, now},
 };
 
 pub(crate) const DAMAGE: &str = "totalDamageDealtToChampions";
@@ -542,7 +542,7 @@ impl Store {
         game_id: &str,
     ) -> Result<Option<RoomGameDetail>, StoreError> {
         let mut tx = self.0.begin().await?;
-        let room = find_room(&mut tx, user_id)
+        let room = find_viewed_room(&mut tx, user_id)
             .await?
             .ok_or(StoreError::RoomMissing)?;
         let game: Option<RoomGame> = sqlx::query_as(&format!(
@@ -782,8 +782,9 @@ impl Store {
         let mut members: Vec<MemberSnapshot> = sqlx::query_as(
             "SELECT u.id AS user_id, u.nickname, u.riot_id || '#' || u.tag_line AS riot_id, u.puuid
              FROM members m JOIN users u ON u.id = m.user_id JOIN match_player p ON p.puuid = u.puuid
-             WHERE m.room_id = ? AND p.platform_id = ? AND p.game_id = ? AND p.team_id = ? ORDER BY m.id",
-        ).bind(owner.room_id).bind(&report.platform_id).bind(&report.game_id).bind(owner_team)
+             WHERE m.room_id = ? AND p.platform_id = ? AND p.game_id = ? AND p.team_id = ?
+               AND (m.promoted_at IS NULL OR m.promoted_at <= ?) ORDER BY m.id",
+        ).bind(owner.room_id).bind(&report.platform_id).bind(&report.game_id).bind(owner_team).bind(report.started_at)
             .fetch_all(&mut *tx).await?;
         let mut round_id = None;
         let mut hex_result = None;
@@ -791,8 +792,15 @@ impl Store {
         if report.queue_id == Some(2400) && report.map_id == 12 && report.game_mode == "KIWI" {
             let round = match_round(&mut tx, owner.room_id, report.started_at).await?;
             if let Some(round) = &round {
+                let spectators_at_start: Vec<i64> = sqlx::query_scalar(
+                    "SELECT user_id FROM room_spectators WHERE room_id=?1 AND joined_at<=?2
+                     UNION ALL SELECT user_id FROM members WHERE room_id=?1 AND promoted_at>?2",
+                ).bind(owner.room_id).bind(report.started_at).fetch_all(&mut *tx).await?;
                 // Keep the identity that was locked with the card if a player rebinds later.
                 for hand in &round.hands {
+                    if spectators_at_start.contains(&hand.user_id) {
+                        continue;
+                    }
                     let Some(puuid) = &hand.puuid_at_deal else {
                         continue;
                     };
@@ -836,7 +844,9 @@ impl Store {
                 } else { None };
                 if report.game_duration >= 300 {
                     if matches!(variant, Some("lossStreak" | "winStreak")) {
-                        let count = round_effects::load_streak(&mut tx, member.user_id, report.started_at, variant == Some("winStreak")).await?;
+                        let top = variant == Some("winStreak");
+                        let room_key = top.then_some(owner.room_key.as_str());
+                        let count = round_effects::load_streak(&mut tx, member.user_id, report.started_at, top, room_key).await?;
                         extras.history.insert(member.user_id, count);
                     }
                     if let Some(action) = round_effects::loan_action(&mut tx, member.user_id, &report, variant == Some("damageLoan")).await? {

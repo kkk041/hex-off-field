@@ -114,7 +114,8 @@ impl From<StoreError> for ApiError {
             StoreError::RoomMissing => {
                 Self::new(StatusCode::NOT_FOUND, "找不到这个房间，请核对房间码。")
             }
-            StoreError::RoomFull => Self::new(StatusCode::CONFLICT, "房间已满，最多容纳 5 人。"),
+            StoreError::RoomFull => Self::new(StatusCode::CONFLICT, "对战席已满，可以继续观战。"),
+            StoreError::NotSpectating => Self::new(StatusCode::CONFLICT, "你已不在观众席。"),
             StoreError::RoomOwnerOnly => Self::new(StatusCode::FORBIDDEN, "只有房主可以移出队员。"),
             StoreError::InvalidKickTarget => {
                 Self::new(StatusCode::CONFLICT, "该队员已不在房间，或不能移出自己。")
@@ -269,6 +270,7 @@ pub(crate) fn configured_router(
         .route("/collector/identity", post(resolve_identity))
         .route("/rooms", post(create_room))
         .route("/rooms/join", post(join_room))
+        .route("/rooms/seat", post(take_room_seat))
         .route("/rooms/leave", post(leave_room))
         .route("/rooms/kick", post(kick_member))
         .route("/rooms/matches", get(room_games))
@@ -710,6 +712,16 @@ async fn join_room(
         ));
     }
     app.store.join_room(user.id, &code).await?;
+    snapshot(&app, Some(user)).await
+}
+
+async fn take_room_seat(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<JoinRequest>, JsonRejection>,
+) -> ApiResult<Json<Snapshot>> {
+    let user = require_user(&app, &headers).await?;
+    app.store.take_room_seat(user.id, &json_body(body)?.code).await?;
     snapshot(&app, Some(user)).await
 }
 

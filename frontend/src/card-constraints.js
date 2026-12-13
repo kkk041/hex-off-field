@@ -1,6 +1,6 @@
 export const isUniqueCard = card => (card?.rule?.kind === 'postGame' && !['rebelHunt', 'damagePrediction'].includes(card.rule.variant))
   || (card?.rule?.kind === 'fun' && ['underdog', 'previousHalf'].includes(card.rule.variant))
-  || (card?.rule?.kind === 'milestone' && card.rule.variant === 'noItemsEight')
+  || (card?.rule?.kind === 'milestone' && ['noItemsEight', 'noItemsSix'].includes(card.rule.variant))
   || (card?.rule?.kind === 'interaction' && card.rule.variant === 'bloodSwap')
 export const requiresDamagePrediction = card => card?.rule?.kind === 'postGame' && card.rule.variant === 'damagePrediction'
 export const requiresConsent = card => card?.rule?.kind === 'postGame' && card.rule.variant === 'twin'

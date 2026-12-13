@@ -127,13 +127,38 @@
 .room-round-city p { margin-top:4px; color:#e8d4b1; font-size:12px; line-height:1.6; }
 .room-studio-heading {
   display:grid;
-  gap:10px;
+  grid-template-columns:minmax(185px,1fr) minmax(240px, 360px) minmax(185px,1fr);
+  align-items:center;
+  gap:12px 24px;
   margin-bottom:20px;
   padding:2px 0 14px;
   border-bottom:1px solid #293a48;
 }
 .room-studio-heading h1 { width:fit-content; color:var(--ink); font-size:clamp(25px,2.4vw,34px); line-height:1.15; font-weight:750; }
-.room-studio-statuses { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px 18px; }
+.room-studio-title { display:grid; justify-items:start; gap:7px; }
+.room-studio-network { justify-self:end; align-self:end; }
+.room-spectators { min-width:0; padding:9px 12px; border:1px solid #52768a; border-radius:9px; background:var(--site-glass); }
+.room-spectator-heading { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 12px; }
+.room-spectator-heading h2 { margin:0; display:flex; align-items:center; gap:7px; color:#e2f4fa; font-size:14px; white-space:nowrap; }
+.room-spectator-heading h2 svg { color:#8bc8db; width:16px; height:16px; }
+.room-spectator-heading h2 span { color:#aed2df; font-size:12px; font-variant-numeric:tabular-nums; }
+.room-spectator-heading .room-seat-button { min-height:32px; padding-inline:10px; font-size:12px; }
+.room-spectator-empty { margin:4px 0 0 23px; color:var(--muted); font-size:12px; }
+.room-spectator-list { display:flex; flex-wrap:wrap; gap:5px; max-height:92px; overflow:auto; margin:6px 0 0; padding:0; list-style:none; }
+.room-spectator-list li { display:flex; align-items:center; gap:5px; min-width:0; max-width:100%; padding:2px 7px 2px 3px; border:1px solid #668b9d55; border-radius:6px; color:var(--ink); font-size:12px; }
+.room-spectator-list li[data-self] { border-color:#8bc8db; }
+.room-spectator-list li > span:not(.avatar) { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.room-spectator-list .avatar { width:21px; height:21px; flex:none; font-size:10px; }
+.room-spectator-list small { color:#a9e1ed; white-space:nowrap; font-size:10px; }
+@media(max-width:760px) {
+  .room-studio-heading { grid-template-columns:minmax(0,1fr) auto; gap:10px 8px; }
+  .room-studio-network { grid-area:1/2; align-self:end; }
+  .room-spectators { grid-column:1/-1; }
+}
+@media(max-width:430px) {
+  .room-studio-heading { grid-template-columns:minmax(0,1fr); }
+  .room-studio-network { grid-area:auto; justify-self:start; }
+}
 .room-network {
   --network-accent:#c0d0e0;
   display:inline-flex;

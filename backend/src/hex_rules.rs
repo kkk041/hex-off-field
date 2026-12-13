@@ -181,7 +181,7 @@ impl Rule {
     pub(crate) fn unique_key(&self) -> Option<&str> {
         match self {
             Self::PostGame { variant } if !matches!(variant.as_str(), "rebelHunt" | "damagePrediction") => Some(variant),
-            Self::Milestone { variant } if variant == "noItemsEight" => Some(variant),
+            Self::Milestone { variant } if matches!(variant.as_str(), "noItemsEight" | "noItemsSix") => Some("noItemsEight"),
             Self::Interaction { variant } if variant == "bloodSwap" => Some(variant),
             Self::Fun { variant } if matches!(variant.as_str(), "underdog" | "previousHalf") => {
                 Some(variant)
@@ -211,7 +211,7 @@ impl Rule {
     pub(crate) fn manual_rate(&self) -> Option<i64> {
         match self {
             Self::Milestone { variant } if variant == "fiveItems" => Some(18),
-            Self::Milestone { variant } if variant == "noItemsEight" => Some(20),
+            Self::Milestone { variant } if matches!(variant.as_str(), "noItemsEight" | "noItemsSix") => Some(20),
             _ => None,
         }
     }
@@ -246,8 +246,8 @@ impl Rule {
                 "此前连续 3 场独占房间伤害最低，本局伤害加35%。",
                 "按最近真实房间对局的最终伤害判定，至少两人参赛。并列、中断或结算未完成时不计入连输。"),
             Self::Milestone { variant } if variant == "winStreak" => (
-                "此前连续 5 场独占房间伤害最高，本局伤害加50%。",
-                "获得局外海克斯作者的认可，本局可以不必C。按最近真实房间对局的最终伤害判定，至少两人参赛。并列、中断或结算未完成时不计入连胜。"),
+                "同一房间连续 5 场独占伤害第一后，下局选牌会拿到此牌。选中后，本局伤害加50%。",
+                "获得局外海克斯作者的认可，本局可以不必C。按同一房间最近五场的结算伤害判定，每场至少两人参赛。并列、缺席或结算未完成会打断连胜。"),
             Self::Milestone { variant } if variant == "killFocus" => (
                 "亲手击杀同一个敌方玩家的次数占自己总击杀的50%或以上，伤害加18%。",
                 "只算本人取得的人头。没有击杀或击杀时间线不完整时不触发。"),
@@ -326,6 +326,10 @@ impl Rule {
             Self::Milestone { variant } if variant == "fiveItems" => (
                 "整局最多占用五个装备格，达标后伤害加18%。".into(),
                 "鞋子和散件都占一格。网站核对结束时的六个普通装备格，由房主根据队友的监督结果确认整局达标。".into(),
+            ),
+            Self::Milestone { variant } if variant == "noItemsSix" => (
+                "开局前6分钟不买装备，达标后伤害加20%。".into(),
+                "全房唯一。出门装也算，从6:00开始可以买。打满6分钟后，由房主根据队友的监督结果确认。".into(),
             ),
             Self::Milestone { variant } if variant == "noItemsEight" => (
                 "开局前8分钟不买装备，达标后伤害加20%。".into(),

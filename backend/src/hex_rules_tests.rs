@@ -851,6 +851,7 @@ fn gear_challenges_require_confirmation_and_check_the_available_match_facts() {
     let mut game = report();
     let five_items = Rule::Milestone { variant: "fiveItems".into() };
     let no_items_eight = Rule::Milestone { variant: "noItemsEight".into() };
+    let no_items_six = Rule::Milestone { variant: "noItemsSix".into() };
     for slot in 0..7 {
         game.players[0].stats.insert(format!("item{slot}"), 3001);
     }
@@ -864,6 +865,12 @@ fn gear_challenges_require_confirmation_and_check_the_available_match_facts() {
     assert_eq!(check(&game, &five_items, Some(true)), (ReviewStatus::Approved, 11_807));
     assert_eq!(check(&game, &five_items, Some(false)), (ReviewStatus::Rejected, 10_006));
     assert_eq!(check(&game, &no_items_eight, Some(true)), (ReviewStatus::Approved, 12_007));
+    game.game_duration = 359;
+    assert_eq!(check(&game, &no_items_six, Some(true)), (ReviewStatus::Ineligible, 10_006));
+    game.game_duration = 360;
+    assert_eq!(check(&game, &no_items_six, None), (ReviewStatus::Pending, 10_006));
+    assert_eq!(check(&game, &no_items_six, Some(true)), (ReviewStatus::Approved, 12_007));
+    assert_eq!(check(&game, &no_items_eight, Some(true)), (ReviewStatus::Ineligible, 10_006));
     game.game_duration = 479;
     assert_eq!(check(&game, &no_items_eight, Some(true)), (ReviewStatus::Ineligible, 10_006));
 }

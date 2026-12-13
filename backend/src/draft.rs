@@ -740,7 +740,16 @@ pub(crate) async fn deal_round(
     if let Some(city) = city {
         pool.retain(|card| city.allows_card(card));
     }
-    let damage_pool: Vec<_> = pool.iter().filter(|card| card.category == "增伤").collect();
+    let win_streak_card = pool.iter().find(|card| crate::round_effects::variant(Some(card)) == Some("winStreak"));
+    let streak_room_key: Option<String> = if !simulation && members.len() >= 2 && win_streak_card.is_some() {
+        Some(sqlx::query_scalar("SELECT room_key FROM rooms WHERE id=?")
+            .bind(room_id).fetch_one(&mut *connection).await?)
+    } else {
+        None
+    };
+    let damage_pool: Vec<_> = pool.iter().filter(|card| {
+        card.category == "增伤" && crate::round_effects::variant(Some(card)) != Some("winStreak")
+    }).collect();
     let fun_pool: Vec<_> = pool.iter().filter(|card| card.category == "趣味").collect();
     if damage_pool.iter().filter(|card| card.unique_key().is_none()).count() < FUN_INDEX {
         return Err(DraftError::CatalogSmall.into());
@@ -802,13 +811,22 @@ pub(crate) async fn deal_round(
     members.shuffle(&mut rand::rng());
     for member in members {
         // Keep unique effects reserved across every offer and replacement in the round.
+        let earned_card = if let Some(key) = &streak_room_key {
+            let streak = crate::round_effects::load_streak(connection, member, now(), true, Some(key)).await?;
+            win_streak_card.filter(|_| streak >= 5)
+        } else {
+            None
+        };
         let mut available_damage = damage_pool.clone();
         available_damage.shuffle(&mut rand::rng());
         let mut dealt: Vec<_> = available_damage.into_iter()
             .filter(|card| reserve_card(card, multiplayer, &mut reserved))
-            .take(FUN_INDEX)
+            .take(FUN_INDEX - usize::from(earned_card.is_some()))
             .map(|card| card.id.as_str())
             .collect();
+        if let Some(card) = earned_card {
+            dealt.insert(0, card.id.as_str());
+        }
         let fun = if can_hunt(member) {
             REBEL_HUNT_ID
         } else {
@@ -1415,6 +1433,48 @@ mod unique_tests {
         assert!(preview.options[1].previous_half_damage.is_none());
         let guest_preview = DraftView::load(&mut tx, room_id, guest).await.unwrap().unwrap();
         assert!(guest_preview.options[0].previous_half_damage.is_none());
+    }
+
+    #[tokio::test]
+    async fn win_streak_card_is_dealt_only_to_the_eligible_player_in_the_same_room() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("streak-deal.sqlite")).await.unwrap();
+        let owner = store.register("streak_owner", "Host", "test").await.unwrap().id;
+        let teammate = store.register("streak_mate", "Teammate", "test").await.unwrap().id;
+        store.create_room(owner).await.unwrap();
+        let mut tx = store.room_write().await.unwrap();
+        let room_id = find_room(&mut tx, owner).await.unwrap().unwrap().id;
+        sqlx::query("UPDATE city_settings SET enabled=0").execute(&mut *tx).await.unwrap();
+        let snapshot = serde_json::json!([
+            {"userId": owner, "puuid": "host"}, {"userId": teammate, "puuid": "mate"}
+        ]).to_string();
+        let result = r#"{"players":[{"participantId":1,"adjustedDamage":50000},{"participantId":2,"adjustedDamage":30000}]}"#;
+        for game_no in 1..=5_i64 {
+            let game = game_no.to_string();
+            sqlx::query("INSERT INTO match VALUES('HN1',?,?,900,'ARAM',12,450,100)")
+                .bind(&game).bind(game_no).execute(&mut *tx).await.unwrap();
+            sqlx::query("INSERT INTO match_player VALUES('HN1',?,'host',1,'Host',22,100,50000,'{}'),
+                ('HN1',?,'mate',2,'Teammate',23,100,30000,'{}')")
+                .bind(&game).bind(&game).execute(&mut *tx).await.unwrap();
+            sqlx::query("INSERT INTO room_match(room_key,room_code,platform_id,game_id,owner_player_team_id,member_snapshot,hex_result)
+                 SELECT room_key,code,'HN1',?,100,?,? FROM rooms WHERE id=?")
+                .bind(&game).bind(&snapshot).bind(result).bind(room_id).execute(&mut *tx).await.unwrap();
+            if game_no < 4 {
+                continue;
+            }
+            let round = deal_round(&mut tx, room_id, vec![owner, teammate], None, false).await.unwrap();
+            let host = load_hand(&mut tx, round, owner).await.unwrap().unwrap().ids().unwrap();
+            let mate = load_hand(&mut tx, round, teammate).await.unwrap().unwrap().ids().unwrap();
+            assert_eq!(host.len(), FUN_INDEX + 1);
+            assert_eq!(host[0] == "win_streak", game_no == 5);
+            assert!(!host[1..].iter().any(|id| id == "win_streak"));
+            assert!(!mate.iter().any(|id| id == "win_streak"));
+        }
+        sqlx::query("UPDATE rooms SET room_key='another-room' WHERE id=?")
+            .bind(room_id).execute(&mut *tx).await.unwrap();
+        let round = deal_round(&mut tx, room_id, vec![owner, teammate], None, false).await.unwrap();
+        let host = load_hand(&mut tx, round, owner).await.unwrap().unwrap().ids().unwrap();
+        assert!(!host.iter().any(|id| id == "win_streak"));
     }
 
     #[tokio::test]

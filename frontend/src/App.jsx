@@ -231,7 +231,7 @@ function LiveApp({ showHistory, historySelection, showAdmin, showLibrary, showPr
   }, [refresh])
 
   const signedIn = !!user
-  const drafting = screen === 'room' && room.draft?.locked < room.draft?.participants
+  const drafting = screen === 'room' && !room.spectating && room.draft?.locked < room.draft?.participants
   const refreshInterval = drafting ? 1000 : 2000
   useEffect(() => {
     if (!signedIn) return

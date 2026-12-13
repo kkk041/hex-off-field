@@ -356,7 +356,7 @@ impl Store {
             )
         };
         let active: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM hex_catalog WHERE current=1 AND enabled=1 AND family<>? AND COALESCE(json_extract(body,'$.rule.kind'),'')<>'postGame' AND COALESCE(json_extract(body,'$.rule.variant'),'') NOT IN ('underdog', 'previousHalf', 'noItemsEight', 'bloodSwap')",
+            "SELECT count(*) FROM hex_catalog WHERE current=1 AND enabled=1 AND family<>? AND COALESCE(json_extract(body,'$.rule.kind'),'')<>'postGame' AND COALESCE(json_extract(body,'$.rule.variant'),'') NOT IN ('underdog', 'previousHalf', 'noItemsEight', 'noItemsSix', 'winStreak', 'bloodSwap')",
         )
         .bind(&family)
         .fetch_one(&mut *tx)

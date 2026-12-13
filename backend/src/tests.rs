@@ -1720,6 +1720,76 @@ fn game(code: &Value) -> Value {
 }
 
 #[tokio::test]
+async fn audience_can_watch_but_only_one_can_take_the_open_seat() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("audience.sqlite")).await.unwrap();
+    let mut accounts = Vec::new();
+    for n in 1..=7 {
+        let user = store.register(&format!("audience_{n}"), &format!("队员{n}"), LEGACY_HASH).await.unwrap();
+        let secret = format!("{n:064x}");
+        let hash = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&secret));
+        store.add_session(&hash, user.id, now() + 60_000).await.unwrap();
+        accounts.push((user.id, format!("tongzhuo_session={secret}")));
+    }
+    let (owner_id, owner) = &accounts[0];
+    store.create_room(*owner_id).await.unwrap();
+    let code: String = sqlx::query_scalar("SELECT code FROM rooms WHERE owner_id=?")
+        .bind(owner_id).fetch_one(&store.0).await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = Api { client: Client::new(), url: format!("http://{}", listener.local_addr().unwrap()) };
+    let router = api::router(store.clone(), false, true);
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let join = json!({"code":code});
+    for (_, cookie) in &accounts[1..] {
+        assert_eq!(api.post("/rooms/join", join.clone(), cookie).await.status(), 200);
+    }
+    let (id_a, spectator_a) = &accounts[5];
+    let (id_b, spectator_b) = &accounts[6];
+    for (id, viewer) in [(&accounts[5].0, spectator_a), (&accounts[6].0, spectator_b)] {
+        let snapshot = api.state(viewer).await;
+        assert_eq!(snapshot["room"]["spectating"], true);
+        assert_eq!(snapshot["room"]["members"].as_array().unwrap().len(), 5);
+        assert!(snapshot["room"]["spectators"].as_array().unwrap().iter().any(|person| person["id"] == *id));
+        assert_eq!(api.post("/rooms/seat", join.clone(), viewer).await.status(), 409);
+    }
+    let draft: Value = api.post("/rooms/draft/start", json!({"roomCode":code,"simulation":true}), owner)
+        .await.error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(draft["room"]["draft"]["participants"], 5);
+    let (token, _) = api.pair(owner, "lcu-1", "测试房主").await;
+    for (id, game_identity) in [(id_a, "lcu-2"), (id_b, "lcu-3")] {
+        sqlx::query("UPDATE users SET puuid=?,riot_id='观众',tag_line='CN1' WHERE id=?")
+            .bind(game_identity).bind(id).execute(&store.0).await.unwrap();
+    }
+    let before_promotion = game(&json!(code));
+    assert_eq!(api.bearer("/match/report", Some(before_promotion.clone()), &token).await.status(), 200);
+    let endpoint = format!("/rooms/matches/HN1/{}", before_promotion["gameId"].as_str().unwrap());
+    let detail: Value = api.call(&endpoint, None, spectator_a, "").await.error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(detail["roomMembers"].as_array().unwrap().len(), 1);
+    assert_eq!(detail["canReview"], false);
+    assert_eq!(api.post("/rooms/leave", json!({}), &accounts[4].1).await.status(), 200);
+    let (a, b) = tokio::join!(api.post("/rooms/seat", join.clone(), spectator_a), api.post("/rooms/seat", join, spectator_b));
+    let mut statuses = [a.status().as_u16(), b.status().as_u16()];
+    statuses.sort();
+    assert_eq!(statuses, [200,409]);
+    let current = api.state(owner).await;
+    assert_eq!(current["room"]["members"].as_array().unwrap().len(), 5);
+    assert_eq!(current["room"]["spectators"].as_array().unwrap().len(), 1);
+    let mut mid_match = before_promotion.clone();
+    mid_match["gameId"] = json!("301056769723");
+    assert_eq!(api.bearer("/match/report", Some(mid_match), &token).await.status(), 200);
+    let mut next_match = before_promotion;
+    next_match["gameId"] = json!("301056769724");
+    next_match["startedAt"] = json!(now());
+    next_match["gameDuration"] = json!(180);
+    assert_eq!(api.bearer("/match/report", Some(next_match), &token).await.status(), 200);
+    for (id, number) in [("301056769723",1),("301056769724",2)] {
+        let detail: Value = api.call(&format!("/rooms/matches/HN1/{id}"), None, owner, "")
+            .await.error_for_status().unwrap().json().await.unwrap();
+        assert_eq!(detail["roomMembers"].as_array().unwrap().len(), number);
+    }
+}
+
+#[tokio::test]
 async fn migrate_legacy_identities_and_report_a_room_match() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("legacy.sqlite");
@@ -1926,10 +1996,9 @@ async fn migrate_legacy_identities_and_report_a_room_match() {
     let mut admitted = Vec::new();
     while let Some(join) = joins.join_next().await {
         let (index, status) = join.unwrap();
-        if status == 200 {
+        assert_eq!(status, 200);
+        if api.state(&tokens[index]).await["room"]["spectating"] == false {
             admitted.push(index);
-        } else {
-            assert_eq!(status, 409);
         }
     }
     assert_eq!(admitted.len(), 4);
@@ -2138,6 +2207,9 @@ async fn migrate_legacy_identities_and_report_a_room_match() {
     assert_eq!(host_result["originalDamage"], 25000);
     assert_eq!(host_result["adjustedDamage"], 27000);
     let outsider = (1..7).find(|index| !admitted.contains(index)).unwrap();
+    assert_eq!(api.state(&tokens[outsider]).await["room"]["spectating"], true);
+    assert_eq!(api.call("/rooms/matches/HN1/301056769723", None, &tokens[outsider], "").await.status(), 200);
+    assert_eq!(api.post("/rooms/leave", json!({}), &tokens[outsider]).await.status(), 200);
     assert_eq!(
         api.call(
             "/rooms/matches/HN1/301056769723",

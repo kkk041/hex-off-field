@@ -270,15 +270,17 @@ pub(crate) async fn load_streak(
     uid: i64,
     started_at: i64,
     top: bool,
+    room_key: Option<&str>,
 ) -> Result<usize, sqlx::Error> {
     let prior: Vec<(Option<String>, String)> = sqlx::query_as(
         "SELECT rm.hex_result, COALESCE((SELECT CAST(p.participant_id AS TEXT) FROM match_player p
           WHERE p.platform_id=m.platform_id AND p.game_id=m.game_id AND p.puuid=json_extract(member.value,'$.puuid')), '')
-         FROM room_match rm JOIN match m USING(platform_id,game_id), json_each(rm.member_snapshot) member
-         WHERE rm.platform_id<>'SIMULATION' AND m.duration_seconds>=300 AND m.started_at<?
-           AND json_extract(member.value,'$.userId')=?
-         GROUP BY rm.platform_id,rm.game_id ORDER BY m.started_at DESC, rm.platform_id, rm.game_id DESC LIMIT ?",
-    ).bind(started_at).bind(uid).bind(if top {5} else {3}).fetch_all(tx).await?;
+         FROM room_match rm JOIN match m USING(platform_id,game_id)
+         LEFT JOIN json_each(rm.member_snapshot) member ON json_extract(member.value,'$.userId')=?1
+         WHERE rm.platform_id<>'SIMULATION' AND m.duration_seconds>=300 AND m.started_at<?2
+           AND (?3 IS NULL OR rm.room_key=?3) AND (?3 IS NOT NULL OR member.value IS NOT NULL)
+         GROUP BY rm.platform_id,rm.game_id ORDER BY m.started_at DESC, rm.platform_id, rm.game_id DESC LIMIT ?4",
+    ).bind(uid).bind(started_at).bind(room_key).bind(if top {5} else {3}).fetch_all(tx).await?;
     Ok(prior
         .iter()
         .take_while(|(body, participant)| {
@@ -628,18 +630,19 @@ mod tests {
                 Some(r#"{"players":[{"participantId":1,"adjustedDamage":50000},{"participantId":2,"adjustedDamage":30000},{"participantId":3,"adjustedDamage":25000}]}"#)).await.unwrap();
         }
         let game = game(115);
-        let streak = load_streak(&mut tx, 1, game.started_at, true)
+        let streak = load_streak(&mut tx, 1, game.started_at, true, Some("test-key"))
             .await
             .unwrap();
         assert_eq!(streak, 5);
+        assert_eq!(load_streak(&mut tx, 1, game.started_at, true, Some("another-room")).await.unwrap(), 0);
         assert_eq!(
-            load_streak(&mut tx, 3, game.started_at, false)
+            load_streak(&mut tx, 3, game.started_at, false, None)
                 .await
                 .unwrap(),
             3
         );
         assert_eq!(
-            load_streak(&mut tx, 2, game.started_at, true)
+            load_streak(&mut tx, 2, game.started_at, true, Some("test-key"))
                 .await
                 .unwrap(),
             0

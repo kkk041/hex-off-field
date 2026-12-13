@@ -176,6 +176,7 @@ pub(crate) fn evaluate(
     let Rule::Milestone { variant } = rule else {
         return None;
     };
+    let minimum = if variant == "noItemsSix" { (360, "对局不足6分钟，挑战未完成。") } else { (480, "对局不足8分钟，挑战未完成。") };
     let ineligible = if variant == "fiveItems" {
         let items = (0..6)
             .map(|slot| player.stats.get(&format!("item{slot}")))
@@ -187,8 +188,8 @@ pub(crate) fn evaluate(
             }
             _ => None,
         }
-    } else if report.game_duration < 480 {
-        Some("对局不足8分钟，挑战未完成。")
+    } else if report.game_duration < minimum.0 {
+        Some(minimum.1)
     } else {
         None
     };

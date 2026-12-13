@@ -56,7 +56,9 @@ export function calculationFacts(result, game) {
     const slots = Array.from({ length: 6 }, (_, index) => stat(player, `item${index}`))
     return [['结束时占用格数', slots.every(Number.isFinite) ? `${slots.filter(item => item > 0).length} / 6` : '未提供'], ['达标加成', '原始伤害 × 18%']]
   }
-  if (rule?.kind === 'milestone' && rule.variant === 'noItemsEight') return [['禁买装备时间', '开局至 8:00 前'], ['达标加成', '原始伤害 × 20%']]
+  if (rule?.kind === 'milestone' && ['noItemsEight', 'noItemsSix'].includes(rule.variant)) {
+    return [['禁买装备时间', '开局至 ' + (rule.variant === 'noItemsSix' ? 6 : 8) + ':00 前'], ['达标加成', '原始伤害 × 20%']]
+  }
   if (rule?.kind === 'milestone') {
     const minutes = Math.floor(game.duration / 60)
     switch (rule.variant) {

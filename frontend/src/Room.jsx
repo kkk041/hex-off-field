@@ -1,5 +1,5 @@
 import { lazy, useEffect, useRef, useState } from 'react'
-import { ArrowLeftRight, ArrowRight, ArrowUpRight, Castle, Check, Copy, Crown, LogOut, Plus, Sparkles, UsersRound, X } from 'lucide-react'
+import { ArrowLeftRight, ArrowRight, ArrowUpRight, Castle, Check, Copy, Crown, Eye, LogOut, Plus, Sparkles, UsersRound, X } from 'lucide-react'
 import Avatar from './Avatar.jsx'
 import HexDraft from './HexDraft.jsx'
 import HexEmblem from './HexEmblem.jsx'
@@ -154,6 +154,25 @@ function RoomCityBanner({ draft }) {
   </section>
 }
 
+function SpectatorSeats({ spectators, spectating, openSeats, roomCode, pending, act, viewerId }) {
+  return <section className="room-spectators" aria-labelledby="spectator-title">
+    <div className="room-spectator-heading">
+      <h2 id="spectator-title"><Eye aria-hidden="true" />观众席 <span>{spectators.length}</span></h2>
+      {spectating && <button type="button" className="button primary room-seat-button"
+        disabled={openSeats === 0 || !!pending}
+        onClick={() => act('seat', '/rooms/seat', { code: roomCode })}>
+        {pending === 'seat' ? '正在加入…' : openSeats ? '加入对战席' : '对战席已满'}
+      </button>}
+    </div>
+    {spectators.length > 0 ? <ul className="room-spectator-list">
+      {spectators.map(person => <li key={person.id} data-self={person.id === viewerId || undefined}>
+        <Avatar person={person} /><span>{person.nickname}</span>
+        {person.id === viewerId && <small>观战中</small>}
+      </li>)}
+    </ul> : <p className="room-spectator-empty">暂无观众</p>}
+  </section>
+}
+
 function PartyStatus({ inMatch, joined, verified }) {
   const status = inMatch ? 'playing' : !verified ? 'unverified' : joined == null ? 'pending' : joined ? 'joined' : 'away'
   const label = { playing: '对局中', joined: '已进 LOL 队伍', away: '未进 LOL 队伍', pending: '队伍待同步', unverified: '游戏账号待确认' }[status]
@@ -174,11 +193,12 @@ export default function Room({ room, user, pending, error: actionError, syncErro
   const lastOpenedRound = useRef(null)
   const lastClosedInvite = useRef(null)
   const draft = room.draft
+  const spectating = room.spectating === true
   const error = actionError?.roundId == null || actionError.roundId === draft?.id ? actionError : null
   const choosing = !!draft && draft.locked < draft.participants
   const selections = new Map(draft?.selections?.map(selection => [selection.userId, selection]))
-  const selected = selections.get(user.id)?.card
-  const canChoose = !!draft?.options?.length && !selected && choosing
+  const selected = spectating ? null : selections.get(user.id)?.card
+  const canChoose = !spectating && !!draft?.options?.length && !selected && choosing
   const bindingInvite = !targetSelectionClosed(room.gameflow?.phase) ? draft?.bindingInvite : null
   const endedInviteId = draft?.bindingInvite && (draft.bindingInvite.declined || draft.bindingInvite.expired || targetSelectionClosed(room.gameflow?.phase))
     && [draft.bindingInvite.senderId, draft.bindingInvite.targetId].includes(user.id) ? draft.bindingInvite.id : null
@@ -249,16 +269,18 @@ export default function Room({ room, user, pending, error: actionError, syncErro
 
   return <main id="main" className="frame workspace room-page room-studio">
     <header className="room-studio-heading">
-      <h1 tabIndex={-1} ref={heading}>开黑房间</h1>
-      <div className="room-studio-statuses">
+      <div className="room-studio-title">
+        <h1 tabIndex={-1} ref={heading}>开黑房间</h1>
         <GameflowStatus gameflow={room.gameflow} latestGame={room.latestGame} syncError={syncError}
           partyCount={knownParty ? inParty : null} memberCount={room.members.length} />
-        <RoomNetworkStatus responseMs={siteResponseMs} syncError={syncError} />
       </div>
+      <SpectatorSeats spectators={room.spectators ?? []} spectating={spectating} openSeats={openSeats}
+        roomCode={room.code} pending={pending} act={act} viewerId={user.id} />
+      <div className="room-studio-network"><RoomNetworkStatus responseMs={siteResponseMs} syncError={syncError} /></div>
     </header>
     <div className="room-studio-grid">
       <aside className="room-sidebar" aria-label="队伍与本局海克斯">
-        <section className={`room-equipped-card${selected ? ' has-card' : ''}`}>
+        {!spectating && <section className={`room-equipped-card${selected ? ' has-card' : ''}`}>
           <header><h2><Sparkles aria-hidden="true" />我的局外海克斯</h2><span>{selected ? '已锁定' : canChoose ? '待选择' : '待开启'}</span></header>
           {selected ? <><div className="room-equipped-title"><HexEmblem card={selected} /><div><small>{selected.category}</small><h3>{selected.name}</h3></div></div><p>{selected.effect}</p><HexCardAuthor card={selected} /><button className="button quiet" onClick={() => setModalOpen(true)}>查看卡牌规则<ArrowUpRight aria-hidden="true" /></button></> : <>
             {!owner && myPartyStatus === false && !canChoose ? <p>回到 LOL 队伍后就能参加选牌。</p> : <>
@@ -269,7 +291,7 @@ export default function Room({ room, user, pending, error: actionError, syncErro
           {requiresTarget(selected) && <p className="room-duel-target">{requiresConsent(selected) ? '已绑定' : '已指定'} {room.members.find(m => m.id === selectedTarget)?.nickname ?? '（队友已离房）'}</p>}
           {canSimulateDraft && <button type="button" className="button secondary room-redeal" onClick={() => startRound(true)} disabled={!!pending}>模拟选牌</button>}
           {selected && canStart && <button className="button secondary room-redeal" onClick={() => startRound()} disabled={!!pending}>{pending === 'draft-start' ? '正在发牌…' : '重新开启一轮选牌'}</button>}
-        </section>
+        </section>}
         <section className="room-team-card"><header><h2><UsersRound aria-hidden="true" />房间队友</h2>
           <div className="room-team-header-actions"><span>{room.members.length} / {room.capacity}</span>
             {canManageMembers && <button type="button" className="button secondary room-manage-members"
@@ -320,20 +342,20 @@ export default function Room({ room, user, pending, error: actionError, syncErro
             </button>
           </footer>
         </section>
-        <div className="room-sidebar-footer">{owner && notices[collectorStatus] && <p role="status">{notices[collectorStatus]}</p>}{!user.riotId && <button className="button quiet" onClick={openSettings}>确认游戏账号</button>}</div>
+        <div className="room-sidebar-footer">{owner && notices[collectorStatus] && <p role="status">{notices[collectorStatus]}</p>}{!spectating && !user.riotId && <button className="button quiet" onClick={openSettings}>确认游戏账号</button>}</div>
       </aside>
       <div className="room-main-stage">
         {room.farewellQueued && <div className="room-selection-reminder" role="status"><div><Castle aria-hidden="true" /><span>完美谢幕已预约，将在下一局生效。</span></div></div>}
         <RoomCityBanner draft={draft} />
         {error && !['leave', 'kick', 'draft-binding', 'farewell'].includes(error.action) && <p className="error room-action-error" role="alert">{error.message}</p>}
         {canChoose && <div className="room-selection-reminder"><div><Sparkles aria-hidden="true" /><span>本轮海克斯还没选，进游戏前记得锁定。</span></div><button className="button primary" onClick={() => setModalOpen(true)}>去选牌</button></div>}
-        {room.latestGame ? <RoomResult key={`${room.code}/${room.latestGame.platformId}/${room.latestGame.gameId}`} latestGame={room.latestGame} gameflow={room.gameflow} lowestDamageEffect={user.lowestDamageEffect} /> : <section className="room-awaiting-game"><div className="room-awaiting-symbol"><Sparkles aria-hidden="true" /></div><span>准备就绪，再开一局</span><h2>{selected ? '你的海克斯已就位' : '先选好牌，再一起上场'}</h2><p>选人时选海克斯，结束后看伤害。<br />原始数据、局外加成与最终排名会一起出现在这里。</p><div className="room-steps"><span>01 选择英雄与海克斯</span><i /><span>02 完成对局</span><i /><span>03 查看伤害结算</span></div></section>}
+        {room.latestGame ? <RoomResult key={`${room.code}/${room.latestGame.platformId}/${room.latestGame.gameId}`} latestGame={room.latestGame} gameflow={room.gameflow} lowestDamageEffect={user.lowestDamageEffect} /> : spectating ? <section className="room-awaiting-game"><div className="room-awaiting-symbol"><Eye aria-hidden="true" /></div><h2>你正在观战</h2><p>房间打完后，这里会显示赛果。</p></section> : <section className="room-awaiting-game"><div className="room-awaiting-symbol"><Sparkles aria-hidden="true" /></div><span>准备就绪，再开一局</span><h2>{selected ? '你的海克斯已就位' : '先选好牌，再一起上场'}</h2><p>选人时选海克斯，结束后看伤害。<br />原始数据、局外加成与最终排名会一起出现在这里。</p><div className="room-steps"><span>01 选择英雄与海克斯</span><i /><span>02 完成对局</span><i /><span>03 查看伤害结算</span></div></section>}
       </div>
     </div>
     <dialog ref={leaveDialog} className="room-leave-dialog" aria-labelledby="room-leave-title" aria-describedby="room-leave-description"
       onCancel={event => { event.preventDefault(); if (!pending) setConfirmLeave(false) }}>
       <h2 id="room-leave-title">确定离开房间？</h2>
-      <p id="room-leave-description">{room.members.length === 1 ? '你是最后一位队友，离开后房间会关闭。'
+      <p id="room-leave-description">{spectating ? '离开观众席并返回大厅。' : room.members.length === 1 ? '你是最后一位队友，离开后房间会关闭。'
         : owner ? '离开后，房主会交给另一位队友。' : '离开后，可以用房间码重新加入。'}</p>
       {error?.action === 'leave' && <p className="error" role="alert">{error.message}</p>}
       <div className="room-leave-actions">

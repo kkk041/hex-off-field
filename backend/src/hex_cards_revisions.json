@@ -1,5 +1,15 @@
 [
   {
+    "family": "v14_tactic_no_items_eight",
+    "card": {
+      "id": "v14_tactic_no_items_six",
+      "category": "增伤",
+      "name": "开摆",
+      "effect": "",
+      "rule": { "kind": "milestone", "variant": "noItemsSix" }
+    }
+  },
+  {
     "family": "enchanter_escort",
     "card": {
       "id": "enchanter_escort_r2",
