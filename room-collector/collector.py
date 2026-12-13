@@ -369,13 +369,12 @@ PARTY_PHASES = {"Lobby", "Matchmaking", "ReadyCheck", "ChampSelect"}
 
 class PartyRoster:
     def __init__(self):
-        self.queued = None
+        self.recent = None
 
     def observe(self, gameflow, read, owner_puuid):
         phase = gameflow and gameflow["phase"]
-        if phase not in PARTY_PHASES or phase == "Lobby":
-            self.queued = None
         if phase not in PARTY_PHASES:
+            self.recent = None
             return
 
         try:
@@ -386,11 +385,13 @@ class PartyRoster:
         if (1 <= len(puuids) <= 5 and all(isinstance(puuid, str) and 1 <= len(puuid) <= 128 and puuid == puuid.strip() for puuid in puuids)
                 and len(puuids) == len(set(puuids)) and owner_puuid in puuids):
             gameflow["partyPuuids"] = sorted(puuids)
-            if phase != "Lobby":
-                self.queued = (time.monotonic(), gameflow["partyPuuids"])
-        elif phase == "ChampSelect" and self.queued and time.monotonic() - self.queued[0] <= 30:
-            # The lobby endpoint can disappear as the client switches to champion select.
-            gameflow["partyPuuids"] = self.queued[1]
+            self.recent = (time.monotonic(), gameflow["partyPuuids"])
+        elif phase != "ChampSelect" and isinstance(members, list) and owner_puuid not in puuids:
+            # The client explicitly stopped reporting the room owner in this party.
+            self.recent = None
+        elif phase == "ChampSelect" and self.recent and time.monotonic() - self.recent[0] <= 30:
+            # The lobby endpoint can disappear before we sample Matchmaking or ReadyCheck.
+            gameflow["partyPuuids"] = self.recent[1]
 
 
 def monitor_once(args, config, credentials, results, history_results=None, party_roster=None):
@@ -513,7 +514,9 @@ def run_monitor(args, pairing, url, config):
         if config:
             pairing.publish("linked")
             try:
-                credentials, message, _ = monitor_once(args, config, credentials, room_results, history_results, party_roster)
+                credentials, message, gameflow = monitor_once(args, config, credentials, room_results, history_results, party_roster)
+                if gameflow and gameflow["phase"] == "ChampSelect" and "partyPuuids" not in gameflow:
+                    message = "已进入英雄选择，但客户端未返回组队名单，暂时无法发牌。"
             except CollectorError as error:
                 if error.status == 401:
                     config = None

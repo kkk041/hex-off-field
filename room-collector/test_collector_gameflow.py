@@ -17,13 +17,29 @@ class GameflowTests(unittest.TestCase):
 
         self.assertEqual(observe("Lobby"), ["guest", "host"])
         read.side_effect = collector.CollectorError("not available")
-        self.assertIsNone(observe("ChampSelect"))
+        self.assertEqual(observe("ChampSelect"), ["guest", "host"])
         read.side_effect = None
+        read.return_value = []
+        self.assertEqual(observe("ChampSelect"), ["guest", "host"])
         read.return_value = [{"puuid": "host"}]
         self.assertEqual(observe("ReadyCheck"), ["host"])
         read.side_effect = collector.CollectorError("not available")
         self.assertEqual(observe("ChampSelect"), ["host"])
         self.assertIsNone(observe("InProgress"))
+        self.assertIsNone(observe("ChampSelect"))
+
+        read.side_effect = None
+        read.return_value = [{"puuid": "host"}]
+        with patch("collector.time.monotonic", side_effect=[100, 131]):
+            self.assertEqual(observe("Lobby"), ["host"])
+            read.side_effect = collector.CollectorError("not available")
+            self.assertIsNone(observe("ChampSelect"))
+
+        read.side_effect = None
+        self.assertEqual(observe("Lobby"), ["host"])
+        read.return_value = [{"puuid": "another"}]
+        self.assertIsNone(observe("ReadyCheck"))
+        read.side_effect = collector.CollectorError("not available")
         self.assertIsNone(observe("ChampSelect"))
 
     def test_game_identity_is_not_carried_into_the_next_lobby(self):
