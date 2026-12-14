@@ -1,0 +1,5 @@
+{
+  "identifier": "main-window",
+  "windows": ["main"],
+  "permissions": ["allow-api-request", "allow-collector-status", "allow-collector-pair", "allow-collector-stop"]
+}

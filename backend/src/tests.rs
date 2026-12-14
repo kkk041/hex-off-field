@@ -128,7 +128,7 @@ async fn only_room_owner_can_kick_a_current_teammate_without_erasing_hands() {
     let updates = api.call("/updates", None, guest, "").await;
     assert_eq!(updates.status(), 200);
     assert_eq!(updates.headers()["cache-control"], "no-store");
-    assert_eq!(updates.json::<Value>().await.unwrap()[0]["date"], "2026-12-09");
+    assert_eq!(updates.json::<Value>().await.unwrap()[0]["date"], "2026-12-14");
     let kick = json!({"roomCode":code,"userId":guest_id});
     assert_eq!(
         api.post("/rooms/kick", kick.clone(), "").await.status(),
@@ -2148,4 +2148,77 @@ async fn migrate_legacy_identities_and_report_a_room_match() {
         401
     );
     assert_eq!(api.state(owner).await["collectorStatus"], "unpaired");
+}
+
+#[tokio::test]
+async fn desktop_members_collect_for_web_host_and_concurrent_reports_settle_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("desktop.sqlite")).await.unwrap();
+    let mut users = Vec::new();
+    for index in 1..=3 {
+        let user = store.register(&format!("desktop_{index}"), &format!("队员{index}"), LEGACY_HASH).await.unwrap();
+        let secret = format!("{index:064x}");
+        store.add_session(&hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&secret)), user.id, now() + 60_000).await.unwrap();
+        sqlx::query("UPDATE users SET puuid=?, riot_id=?, tag_line='CN1' WHERE id=?")
+            .bind(format!("lcu-{index}")).bind(format!("队员{index}")).bind(user.id).execute(&store.0).await.unwrap();
+        users.push((user.id, format!("tongzhuo_session={secret}")));
+    }
+    let [(host, host_cookie), (first, first_cookie), (second, second_cookie)] = users.as_slice() else { unreachable!() };
+    store.create_room(*host).await.unwrap();
+    let code: String = sqlx::query_scalar("SELECT code FROM rooms WHERE owner_id=?").bind(host).fetch_one(&store.0).await.unwrap();
+    store.join_room(*first, &code).await.unwrap();
+    store.join_room(*second, &code).await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = Api { client: Client::new(), url: format!("http://{}", listener.local_addr().unwrap()) };
+    let router = api::router(store.clone(), false, false);
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    let mut tokens = Vec::new();
+    for (index, cookie) in [(2, first_cookie), (3, second_cookie)] {
+        let pairing: Value = api.post("/collector/auto-pair-code", json!({"desktop": true}), cookie).await.error_for_status().unwrap().json().await.unwrap();
+        let paired: Value = api.post("/collector/pair", json!({"code":pairing["code"], "identity":{"puuid":format!("lcu-{index}"),"gameName":format!("队员{index}"),"tagLine":"CN1"}}), "")
+            .await.error_for_status().unwrap().json().await.unwrap();
+        tokens.push(paired["token"].as_str().unwrap().to_owned());
+    }
+    assert_eq!(api.state(host_cookie).await["collectorStatus"], "unpaired");
+    let solo = json!({"status":"ready","gameflow":{"phase":"Lobby","partyPuuids":["lcu-2"]}});
+    assert_eq!(api.bearer("/collector/heartbeat", Some(solo), &tokens[0]).await.status(), 204);
+    assert!(api.state(host_cookie).await["room"]["gameflow"].is_null());
+    let selecting = json!({"status":"ready","gameflow":{"phase":"ChampSelect","champSelectId":"54321","partyPuuids":["lcu-1","lcu-2","lcu-3"]}});
+    for token in &tokens {
+        assert_eq!(api.bearer("/collector/heartbeat", Some(selecting.clone()), token).await.status(), 204);
+    }
+    let room = api.state(host_cookie).await["room"].clone();
+    assert_eq!(room["gameflow"]["phase"], "ChampSelect");
+    assert!(room["draft"].is_object());
+    sqlx::query("UPDATE hex_hands SET selected_slot = 0, locked_at = ? WHERE round_id = ?")
+        .bind(now()).bind(room["draft"]["id"].as_i64().unwrap()).execute(&store.0).await.unwrap();
+    assert_eq!(api.post("/rooms/kick", json!({"roomCode":code,"userId":second}), first_cookie).await.status(), 403);
+
+    let waiting = json!({"status":"waitingForLol"});
+    assert_eq!(api.bearer("/collector/heartbeat", Some(waiting), &tokens[0]).await.status(), 204);
+    assert_eq!(api.state(host_cookie).await["room"]["gameflow"]["phase"], "ChampSelect");
+    let mut report = game(&json!(code));
+    report["startedAt"] = json!(now());
+    report["gameDuration"] = json!(60);
+    report["gameMode"] = json!("KIWI");
+    report["mapId"] = json!(12);
+    report["queueId"] = json!(2400);
+    let mut unrelated = report.clone();
+    unrelated["players"][0]["puuid"] = json!("other-1");
+    unrelated["players"][2]["puuid"] = json!("other-3");
+    assert_eq!(api.bearer("/match/report", Some(unrelated), &tokens[0]).await.status(), 403);
+    let (left, right) = tokio::join!(
+        api.bearer("/match/report", Some(report.clone()), &tokens[0]),
+        api.bearer("/match/report", Some(report.clone()), &tokens[1]),
+    );
+    let left: Value = left.error_for_status().unwrap().json().await.unwrap();
+    let right: Value = right.error_for_status().unwrap().json().await.unwrap();
+    assert_ne!(left["duplicate"], right["duplicate"]);
+    let saved: i64 = sqlx::query_scalar("SELECT count(*) FROM room_match WHERE game_id = ? AND hex_result IS NOT NULL")
+        .bind(report["gameId"].as_str().unwrap()).fetch_one(&store.0).await.unwrap();
+    assert_eq!(saved, 1);
+    assert_eq!(api.state(host_cookie).await["room"]["latestGame"]["gameId"], report["gameId"]);
+    assert_eq!(api.post("/rooms/kick", json!({"roomCode":code,"userId":second}), host_cookie).await.status(), 200);
+    assert_eq!(api.bearer("/match/report", Some(report), &tokens[1]).await.status(), 403);
 }

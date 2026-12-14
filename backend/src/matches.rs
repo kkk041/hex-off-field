@@ -5,7 +5,7 @@ use serde_json::Value;
 use sqlx::{FromRow, SqliteConnection};
 
 use crate::{
-    collector::collector_owner,
+    collector::room_collector,
     draft::match_round,
     history::{GameKey, MatchDetail, PlayerCard, PublicPlayer},
     match_review::{ReviewContext, ReviewRequest},
@@ -676,7 +676,7 @@ impl Store {
             return Err(StoreError::InvalidMatch);
         }
         let mut tx = self.room_write().await?;
-        let owner = collector_owner(&mut tx, hash).await?;
+        let owner = room_collector(&mut tx, hash).await?;
         if owner.room_code != report.room_code {
             return Err(StoreError::CollectorForbidden);
         }
@@ -686,6 +686,20 @@ impl Store {
             .any(|player| player.puuid == owner.puuid)
         {
             return Err(StoreError::InvalidMatch);
+        }
+
+        if !owner.is_owner {
+            let player = report.players.iter().find(|player| player.puuid == owner.puuid)
+                .ok_or(StoreError::InvalidMatch)?;
+            let teammates: Vec<String> = sqlx::query_scalar(
+                "SELECT u.puuid FROM members m JOIN users u ON u.id = m.user_id
+                 WHERE m.room_id = ? AND m.joined_at <= ? AND u.puuid IS NOT NULL",
+            ).bind(owner.room_id).bind(report.started_at).fetch_all(&mut *tx).await?;
+            if !teammates.contains(&owner.puuid) || !report.players.iter().any(|other| {
+                other.team_id == player.team_id && other.puuid != owner.puuid && teammates.contains(&other.puuid)
+            }) {
+                return Err(StoreError::CollectorForbidden);
+            }
         }
 
         let attached = sqlx::query_scalar::<_, i64>(

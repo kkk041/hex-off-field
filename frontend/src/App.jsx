@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ArrowRight, Eye, EyeOff, LogOut, Megaphone, Settings, Swords, UsersRound,
 } from 'lucide-react'
-import { request } from './api.js'
-import { useCollectorConnection } from './useCollectorConnection.js'
+import { desktop, request } from './api.js'
+import DesktopShell from './DesktopShell.jsx'
+import { useCollectorConnection, useDesktopCollector } from './useCollectorConnection.js'
 import History from './History.jsx'
 import Avatar from './Avatar.jsx'
 import Room, { BindingInviteDialog, ImperialBrandDialog } from './Room.jsx'
@@ -87,7 +88,7 @@ function SettingsDialog({ user, pending, error, save, close, clearError }) {
 function identityStatus(user) {
   if (user.bindingError === 'notFound') return '没找到这个游戏账号，检查一下昵称和标签。'
   if (user.bindingError === 'duplicate') return '这个 LOL 账号已经被别人绑定了，检查一下昵称和标签。'
-  return '已保存。房主连上 LOL 后，网页会自动确认你的账号。'
+  return desktop ? '已保存。桌面版连接本机 LOL 后会自动确认。' : '已保存。房间连接 LOL 后会自动确认你的账号。'
 }
 
 const identityErrors = {
@@ -120,7 +121,8 @@ function Auth({ pending, error, submit, clearError, requiresInvite }) {
         </div>
       </section>
       <section className="auth-form-area" aria-labelledby="auth-title">
-        <h1 id="auth-title">{register ? '创建账号' : '登录 HexOffField'}</h1>
+        {desktop && <div className="desktop-auth-brand"><img src={`${import.meta.env.BASE_URL}hexofffield-logo.png`} width="44" height="44" alt="" />HexOffField</div>}
+        <h1 id="auth-title">{register ? '创建账号' : desktop ? '登录' : '登录 HexOffField'}</h1>
         <div className="mode-switch" role="group" aria-label="账号操作">
           <button type="button" aria-pressed={!register} onClick={() => switchMode(false)} disabled={!!pending}>登录</button>
           <button type="button" aria-pressed={register} onClick={() => switchMode(true)} disabled={!!pending}>注册</button>
@@ -167,9 +169,10 @@ function Lobby({ code, setCode, pending, error, act, clearError, heading }) {
       <header className="page-heading">
         <h1 tabIndex={-1} ref={heading}>房间大厅</h1>
       </header>
+      {desktop && <div className="desktop-lobby-cover"><Swords aria-hidden="true" /><h2>海克斯大乱斗</h2></div>}
       <div className="room-actions">
         <section className="action-panel" aria-labelledby="create-title">
-          <div className="action-heading"><h2 id="create-title">海克斯大乱斗</h2><p>最多五人，进房先选局外海克斯。</p></div>
+          <div className="action-heading"><h2 id="create-title">{desktop ? '发起开黑' : '海克斯大乱斗'}</h2><p>最多五人，进房先选局外海克斯。</p></div>
           <button className="button primary" disabled={!!pending} onClick={() => act('create', '/rooms')}>
             {pending === 'create' ? '正在创建…' : '创建房间'}<ArrowRight aria-hidden="true" />
           </button>
@@ -219,7 +222,9 @@ function LiveApp({ showHistory, historySelection, showAdmin, showLibrary, showPr
     && sessionStorage.getItem(brandKey) == null
   const isOwner = !!room && room.ownerId === user?.id
   const readsHistory = !!user && showHistory && !isOwner && !!(user.riotId || user.pendingRiotId)
-  const collectorStatus = useCollectorConnection(isOwner ? room.code : readsHistory ? 'history' : null, state?.collectorStatus, readsHistory)
+  const desktopCollectorStatus = useDesktopCollector(user, state?.collectorStatus)
+  const webCollectorStatus = useCollectorConnection(isOwner ? room.code : readsHistory ? 'history' : null, state?.collectorStatus, readsHistory)
+  const collectorStatus = desktopCollectorStatus ?? webCollectorStatus
   const screen = state && (user && showUpdates ? 'updates' : user && showProfile ? 'profile' : user && showLibrary ? 'cards' : user && showAdmin ? 'admin' : user && showHistory ? 'history' : room ? 'room' : user ? 'lobby' : 'auth')
   const clearError = () => setError(null)
   const logout = () => act('logout', '/auth/logout')
@@ -286,9 +291,8 @@ function LiveApp({ showHistory, historySelection, showAdmin, showLibrary, showPr
     }
   }
 
-  return (
-    <>
-      <Header user={user} pending={pending} logout={logout} openSettings={openSettings} historyActive={screen === 'history'} adminActive={screen === 'admin'} libraryActive={screen === 'cards'} profileActive={screen === 'profile'} updatesActive={screen === 'updates'} />
+  const content = <>
+      {!desktop && <Header user={user} pending={pending} logout={logout} openSettings={openSettings} historyActive={screen === 'history'} adminActive={screen === 'admin'} libraryActive={screen === 'cards'} profileActive={screen === 'profile'} updatesActive={screen === 'updates'} />}
       {screen === 'updates' && <SiteUpdates key={user.id} heading={heading} />}
       {screen === 'profile' && <Profile key={user.id} user={user} openSettings={openSettings} />}
       {screen === 'cards' && <HexLibrary />}
@@ -314,9 +318,12 @@ function LiveApp({ showHistory, historySelection, showAdmin, showLibrary, showPr
           sessionStorage.setItem(brandKey, 'seen')
           setDismissedBrand(brandKey)
         }} />}
-      {import.meta.env.VITE_ICP_NUMBER && <footer className="site-filing"><a href="https://beian.miit.gov.cn/" target="_blank" rel="noreferrer">{import.meta.env.VITE_ICP_NUMBER}</a></footer>}
+      {!desktop && import.meta.env.VITE_ICP_NUMBER && <footer className="site-filing"><a href="https://beian.miit.gov.cn/" target="_blank" rel="noreferrer">{import.meta.env.VITE_ICP_NUMBER}</a></footer>}
     </>
-  )
+
+  return desktop
+    ? <DesktopShell screen={screen} user={user} room={room} pending={pending} collectorStatus={collectorStatus} logout={logout} openSettings={openSettings}>{content}</DesktopShell>
+    : content
 }
 
 export default function App() {

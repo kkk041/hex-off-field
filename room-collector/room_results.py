@@ -1,4 +1,4 @@
-"""Report completed games observed by the room owner's League client."""
+"""Report completed games observed by the room participant's League client."""
 import time
 
 from history_sync import pack_match
@@ -85,7 +85,7 @@ class RoomResults:
             except (ValueError, TypeError, KeyError, AttributeError):
                 continue
             except request_error as error:
-                if error.status not in (400, 404, 422, 503):
+                if error.status not in (400, 403, 404, 422, 503):
                     raise
                 continue
             self.finished.add(ended)

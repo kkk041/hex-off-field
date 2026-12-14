@@ -18,14 +18,14 @@ const phases = {
   TerminatedInError: [null, '对局已中断', '等待 LOL 客户端更新。'],
 }
 
-export default function GameflowStatus({ gameflow, latestGame, syncError, partyCount, memberCount }) {
+export default function GameflowStatus({ gameflow, latestGame, syncError, partyCount, memberCount, compact = false }) {
   const phase = gameflow?.phase
   const synced = phase === 'EndOfGame' && gameflow.gameId && latestGame?.gameId === gameflow.gameId
   const [step, title, message] = syncError
     ? [null, '对局状态暂未更新', '连接恢复后会自动刷新。']
     : synced
-      ? [4, '本局战绩已同步', '在房间下方可以查看伤害和海克斯结算。']
-      : phases[phase] ?? [null, '等待连接 LOL', '房主打开 LOL 客户端后，这里会显示对局状态。']
+      ? [4, '本局战绩已同步', compact ? '切到对局结算即可查看。' : '在房间下方可以查看伤害和海克斯结算。']
+      : phases[phase] ?? [null, '等待连接 LOL', compact ? '连接 LOL 后会自动同步。' : '采集器连接 LOL 后，这里会显示对局状态。']
   const PhaseIcon = phaseIcons[step] ?? CircleHelp
 
   return <section className="room-gameflow" data-step={step ?? 'unknown'} aria-label="LOL 对局状态">

@@ -408,20 +408,10 @@ async fn load_binding_invite(
 
 async fn check_target_timing(
     connection: &mut SqliteConnection,
-    owner_id: i64,
+    room_id: i64,
 ) -> Result<(), StoreError> {
-    let started: bool = sqlx::query_scalar(
-        "SELECT EXISTS(
-            SELECT 1 FROM collectors c JOIN users u ON u.id = c.user_id AND u.puuid = c.puuid
-            WHERE c.user_id = ? AND c.lcu_status = 'ready' AND c.heartbeat_at > ?
-              AND json_extract(c.gameflow, '$.phase') IN
-                  ('GameStart','InProgress','InGame','Reconnect','WaitingForStats','PreEndOfGame','EndOfGame')
-        )",
-    )
-    .bind(owner_id)
-    .bind(now() - 30_000)
-    .fetch_one(connection)
-    .await?;
+    let started = Gameflow::load(connection, room_id).await?
+        .is_some_and(|flow| flow.phase.has_started());
     if started {
         return Err(DraftError::GameStarted.into());
     }
@@ -733,17 +723,17 @@ async fn consume_test_draw(connection: &mut SqliteConnection, room_id: i64) -> R
 
 pub(crate) async fn mark_party_round_started(
     connection: &mut SqliteConnection,
-    owner_id: i64,
+    room_id: i64,
 ) -> Result<(), sqlx::Error> {
     sqlx::query("UPDATE hex_rounds SET party_started=1 WHERE party_started=0 AND cancelled=0
-                 AND id=(SELECT max(h.id) FROM hex_rounds h JOIN rooms r ON r.id=h.room_id WHERE r.owner_id=?)")
-        .bind(owner_id).execute(connection).await?;
+                 AND id=(SELECT max(h.id) FROM hex_rounds h WHERE h.room_id=?)")
+        .bind(room_id).execute(connection).await?;
     Ok(())
 }
 
 pub(crate) async fn cancel_interrupted_draft(
     connection: &mut SqliteConnection,
-    owner_id: i64,
+    room_id: i64,
     flow: &Gameflow,
 ) -> Result<(), sqlx::Error> {
     let returned_to_queue = matches!(
@@ -755,12 +745,12 @@ pub(crate) async fn cancel_interrupted_draft(
     }
     let cancelled: Option<i64> = sqlx::query_scalar(
         "UPDATE hex_rounds SET cancelled=1
-         WHERE id=(SELECT max(h.id) FROM hex_rounds h JOIN rooms r ON r.id=h.room_id WHERE r.owner_id=?)
+         WHERE id=(SELECT max(h.id) FROM hex_rounds h WHERE h.room_id=?)
            AND party_confirmed=1 AND party_started=0 AND cancelled=0
            AND NOT EXISTS(SELECT 1 FROM room_match WHERE hex_round_id=hex_rounds.id)
            AND (? OR champ_select_id <> ?) RETURNING id",
     )
-    .bind(owner_id)
+    .bind(room_id)
     .bind(returned_to_queue)
     .bind(&flow.champ_select_id)
     .fetch_optional(&mut *connection)
@@ -774,15 +764,11 @@ pub(crate) async fn cancel_interrupted_draft(
 
 pub(crate) async fn sync_party_draft(
     connection: &mut SqliteConnection,
-    owner_id: i64,
+    room_id: i64,
+    source_id: i64,
     flow: &Gameflow,
     party: &[String],
 ) -> Result<(), StoreError> {
-    let room_id: Option<i64> = sqlx::query_scalar("SELECT id FROM rooms WHERE owner_id=?")
-        .bind(owner_id).fetch_optional(&mut *connection).await?;
-    let Some(room_id) = room_id else {
-        return Ok(());
-    };
     let selecting = matches!(flow.phase, GamePhase::ChampSelect);
     let unused: Option<(i64, Option<String>)> = sqlx::query_as(
         "SELECT r.id,r.champ_select_id FROM hex_rounds r
@@ -795,7 +781,7 @@ pub(crate) async fn sync_party_draft(
         return Ok(());
     }
     let members = draft_members(connection, room_id, Some(party)).await?;
-    if !members.contains(&owner_id) {
+    if !members.contains(&source_id) {
         return Ok(());
     }
 
@@ -847,8 +833,8 @@ impl Store {
             }
         }
 
-        check_target_timing(&mut tx, user_id).await?;
-        let observed = Gameflow::load(&mut tx, user_id).await?;
+        check_target_timing(&mut tx, room.id).await?;
+        let observed = Gameflow::load(&mut tx, room.id).await?;
         let party = if request.simulation {
             None
         } else {
@@ -917,7 +903,7 @@ impl Store {
                 target_user_id
             };
             if card.requires_target() {
-                check_target_timing(&mut tx, room.owner_id).await?;
+                check_target_timing(&mut tx, room.id).await?;
             }
             if card.requires_target() && target_user_id.is_none() {
                 return Err(DraftError::InvalidTarget.into());
@@ -1015,7 +1001,7 @@ impl Store {
             return Err(DraftError::InviteRecipientOnly.into());
         }
         if response.accept {
-            check_target_timing(&mut tx, room.owner_id).await?;
+            check_target_timing(&mut tx, room.id).await?;
             let hand = load_hand(&mut tx, round.id, invite.sender_id)
                 .await?
                 .ok_or(DraftError::InviteUnavailable)?;
@@ -1257,7 +1243,7 @@ mod unique_tests {
             party_puuids: None,
             champ_select_id: Some("123".into()),
         };
-        sync_party_draft(&mut tx, owner, &flow, &party).await.unwrap();
+        sync_party_draft(&mut tx, room_id, owner, &flow, &party).await.unwrap();
         let new_round = latest_round(&mut tx, room_id).await.unwrap().unwrap();
         assert!(new_round.id > reopened.id && new_round.isolated_city);
         let hands: Vec<String> = sqlx::query_scalar("SELECT cards FROM hex_hands WHERE round_id=?")

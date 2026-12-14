@@ -25,6 +25,11 @@ pub enum GamePhase {
 }
 
 impl GamePhase {
+    pub(crate) fn has_started(self) -> bool {
+        matches!(self, Self::GameStart | Self::InProgress | Self::InGame | Self::Reconnect
+            | Self::WaitingForStats | Self::PreEndOfGame | Self::EndOfGame)
+    }
+
     pub(crate) fn has_party(self) -> bool {
         matches!(self, Self::Lobby | Self::Matchmaking | Self::ReadyCheck | Self::ChampSelect)
     }
@@ -68,19 +73,23 @@ impl Gameflow {
 
     pub async fn load(
         connection: &mut SqliteConnection,
-        owner_id: i64,
+        room_id: i64,
     ) -> Result<Option<ObservedGameflow>, StoreError> {
-        let row: Option<(String, i64)> = sqlx::query_as(
-            "SELECT c.gameflow, c.heartbeat_at FROM collectors c
-             JOIN users u ON u.id = c.user_id AND u.puuid = c.puuid
-             WHERE c.user_id = ? AND c.lcu_status = 'ready' AND c.heartbeat_at > ?
-             AND c.gameflow IS NOT NULL",
+        let row: Option<(String, i64, i64)> = sqlx::query_as(
+            "SELECT c.gameflow, c.heartbeat_at, c.user_id FROM rooms r
+             JOIN members m ON m.room_id = r.id JOIN collectors c ON c.user_id = m.user_id
+             JOIN users u ON u.id = c.user_id AND u.puuid = c.puuid AND u.disabled = 0
+             WHERE r.id = ? AND c.lcu_status = 'ready' AND c.heartbeat_at > ?
+               AND c.gameflow IS NOT NULL AND (c.user_id = r.owner_id OR (c.desktop = 1 AND c.active_room_key = r.room_key))
+             ORDER BY (json_extract(c.gameflow, '$.phase') = 'None'),
+                      (c.active_room_key IS r.room_key) DESC, (c.user_id = r.owner_id) DESC, m.id
+             LIMIT 1",
         )
-        .bind(owner_id)
+        .bind(room_id)
         .bind(now() - HEARTBEAT_TIMEOUT_MS)
         .fetch_optional(connection)
         .await?;
-        row.map(|(json, updated_at)| {
+        row.map(|(json, updated_at, source_id)| {
             let gameflow: Gameflow = serde_json::from_str(&json)
                 .map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
             Ok(ObservedGameflow {
@@ -89,6 +98,7 @@ impl Gameflow {
                 party_puuids: gameflow.party_puuids,
                 champ_select_id: gameflow.champ_select_id,
                 updated_at,
+                source_id,
             })
         })
         .transpose()
@@ -102,6 +112,8 @@ pub struct ObservedGameflow {
     game_id: Option<String>,
     updated_at: i64,
     #[serde(skip)]
+    pub(crate) source_id: i64,
+    #[serde(skip)]
     pub(crate) party_puuids: Option<Vec<String>>,
     #[serde(skip)]
     pub(crate) champ_select_id: Option<String>,
@@ -111,6 +123,7 @@ pub enum PairScope {
     Manual,
     Room,
     History,
+    Desktop,
 }
 
 #[derive(Deserialize)]
@@ -175,38 +188,33 @@ pub fn valid_riot_id(name: &str, tag: &str) -> bool {
 }
 
 #[derive(FromRow)]
-pub struct Owner {
+pub struct RoomCollector {
     pub user_id: i64,
     pub puuid: String,
     pub room_id: i64,
     pub room_key: String,
     pub room_code: String,
+    pub is_owner: bool,
+    pub party: Option<String>,
 }
 
-pub async fn collector_owner(
+pub async fn room_collector(
     connection: &mut SqliteConnection,
     hash: &str,
-) -> Result<Owner, StoreError> {
-    let user: Option<(i64, String, Option<String>)> = sqlx::query_as(
-        "SELECT c.user_id, c.puuid, u.puuid FROM collectors c JOIN users u ON u.id = c.user_id WHERE c.token_hash = ?",
+) -> Result<RoomCollector, StoreError> {
+    let user: Option<(i64, String, bool)> = sqlx::query_as(
+        "SELECT c.user_id, c.puuid, c.desktop FROM collectors c
+         JOIN users u ON u.id = c.user_id AND u.puuid = c.puuid AND u.disabled = 0
+         WHERE c.token_hash = ?",
     ).bind(hash).fetch_optional(&mut *connection).await?;
-    let (user_id, paired_puuid, verified_puuid) = user.ok_or(StoreError::CollectorUnauthorized)?;
-    if verified_puuid.as_deref() != Some(&paired_puuid) {
-        return Err(StoreError::CollectorUnauthorized);
-    }
-    let room: Option<(i64, String, String)> =
-        sqlx::query_as("SELECT id, room_key, code FROM rooms WHERE owner_id = ?")
-            .bind(user_id)
-            .fetch_optional(connection)
-            .await?;
-    let (room_id, room_key, room_code) = room.ok_or(StoreError::CollectorForbidden)?;
-    Ok(Owner {
-        user_id,
-        puuid: paired_puuid,
-        room_id,
-        room_key,
-        room_code,
-    })
+    let (user_id, puuid, desktop) = user.ok_or(StoreError::CollectorUnauthorized)?;
+    sqlx::query_as(
+        "SELECT m.user_id, ? AS puuid, r.id AS room_id, r.room_key, r.code AS room_code,
+                r.owner_id = m.user_id AS is_owner, json_extract(c.gameflow, '$.partyPuuids') AS party
+         FROM members m JOIN rooms r ON r.id = m.room_id JOIN collectors c ON c.user_id = m.user_id
+         WHERE m.user_id = ? AND (r.owner_id = m.user_id OR ?)",
+    ).bind(puuid).bind(user_id).bind(desktop).fetch_optional(connection).await?
+        .ok_or(StoreError::CollectorForbidden)
 }
 
 #[derive(FromRow, Serialize)]
@@ -275,16 +283,17 @@ impl Store {
             None
         };
         let history_scope = matches!(scope, PairScope::History);
-        if history_scope {
+        let desktop = matches!(scope, PairScope::Desktop);
+        if history_scope || desktop {
             let identified: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE id = ? AND (puuid IS NOT NULL OR (pending_name IS NOT NULL AND pending_tag IS NOT NULL)))")
                 .bind(user_id).fetch_one(&mut *tx).await?;
             if !identified {
                 return Err(StoreError::IdentityChanged);
             }
         }
-        sqlx::query("INSERT INTO collector_pairings (code_hash, user_id, expires_at, room_key, history_scope) VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(user_id) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, room_key = excluded.room_key, history_scope = excluded.history_scope")
-            .bind(hash).bind(user_id).bind(expires_at).bind(room_key).bind(history_scope).execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO collector_pairings (code_hash, user_id, expires_at, room_key, history_scope, desktop) VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(user_id) DO UPDATE SET code_hash = excluded.code_hash, expires_at = excluded.expires_at, room_key = excluded.room_key, history_scope = excluded.history_scope, desktop = excluded.desktop")
+            .bind(hash).bind(user_id).bind(expires_at).bind(room_key).bind(history_scope).bind(desktop).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -310,8 +319,8 @@ impl Store {
         identity: &Identity,
     ) -> Result<(), StoreError> {
         let mut tx = self.room_write().await?;
-        let Some((user_id, current_puuid, name, tag, room_key, history_scope)) = sqlx::query_as::<_, (i64, Option<String>, Option<String>, Option<String>, Option<String>, bool)>(
-            "SELECT u.id, u.puuid, u.pending_name, u.pending_tag, p.room_key, p.history_scope FROM collector_pairings p JOIN users u ON u.id = p.user_id WHERE p.code_hash = ? AND p.expires_at > ?"
+        let Some((user_id, current_puuid, name, tag, room_key, history_scope, desktop)) = sqlx::query_as::<_, (i64, Option<String>, Option<String>, Option<String>, Option<String>, bool, bool)>(
+            "SELECT u.id, u.puuid, u.pending_name, u.pending_tag, p.room_key, p.history_scope, p.desktop FROM collector_pairings p JOIN users u ON u.id = p.user_id WHERE p.code_hash = ? AND p.expires_at > ?"
         ).bind(code_hash).bind(now()).fetch_optional(&mut *tx).await? else { return Err(StoreError::CollectorUnauthorized) };
         if let Some(room_key) = &room_key {
             let owns_room: bool = sqlx::query_scalar(
@@ -325,7 +334,7 @@ impl Store {
                 return Err(StoreError::CollectorForbidden);
             }
         }
-        if history_scope && current_puuid.is_none() && (name.is_none() || tag.is_none()) {
+        if (history_scope || desktop) && current_puuid.is_none() && (name.is_none() || tag.is_none()) {
             return Err(StoreError::IdentityChanged);
         }
         if room_key.is_some() || history_scope {
@@ -347,10 +356,10 @@ impl Store {
             .bind(code_hash)
             .execute(&mut *tx)
             .await?;
-        sqlx::query("INSERT INTO collectors (user_id, token_hash, puuid, heartbeat_at, lcu_status) VALUES (?, ?, ?, ?, 'ready')
+        sqlx::query("INSERT INTO collectors (user_id, token_hash, puuid, heartbeat_at, lcu_status, desktop) VALUES (?, ?, ?, ?, 'ready', ?)
             ON CONFLICT(user_id) DO UPDATE SET token_hash = excluded.token_hash, puuid = excluded.puuid,
-            heartbeat_at = excluded.heartbeat_at, lcu_status = excluded.lcu_status, gameflow = NULL")
-            .bind(user_id).bind(token_hash).bind(&identity.puuid).bind(now()).execute(&mut *tx).await?;
+            heartbeat_at = excluded.heartbeat_at, lcu_status = excluded.lcu_status, desktop = excluded.desktop, gameflow = NULL, active_room_key = NULL")
+            .bind(user_id).bind(token_hash).bind(&identity.puuid).bind(now()).bind(desktop).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -372,24 +381,41 @@ impl Store {
             .transpose()
             .map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
         let mut tx = self.room_write().await?;
-        let owner: Option<(i64, String)> = sqlx::query_as("UPDATE collectors SET heartbeat_at = ?, lcu_status = ?, gameflow = ?
+        let observer: Option<(i64, String, bool)> = sqlx::query_as("UPDATE collectors SET heartbeat_at = ?, lcu_status = ?, gameflow = ?
             WHERE token_hash = ? AND EXISTS (SELECT 1 FROM users u WHERE u.id = collectors.user_id AND u.puuid = collectors.puuid AND u.disabled=0)
-            RETURNING user_id, puuid")
+            RETURNING user_id, puuid, desktop")
             .bind(now()).bind(status.as_str()).bind(json).bind(hash).fetch_optional(&mut *tx).await?;
-        let Some((user_id, puuid)) = owner else {
+        let Some((user_id, puuid, desktop)) = observer else {
             return Err(StoreError::CollectorUnauthorized);
         };
-        if let Some(flow) = &gameflow {
-            if matches!(
-                flow.phase,
-                GamePhase::GameStart | GamePhase::InProgress | GamePhase::InGame | GamePhase::Reconnect
-                    | GamePhase::WaitingForStats | GamePhase::PreEndOfGame | GamePhase::EndOfGame
-            ) {
-                crate::draft::mark_party_round_started(&mut tx, user_id).await?;
-            } else {
-                crate::draft::cancel_interrupted_draft(&mut tx, user_id, flow).await?;
-                if let Some(party) = flow.party_puuids.as_ref().filter(|party| party.contains(&puuid)) {
-                    crate::draft::sync_party_draft(&mut tx, user_id, flow, party).await?;
+        let room: Option<(i64, String)> = sqlx::query_as(
+            "SELECT r.id, r.room_key FROM members m JOIN rooms r ON r.id = m.room_id WHERE m.user_id = ?",
+        ).bind(user_id).fetch_optional(&mut *tx).await?;
+        let party = gameflow.as_ref().and_then(|flow| flow.party_puuids.as_ref())
+            .filter(|party| party.contains(&puuid));
+        if desktop || room.is_some() {
+            if let (Some((room_id, key)), Some(party)) = (&room, party) {
+                let members: Vec<String> = sqlx::query_scalar(
+                    "SELECT u.puuid FROM members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ? AND u.puuid IS NOT NULL",
+                ).bind(room_id).fetch_all(&mut *tx).await?;
+                let shared_party = members.iter().filter(|member| party.contains(member)).count() >= 2;
+                sqlx::query("UPDATE collectors SET active_room_key = ? WHERE token_hash = ?")
+                    .bind(shared_party.then_some(key)).bind(hash).execute(&mut *tx).await?;
+            } else if room.is_none() || gameflow.is_none() || gameflow.as_ref().is_some_and(|flow| matches!(flow.phase, GamePhase::None | GamePhase::Lobby)) {
+                sqlx::query("UPDATE collectors SET active_room_key = NULL WHERE token_hash = ?")
+                    .bind(hash).execute(&mut *tx).await?;
+            }
+        }
+        if let (Some(flow), Some((room_id, _))) = (&gameflow, room) {
+            let source = Gameflow::load(&mut tx, room_id).await?;
+            if source.is_some_and(|source| source.source_id == user_id) {
+                if flow.phase.has_started() {
+                    crate::draft::mark_party_round_started(&mut tx, room_id).await?;
+                } else {
+                    crate::draft::cancel_interrupted_draft(&mut tx, room_id, flow).await?;
+                    if let Some(party) = party {
+                        crate::draft::sync_party_draft(&mut tx, room_id, user_id, flow, party).await?;
+                    }
                 }
             }
         }
@@ -421,7 +447,7 @@ impl Store {
 
     pub async fn pending_identities(&self, hash: &str) -> Result<PendingRoom, StoreError> {
         let mut tx = self.0.begin().await?;
-        let owner = collector_owner(&mut tx, hash).await?;
+        let owner = room_collector(&mut tx, hash).await?;
         let members = sqlx::query_as("SELECT u.id AS user_id, u.pending_request AS request_id, u.pending_name AS game_name, u.pending_tag AS tag_line
             FROM members m JOIN users u ON u.id = m.user_id
             WHERE m.room_id = ? AND u.id <> ? AND u.pending_request IS NOT NULL AND u.binding_error IS NULL ORDER BY m.id")
@@ -439,7 +465,7 @@ impl Store {
         result: IdentityResult,
     ) -> Result<(), StoreError> {
         let mut tx = self.room_write().await?;
-        let owner = collector_owner(&mut tx, hash).await?;
+        let owner = room_collector(&mut tx, hash).await?;
         let Some((name, tag)) = sqlx::query_as::<_, (String, String)>(
             "SELECT u.pending_name, u.pending_tag FROM members m JOIN users u ON u.id = m.user_id
             WHERE m.room_id = ? AND u.id = ? AND u.id <> ? AND u.pending_request = ? AND u.binding_error IS NULL"
@@ -447,6 +473,15 @@ impl Store {
             return Err(StoreError::IdentityChanged);
         };
 
+        if !owner.is_owner {
+            let party: Option<Vec<String>> = owner.party.as_deref()
+                .map(serde_json::from_str).transpose().map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
+            if !result.identity.as_ref().is_some_and(|identity| {
+                party.as_ref().is_some_and(|party| party.contains(&owner.puuid) && party.contains(&identity.puuid))
+            }) {
+                return Err(StoreError::IdentityChanged);
+            }
+        }
         let issue = match result.identity {
             Some(identity) => {
                 match update_verified_candidate(&mut tx, result.user_id, &name, &tag, &identity)

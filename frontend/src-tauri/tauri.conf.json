@@ -1,0 +1,24 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "HexOffField",
+  "version": "0.1.0",
+  "identifier": "com.hexofffield.desktop",
+  "build": {
+    "beforeDevCommand": "npm run dev -- --port 5174",
+    "devUrl": "http://127.0.0.1:5174",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [{ "title": "HexOffField", "width": 1280, "height": 850, "minWidth": 360, "minHeight": 560 }],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost https://raw.communitydragon.org; img-src 'self' data: https://raw.communitydragon.org; style-src 'self' 'unsafe-inline'; base-uri 'none'; object-src 'none'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "icon": ["icons/icon.ico"],
+    "externalBin": ["binaries/hex-collector"]
+  }
+}

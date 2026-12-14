@@ -1,3 +1,7 @@
+import { invoke, isTauri } from '@tauri-apps/api/core'
+
+export const desktop = isTauri()
+
 const TAB_KEY = 'bridge-tab'
 const errorCopy = new Map([
   ['请求必须使用 JSON。', '这次操作没成功，请刷新后再试。'],
@@ -34,7 +38,15 @@ export async function request(path, body, signal) {
     tab ??= identifyTab()
     const headers = { 'X-Bridge-Tab': await tab }
     if (body !== undefined) headers['Content-Type'] = 'application/json'
-    response = await fetch(`/api${path}`, {
+    if (desktop) {
+      signal?.throwIfAborted()
+      const native = await invoke('api_request', {
+        path, tab: headers['X-Bridge-Tab'], body: body === undefined ? null : JSON.stringify(body),
+      })
+      signal?.throwIfAborted()
+      response = { ok: native.status >= 200 && native.status < 300, status: native.status,
+        json: async () => JSON.parse(native.body) }
+    } else response = await fetch(`/api${path}`, {
       signal,
       headers,
       ...(body !== undefined && {

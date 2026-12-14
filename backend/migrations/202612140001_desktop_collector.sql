@@ -1,0 +1,3 @@
+ALTER TABLE collector_pairings ADD COLUMN desktop INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE collectors ADD COLUMN desktop INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE collectors ADD COLUMN active_room_key TEXT;

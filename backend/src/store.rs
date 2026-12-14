@@ -335,12 +335,12 @@ impl Store {
         let draft = DraftView::load(&mut tx, room.id, user_id).await?;
         let latest_game = latest_room_game(&mut tx, &room.key).await?;
         let damage_leaders = room_damage_leaders(&mut tx, &room.key).await?;
-        let gameflow = Gameflow::load(&mut tx, room.owner_id).await?;
-        if let Some(party) = gameflow.as_ref().and_then(|flow| flow.party_puuids.as_ref()) {
-            let owner_is_present = members.iter().any(|member| {
-                member.id == room.owner_id && member.puuid.as_ref().is_some_and(|puuid| party.contains(puuid))
+        let gameflow = Gameflow::load(&mut tx, room.id).await?;
+        if let Some((flow, party)) = gameflow.as_ref().and_then(|flow| Some((flow, flow.party_puuids.as_ref()?))) {
+            let source_is_present = members.iter().any(|member| {
+                member.id == flow.source_id && member.puuid.as_ref().is_some_and(|puuid| party.contains(puuid))
             });
-            if owner_is_present {
+            if source_is_present {
                 for member in &mut members {
                     member.in_lol_party = member.puuid.as_ref().map(|puuid| party.contains(puuid));
                 }

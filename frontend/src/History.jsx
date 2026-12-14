@@ -505,7 +505,7 @@ function EmptyHistory({ user, status, openSettings }) {
       identityConflict: ['连不上这个 LOL 账号', '检查一下你填的游戏昵称和标签。'],
       checking: ['正在找你的战绩', '稍等一下。'],
       connecting: ['正在找你的战绩', '稍等一下。'],
-    })[status] ?? ['暂时连不上 LOL', '请在玩游戏的电脑上登录国服 LOL，再打开这个网页。']
+    })[status] ?? ['暂时连不上 LOL', '请在玩游戏的电脑上打开并登录国服 LOL，然后回来查看。']
 
   return <div className="history-empty">
     <div role="status">

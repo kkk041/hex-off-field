@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import ssl
 import subprocess
+import sys
 from threading import Thread
 import time
 from urllib.error import HTTPError, URLError
@@ -15,7 +16,7 @@ from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPSHandler, HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from match_inspection import game_id_text, print_summary, recent_match_id, summarize_match
-from local_pairing import create_pair_server
+from local_pairing import LocalPairing, create_pair_server
 from history_sync import HistoryResults, fetch_recent, pack_match
 from room_results import RoomResults
 
@@ -489,6 +490,20 @@ def sync_history(credentials, config):
                 raise
 
 
+class DesktopPairing(LocalPairing):
+    def publish(self, status):
+        super().publish(status)
+        print("HEX_STATUS " + self.status, flush=True)
+
+    def read_commands(self):
+        for line in sys.stdin:
+            code = line.strip()
+            if re.fullmatch(r"[0-9a-f]{32}", code):
+                self.accept(code)
+        # stdin is owned by the desktop process. Exit if it closes unexpectedly.
+        os._exit(0)
+
+
 def run_monitor(args, pairing, url, config):
     previous_message = None
     credentials = None
@@ -518,7 +533,8 @@ def run_monitor(args, pairing, url, config):
                 try:
                     result = web_request(url, "/collector/pair", body={"code": code, "identity": identity})
                     config = {"server": url, "token": result["token"], "puuid": identity["puuid"]}
-                    save_config(config)
+                    if not isinstance(pairing, DesktopPairing):
+                        save_config(config)
                     pairing.publish("linked")
                     message = "已自动连接同桌账号和英雄联盟客户端。"
                 except CollectorError as error:
@@ -535,7 +551,7 @@ def run_monitor(args, pairing, url, config):
 
 def main():
     parser = argparse.ArgumentParser(description="同桌国服身份校验采集器")
-    parser.add_argument("command", nargs="?", choices=("pair", "bind", "watch", "check", "inspect-match", "sync-history"), default="bind")
+    parser.add_argument("command", nargs="?", choices=("pair", "bind", "watch", "check", "inspect-match", "sync-history", "desktop"), default="bind")
     parser.add_argument("--server", help="网站根地址，初次配对时使用")
     parser.add_argument("--site-origin", help="浏览器网站根地址；本机穿透部署可与仅本机访问的 --server 分开配置")
     parser.add_argument("--league-dir", type=Path, help="LeagueClientUx.exe 所在目录")
@@ -568,6 +584,12 @@ def main():
                 raise CollectorError("请回到客户端大厅后，再手动补同步历史战绩。")
             sync_history(credentials, config)
             print("最近 20 局历史战绩已补同步。")
+        elif args.command == "desktop":
+            url = website_url(args.server or "http://127.0.0.1:8787")
+            sys.stdout.reconfigure(encoding="utf-8")
+            pairing = DesktopPairing(url)
+            Thread(target=pairing.read_commands, daemon=True).start()
+            run_monitor(args, pairing, url, None)
         else:
             watch(args, load_config())
     except KeyboardInterrupt:

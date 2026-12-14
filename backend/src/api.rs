@@ -123,7 +123,7 @@ impl From<StoreError> for ApiError {
             ),
             StoreError::CollectorForbidden => Self::new(
                 StatusCode::FORBIDDEN,
-                "当前房主的采集器才可校验此房间并上报对局。",
+                "请确认采集器已连接，且使用桌面版的队员和房间队友在同一场对局中。",
             ),
             StoreError::IdentityChanged => Self::new(
                 StatusCode::CONFLICT,
@@ -719,6 +719,8 @@ async fn create_pairing(
 struct AutomaticPairing {
     #[serde(default)]
     history: bool,
+    #[serde(default)]
+    desktop: bool,
 }
 
 async fn create_auto_pairing(
@@ -726,7 +728,10 @@ async fn create_auto_pairing(
     headers: HeaderMap,
     body: Result<Json<AutomaticPairing>, JsonRejection>,
 ) -> ApiResult<Json<PairCode>> {
-    let scope = if json_body(body)?.history {
+    let requested = json_body(body)?;
+    let scope = if requested.desktop {
+        PairScope::Desktop
+    } else if requested.history {
         PairScope::History
     } else {
         PairScope::Room
