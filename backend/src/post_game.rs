@@ -139,14 +139,18 @@ fn apply_rebel_hunt(entrants: &[Entrant<'_>], rows: &mut [ResultRow]) {
     }
 }
 
-pub(crate) fn apply(report: &MatchReport, entrants: &[Entrant<'_>], rows: &mut [ResultRow], city: Option<City>, decisions: &BTreeMap<i64, bool>) -> Option<CityComparison> {
+pub(crate) fn apply(report: &MatchReport, entrants: &[Entrant<'_>], rows: &mut [ResultRow], city: Option<City>, decisions: &BTreeMap<i64, bool>, extras: &crate::round_effects::RoundExtras) -> Option<CityComparison> {
     let twin = if report.game_duration >= 300 { apply_twin(entrants, rows) } else { None };
     crate::new_hex::apply_imperial_brand(entrants, rows, decisions);
     if report.game_duration < 300 {
         return city.and_then(|city| city::award(city, report, entrants, rows));
     }
+    crate::round_effects::repay(extras, entrants, rows);
     let city_comparison = city.and_then(|city| city::award(city, report, entrants, rows));
     apply_rebel_hunt(entrants, rows);
+    if let Some(city) = city.filter(|city| city.finale_id().is_some()) {
+        city::apply_finale(city, entrants, rows, &extras.farewell);
+    }
     if let Some((holder, partner)) = twin {
         let team = entrants[holder].player.team_id;
         let minimum = entrants.iter().zip(rows.iter())

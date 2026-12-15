@@ -66,13 +66,15 @@ struct ApiError {
     #[serde(skip)]
     status: StatusCode,
     message: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<&'static str>,
 }
 
 type ApiResult<T> = Result<T, ApiError>;
 
 impl ApiError {
     fn new(status: StatusCode, message: &'static str) -> Self {
-        Self { status, message }
+        Self { status, message, code: None }
     }
 
     fn unauthorized() -> Self {
@@ -112,7 +114,8 @@ impl From<StoreError> for ApiError {
             StoreError::RoomMissing => {
                 Self::new(StatusCode::NOT_FOUND, "找不到这个房间，请核对房间码。")
             }
-            StoreError::RoomFull => Self::new(StatusCode::CONFLICT, "房间已满，最多容纳 5 人。"),
+            StoreError::RoomFull => Self::new(StatusCode::CONFLICT, "对战席已满，可以继续观战。"),
+            StoreError::NotSpectating => Self::new(StatusCode::CONFLICT, "你已不在观众席。"),
             StoreError::RoomOwnerOnly => Self::new(StatusCode::FORBIDDEN, "只有房主可以移出队员。"),
             StoreError::InvalidKickTarget => {
                 Self::new(StatusCode::CONFLICT, "该队员已不在房间，或不能移出自己。")
@@ -142,7 +145,13 @@ impl From<StoreError> for ApiError {
             ),
             StoreError::ReviewForbidden => Self::new(StatusCode::FORBIDDEN, "只有房主可以确认挑战结果。"),
             StoreError::ReviewClosed => Self::new(StatusCode::CONFLICT, "这张牌已经确认，或无需确认。"),
+            StoreError::ClaimForbidden => Self::new(StatusCode::FORBIDDEN, "只有本局同队参赛的房间队友可以投票。"),
+            StoreError::ClaimClosed => Self::new(StatusCode::CONFLICT, "你已经投票，或本局投票已经结束。"),
             StoreError::Draft(error) => {
+                let code = match &error {
+                    DraftError::GameStarted | DraftError::TargetPickRetry => Some("targetSelectionClosed"),
+                    _ => None,
+                };
                 let (status, message) = match error {
                     DraftError::OwnerOnly => (StatusCode::FORBIDDEN, "由房主发起选牌。"),
                     DraftError::NotDealt => (StatusCode::FORBIDDEN, "你将在下一轮收到牌。"),
@@ -155,13 +164,15 @@ impl From<StoreError> for ApiError {
                     DraftError::InviteUnavailable => (StatusCode::CONFLICT, "这条绑定邀请已失效。"),
                     DraftError::InviteRecipientOnly => (StatusCode::FORBIDDEN, "请由收到邀请的队友回应。"),
                     DraftError::Refreshed => (StatusCode::CONFLICT, "这张牌已经刷新过了。"),
+                    DraftError::FixedSlot => (StatusCode::CONFLICT, "趣味牌不能刷新。"),
                     DraftError::InvalidSlot => (StatusCode::BAD_REQUEST, "请选择有效的牌位。"),
+                    DraftError::InvalidPrediction => (StatusCode::BAD_REQUEST, "请填写有效的非负整数伤害预估。"),
                     DraftError::InvalidTarget => {
                         (StatusCode::BAD_REQUEST, "请选本轮一起抽牌的队友。")
                     }
                     DraftError::CatalogSmall => (
                         StatusCode::CONFLICT,
-                        "至少需6张启用的非唯一海克斯，请联系管理员。",
+                        "可用牌不足。每轮需至少 6 张非唯一增伤牌，并为每位玩家提供 1 张可用趣味牌。",
                     ),
                     DraftError::UniqueTaken => (
                         StatusCode::CONFLICT,
@@ -169,10 +180,14 @@ impl From<StoreError> for ApiError {
                     ),
                     DraftError::GameStarted => (
                         StatusCode::CONFLICT,
-                        "对局已开始，不能再指定挑战对手，请在开局前完成选择。",
+                        "对局已经开始，请改选一张无需指定目标的海克斯。",
+                    ),
+                    DraftError::TargetPickRetry => (
+                        StatusCode::CONFLICT,
+                        "对局已经开始，已留出 30 秒改选，请选一张无需指定目标的海克斯。",
                     ),
                 };
-                Self::new(status, message)
+                Self { status, message, code }
             }
             StoreError::Database(error) => {
                 eprintln!("SQLite 操作失败: {error}");
@@ -218,6 +233,9 @@ pub(crate) fn configured_router(
         .route("/updates", get(site_updates))
         .route("/cards", get(cards))
         .route("/profile/analytics", get(profile_analytics))
+        .route("/profile/appearance", post(save_appearance))
+        .route("/profile/details", post(save_profile).layer(DefaultBodyLimit::max(325 * 1024)))
+        .route("/profile/avatar/{id}/{version}", get(profile_avatar))
         .route("/admin/analytics", get(admin_analytics))
         .route("/admin/analytics/options", get(analytics_options))
         .route("/admin", get(admin_overview))
@@ -252,12 +270,15 @@ pub(crate) fn configured_router(
         .route("/collector/identity", post(resolve_identity))
         .route("/rooms", post(create_room))
         .route("/rooms/join", post(join_room))
+        .route("/rooms/seat", post(take_room_seat))
         .route("/rooms/leave", post(leave_room))
         .route("/rooms/kick", post(kick_member))
         .route("/rooms/matches", get(room_games))
         .route("/rooms/matches/page", get(room_games_page))
         .route("/rooms/matches/{platform}/{game_id}", get(room_game).post(review_room_game))
+        .route("/rooms/matches/{platform}/{game_id}/claim-vote", post(claim_vote))
         .route("/rooms/draft/start", post(start_draft))
+        .route("/rooms/cities/perfect-farewell", post(enable_farewell))
         .route("/rooms/draft/refresh", post(refresh_card))
         .route("/rooms/draft/pick", post(pick_card))
         .route("/rooms/draft/binding", post(respond_to_binding));
@@ -558,6 +579,85 @@ struct BindRequest {
     riot_id: String,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ProfileEdit {
+    nickname: String,
+    avatar_png: Option<String>,
+}
+
+async fn save_profile(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<ProfileEdit>, JsonRejection>,
+) -> ApiResult<Json<Snapshot>> {
+    let user = require_user(&app, &headers).await?;
+    let edit = json_body(body)?;
+    let nickname = edit.nickname.trim();
+    if !(1..=20).contains(&nickname.chars().count()) || nickname.chars().any(char::is_control) {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "昵称需要 1～20 个字符。"));
+    }
+    let invalid_avatar = || ApiError::new(StatusCode::BAD_REQUEST, "头像格式无效，请重新选择图片。");
+    let avatar = if let Some(png) = edit.avatar_png {
+        if png.len() > 320 * 1024 { return Err(invalid_avatar()); }
+        let bytes = hex::decode(png).map_err(|_| invalid_avatar())?;
+        if bytes.len() < 45 || !bytes.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
+            || !bytes.ends_with(b"\0\0\0\0IEND\xaeB\x60\x82")
+            || !(1..=192).contains(&u32::from_be_bytes(bytes[16..20].try_into().unwrap()))
+            || !(1..=192).contains(&u32::from_be_bytes(bytes[20..24].try_into().unwrap()))
+        {
+            return Err(invalid_avatar());
+        }
+        Some(bytes)
+    } else { None };
+    let user = sqlx::query_as(
+        "UPDATE users SET nickname=?, avatar_blob=COALESCE(?,avatar_blob),
+         avatar_updated_at=CASE WHEN ? THEN MAX(?, COALESCE(avatar_updated_at,0)+1) ELSE avatar_updated_at END
+         WHERE id=? AND disabled=0 RETURNING *",
+    ).bind(nickname).bind(&avatar).bind(avatar.is_some()).bind(crate::store::now()).bind(user.id)
+        .fetch_one(&app.store.0).await.map_err(StoreError::from)?;
+    snapshot(&app, Some(user)).await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+enum LowestDamageEffect {
+    Chains,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct AppearanceEdit {
+    lowest_damage_effect: LowestDamageEffect,
+}
+
+async fn save_appearance(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<AppearanceEdit>, JsonRejection>,
+) -> ApiResult<Json<Snapshot>> {
+    let user = require_user(&app, &headers).await?;
+    let effect = match json_body(body)?.lowest_damage_effect {
+        LowestDamageEffect::Chains => "chains",
+    };
+    let user = sqlx::query_as("UPDATE users SET lowest_damage_effect=? WHERE id=? AND disabled=0 RETURNING *")
+        .bind(effect).bind(user.id).fetch_one(&app.store.0).await.map_err(StoreError::from)?;
+    snapshot(&app, Some(user)).await
+}
+
+async fn profile_avatar(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path((id, version)): Path<(i64, i64)>,
+) -> ApiResult<Response> {
+    require_user(&app, &headers).await?;
+    let bytes: Vec<u8> = sqlx::query_scalar("SELECT avatar_blob FROM users WHERE id=? AND avatar_updated_at=? AND disabled=0")
+        .bind(id).bind(version).fetch_optional(&app.store.0).await.map_err(StoreError::from)?
+        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "头像不存在。"))?;
+    Ok(([("Content-Type", "image/png"), ("Cache-Control", "private, max-age=86400, immutable"),
+          ("X-Content-Type-Options", "nosniff")], bytes).into_response())
+}
+
 async fn bind_riot(
     State(app): State<App>,
     headers: HeaderMap,
@@ -615,6 +715,16 @@ async fn join_room(
     snapshot(&app, Some(user)).await
 }
 
+async fn take_room_seat(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<JoinRequest>, JsonRejection>,
+) -> ApiResult<Json<Snapshot>> {
+    let user = require_user(&app, &headers).await?;
+    app.store.take_room_seat(user.id, &json_body(body)?.code).await?;
+    snapshot(&app, Some(user)).await
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct KickRequest {
@@ -646,6 +756,27 @@ async fn leave_room(
     snapshot(&app, Some(user)).await
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FarewellRequest {
+    room_code: String,
+    confirmed: bool,
+}
+
+async fn enable_farewell(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<FarewellRequest>, JsonRejection>,
+) -> ApiResult<Json<Snapshot>> {
+    let user = require_user(&app, &headers).await?;
+    let request = json_body(body)?;
+    if !request.confirmed {
+        return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "请先确认开启完美谢幕。"));
+    }
+    app.store.enable_farewell(user.id, &request.room_code).await?;
+    snapshot(&app, Some(user)).await
+}
+
 async fn start_draft(
     State(app): State<App>,
     headers: HeaderMap,
@@ -656,7 +787,12 @@ async fn start_draft(
     if request.simulation && !app.simulation_enabled {
         return Err(ApiError::new(StatusCode::FORBIDDEN, "当前网站未开放模拟选牌。"));
     }
-    app.store.start_draft(user.id, request).await?;
+    match app.store.start_draft(user.id, request).await {
+        Err(StoreError::Draft(DraftError::GameStarted)) => {
+            return Err(ApiError::new(StatusCode::CONFLICT, "对局已经开始，请在下一局开打前发牌。"));
+        }
+        result => result?,
+    }
     snapshot(&app, Some(user)).await
 }
 
@@ -956,6 +1092,7 @@ struct LibraryCard {
     #[serde(flatten)]
     card: crate::draft::Card,
     enabled: bool,
+    status: &'static str,
 }
 
 async fn cards(
@@ -964,8 +1101,8 @@ async fn cards(
     Query(query): Query<CardLibraryQuery>,
 ) -> ApiResult<Json<Vec<LibraryCard>>> {
     require_user(&app, &headers).await?;
-    let rows: Vec<(String, bool)> = sqlx::query_as(
-        "SELECT body,enabled FROM hex_catalog WHERE current=1 AND (enabled=1 OR ?) ORDER BY family",
+    let rows: Vec<(String, String, bool)> = sqlx::query_as(
+        "SELECT family,body,enabled FROM hex_catalog WHERE current=1 AND (enabled=1 OR ?) ORDER BY family",
     )
     .bind(query.include_disabled)
     .fetch_all(&app.store.0)
@@ -973,13 +1110,16 @@ async fn cards(
     .map_err(StoreError::from)?;
     let mut cards = rows
         .into_iter()
-        .map(|(body, enabled)| {
-            serde_json::from_str(&body)
-                .map(|card| LibraryCard { card, enabled })
+        .map(|(family, body, enabled)| {
+            serde_json::from_str(&body).map(|card| LibraryCard {
+                card,
+                enabled,
+                status: crate::draft::catalog_status(&family, Some(enabled)),
+            })
                 .map_err(|e| StoreError::Database(sqlx::Error::Decode(Box::new(e))))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    cards.push(LibraryCard { card: crate::draft::REBEL_HUNT.clone(), enabled: true });
+    cards.push(LibraryCard { card: crate::draft::REBEL_HUNT.clone(), enabled: true, status: "enabled" });
     Ok(Json(cards))
 }
 
@@ -1224,6 +1364,8 @@ fn admin_city_id(path: &str) -> ApiResult<&'static str> {
         "dorm-vs-solo" => Ok(crate::city::DORM_VS_SOLO_ID),
         "heartsteel" => Ok(crate::city::HEARTSTEEL_ID),
         "chaos" => Ok(crate::city::CHAOS_ID),
+        "quick-refine" => Ok(crate::city::QUICK_REFINE_ID),
+        "total-madness" => Ok(crate::city::TOTAL_MADNESS_ID),
         _ => Err(ApiError::new(StatusCode::NOT_FOUND, "找不到这个城邦。")),
     }
 }
@@ -1324,6 +1466,22 @@ async fn room_game(
         .await?
         .map(Json)
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "这个房间里没有这局战绩。"))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ClaimBallot { approved: bool }
+
+async fn claim_vote(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path((platform, game_id)): Path<(String, String)>,
+    body: Result<Json<ClaimBallot>, JsonRejection>,
+) -> ApiResult<Json<serde_json::Value>> {
+    let user = require_user(&app, &headers).await?;
+    let ballot = json_body(body)?;
+    app.store.claim_vote(user.id, &platform, &game_id, ballot.approved).await?;
+    Ok(Json(serde_json::json!({"ok":true})))
 }
 
 async fn review_room_game(

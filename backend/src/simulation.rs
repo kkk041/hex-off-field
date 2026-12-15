@@ -91,6 +91,8 @@ impl Store {
                 .filter(|body| {
                     serde_json::from_str::<Card>(body).is_ok_and(|c| {
                         !c.requires_target()
+                            && crate::round_effects::variant(Some(&c)) != Some("winStreak")
+                            && !c.rule.as_ref().is_some_and(crate::hex_rules::Rule::uses_damage_prediction)
                             && city.is_none_or(|city| city.allows_card(&c))
                             && c.unique_key().is_none_or(|key| !unique.contains(key))
                     })
@@ -109,6 +111,7 @@ impl Store {
                 card_id: card.id.clone(),
                 automatic: true,
                 target_user_id: None,
+                predicted_damage: None,
                 puuid_at_deal: None,
                 card_json: Some(body.to_string()),
             });

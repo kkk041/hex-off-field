@@ -1,3 +1,4 @@
+import { hexCategory } from './hex-categories.js'
 import { useId, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import HexEmblem from './HexEmblem.jsx'
@@ -26,6 +27,7 @@ export default function HexCardBadge({ card, automatic = false, iconOnly = false
     return () => { window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true) }
   }, [open, card?.id])
   if (!card) return <span className="hex-card-unselected">未选择海克斯</span>
+  const category = hexCategory(card)
   function hide() { setOpen(false); setPosition(null) }
   return <>
     <button type="button" ref={anchor} className={`hex-card-badge${iconOnly ? ' icon-only' : ''}`} aria-label={`${card.name}：查看海克斯效果`} aria-describedby={open ? id : undefined}
@@ -33,7 +35,7 @@ export default function HexCardBadge({ card, automatic = false, iconOnly = false
       <HexEmblem card={card} className="hex-badge-emblem" />{!iconOnly && <span>{card.name}</span>}{automatic && !iconOnly && <small>自动</small>}
     </button>
     {open && createPortal(<div ref={tooltip} id={id} role="tooltip" className="hex-card-tooltip" style={{ left: position?.left ?? 0, top: position?.top ?? 0, visibility: position ? 'visible' : 'hidden' }}>
-      <header><HexEmblem card={card} /><div><span>{card.category}{isUniqueCard(card) && ' · 全房唯一'} · 局外海克斯</span><strong>{card.name}</strong></div></header><p>{card.effect}</p>{card.detail && <p className="hex-tooltip-detail">{card.detail}</p>}
+      <header><HexEmblem card={card} /><div><span>{[category, isUniqueCard(card) && '全房唯一', '局外海克斯'].filter(Boolean).join(' · ')}</span><strong>{card.name}</strong></div></header><p>{card.effect}</p>{card.detail && <p className="hex-tooltip-detail">{card.detail}</p>}
       <HexCardAuthor card={card} />
     </div>, anchor.current?.closest('dialog[open]') ?? document.body)}
   </>

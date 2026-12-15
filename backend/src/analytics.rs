@@ -90,6 +90,15 @@ mod tests {
         assert_eq!(stats["cards"][0]["family"], original);
         assert_eq!(stats["cards"][0]["picks"], 2);
         assert_eq!(stats["cards"][0]["knownPicks"], 1);
+        assert_eq!(stats["cards"][0]["status"], "enabled");
+        sqlx::query("UPDATE hex_catalog SET enabled=0 WHERE family=? AND current=1")
+            .bind(original)
+            .execute(&store.0)
+            .await
+            .unwrap();
+        let stats = store.pick_analytics(&Filter::default()).await.unwrap();
+        assert_eq!(stats["cards"][0]["status"], "disabled");
+        assert_eq!(stats["cards"][0]["picks"], 2);
         assert_eq!(stats["cards"][0]["offered"], 1);
         assert_eq!(stats["cards"][0]["automatic"], 1);
         store.leave_room(user.id).await.unwrap();
@@ -170,6 +179,13 @@ mod tests {
         assert_eq!(stats["cards"][0]["offered"], 0);
         assert_eq!(stats["cards"][0]["knownPicks"], 0);
         assert_eq!(stats["cards"][0]["card"]["name"], "救赎者的怒火");
+        assert_eq!(stats["cards"][0]["status"], "retired");
+        let overview = store.admin_overview().await.unwrap();
+        let cards = overview["cards"].as_array().unwrap();
+        assert!(cards.iter().any(|card| card["family"] == "fun_001"
+            && card["status"] == "retired" && card["version"].is_null()));
+        assert!(cards.iter().any(|card| card["family"] == "v2_convert_08"
+            && card["status"] == "retired"));
         store.0.close().await;
         let store = Store::open(&path).await.unwrap();
         assert_eq!(
@@ -217,7 +233,7 @@ impl Store {
                 LEFT JOIN hex_catalog c ON c.id=o.value WHERE o.type='text'),
             offers AS (SELECT family,count(*) offered FROM exposures GROUP BY family),
             families AS (SELECT family FROM choices UNION SELECT family FROM offers)
-            SELECT json_object('family',f.family,'card',json(c.body),'picks',COALESCE(p.picks,0),
+            SELECT json_object('family',f.family,'card',json(c.body),'enabled',c.enabled,'picks',COALESCE(p.picks,0),
                 'automatic',COALESCE(p.automatic,0),'offered',COALESCE(o.offered,0),'knownPicks',COALESCE(p.known_picks,0))
             FROM families f LEFT JOIN choices p ON p.family=f.family LEFT JOIN offers o ON o.family=f.family
             LEFT JOIN hex_catalog c ON c.family=f.family AND c.current=1
@@ -249,15 +265,19 @@ impl Store {
             .map(decode)
             .collect::<Result<Vec<_>, _>>()?;
         for entry in &mut cards {
+            let enabled = entry.as_object_mut().and_then(|object| object.remove("enabled"));
+            let enabled = enabled.and_then(|value| value.as_i64()).map(|value| value == 1);
+            let family = entry["family"].as_str().unwrap_or_default();
+            let status = crate::draft::catalog_status(family, enabled);
             if entry["card"].is_null() {
-                if let Some(card) = crate::draft::LEGACY_CARDS
-                    .iter()
-                    .find(|c| Some(c.id.as_str()) == entry["family"].as_str())
-                {
+                if family == crate::draft::REBEL_HUNT_ID {
+                    entry["card"] = json!(&*crate::draft::REBEL_HUNT);
+                } else if let Some(card) = crate::draft::LEGACY_CARDS.iter().find(|c| c.id == family) {
                     entry["card"] = json!(card);
                     entry["historical"] = json!(true);
                 }
             }
+            entry["status"] = json!(status);
         }
         Ok(json!({"summary":decode(summary)?,"cards":cards,
             "trend":trend.into_iter().map(decode).collect::<Result<Vec<_>,_>>()?,"days":days}))

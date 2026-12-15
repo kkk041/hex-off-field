@@ -6,12 +6,7 @@
 
 ## 本地启动
 
-需要 Node.js 22.13 或更高版本、稳定版 Rust 工具链和 Python 3.9+。打开两个 PowerShell 终端。
-
-```powershell
-cd backend
-cargo run --locked
-```
+需要 Node.js 22.13 或更高版本、稳定版 Rust 工具链。采集器需要 Python 3.9+。在项目目录打开 PowerShell。
 
 ```powershell
 cd frontend
@@ -19,7 +14,9 @@ npm.cmd ci
 npm.cmd run dev
 ```
 
-打开 [本地网页](http://127.0.0.1:5173)。已有网站账号和房间会随 SQLite 迁移保留，曾通过 Account-V1 绑定的游戏身份会进入待校验状态。
+打开 [本地网页](http://127.0.0.1:5173)。保存前端样式会即时更新，保存脚本会自动重载页面。修改 Rust、牌库配置或迁移时，开发服务会自动编译，后端就绪后刷新浏览器。编译失败时会保留运行中的版本，并提示查看终端。
+
+默认由开发服务启动后端。如果已在单独运行后端，可设置 `ROOM_WEB_API_TARGET` 指向它。首次使用 `npm.cmd ci` 安装依赖，日常启动用 `npm.cmd run dev`。已有网站账号和房间会随 SQLite 迁移保留，曾通过 Account-V1 绑定的游戏身份会进入待校验状态。
 
 ### Windows 桌面版
 
@@ -36,6 +33,15 @@ npm.cmd run dev
 在玩 LOL 的电脑双击 `room-collector/后台启动采集器.cmd`。用同一台电脑打开HexOffField的房间，登录国服 LOL 后，网页会自动连接本机采集器。队友可在房间填写 Riot ID，由采集器通过 LCU 校验。
 
 本地开发时，请使用 `http://127.0.0.1:5173`。部署到 HTTPS 域名后，可用 `python room-collector/collector.py watch --server https://你的站点` 指定允许连接的网站。
+公网用户在「个人设置 → 下载采集器」下载 Windows x64 的独立 `.cmd`。准备当房主的人在同一台电脑登录网站和国服 LOL，双击运行后打开自己的房间。网页未自动连上时，在设置生成配对码，到采集器窗口按 P 输入。游戏结束前保持采集器窗口开启。
+
+发布下载文件时，使用官方 Python 3.14.11 Windows x64 embeddable ZIP 生成采集器。前端构建后将下载文件放到前端静态目录的 `downloads/` 下。公网域名变化时，用新的域名重新生成。
+
+```powershell
+python room-collector/build_download.py --origin https://你的站点 --python-zip path/to/python-3.14.11-embed-amd64.zip --output frontend/dist/downloads
+```
+
+本地开发可将上面命令的 `--origin` 改为 `http://127.0.0.1:5173`，`--output` 改为 `frontend/data/downloads`。启动开发服务器后，可在个人中心下载这个本地专用版本。
 
 采集器约每隔 5 秒检查客户端并把状态发给 Axum。房间页面沿用 2 秒轮询。采集器离线、LOL 未登录或登录账号不匹配时才提示房主。30 秒没收到状态更新会判为离线。
 
@@ -73,7 +79,7 @@ npm.cmd run dev
 
 2026-12-06 更新：当前启用默认牌库59张（已下架「目标打卡」）。低额固定增伤与10%增伤牌各上调1～3个百分点，转换系数各上调5～10个百分点，增幅只在本次调整时抽取一次并写入新卡面。新增全房唯一的「我是弱者」，结算固定加8000伤害；离开房间入口移至页面顶部。完整数值见[本次调整表](docs/balance-2026-12-06.md)，此更新优先于下文较早的版本说明。
 
-房主在房间点击「开始选牌」。每位在场成员会从当前启用的牌库中收到三张，每个牌位可以分别刷新一次。选中一张后即锁定。一分钟结束时，Axum 从每个未选成员当时的三张牌里随机补选，并将结果保存到 SQLite。中途加入的成员从下一轮开始参与。
+房主在房间点击「开始选牌」。每位在场成员会收到三张增伤牌和一张趣味牌。三个增伤牌位各可刷新一次，趣味牌位固定。每人选一张。一分钟结束时，系统从无需指定目标的当前候选中随机补选，并将结果保存到 SQLite。中途加入的成员从下一轮开始参与。
 
 浏览器通过 `/api/state` 同步当前牌面和锁定人数。手动操作使用 `/api/rooms/draft/start`、`/api/rooms/draft/refresh` 和 `/api/rooms/draft/pick`。房主在本轮所有人锁定后可以开始下一轮。
 

@@ -1,0 +1,12 @@
+.claim-vote { background: #1a2236; border: 1px solid #66578c; border-radius: 14px; padding: 16px; margin: 12px 0; }
+.claim-vote-heading, .claim-vote-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.claim-vote-heading { justify-content: space-between; }
+.claim-vote-heading h3, .claim-vote-heading p { margin: 0; }
+.claim-vote-heading p, .claim-vote dt { color: #c6bdd9; }
+.claim-vote-heading strong { color: #e7d3ff; }
+.claim-vote dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; margin: 12px 0 0; }
+.claim-vote dl div { background: #222a43; border-radius: 8px; padding: 8px 10px; }
+.claim-vote dt { font-size: .82rem; }
+.claim-vote dd { margin: 2px 0 0; overflow-wrap: anywhere; }
+.claim-vote-actions { margin-top: 12px; }
+.claim-vote-actions svg { width: 16px; }

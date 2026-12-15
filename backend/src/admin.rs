@@ -1,6 +1,6 @@
 use crate::{
     city::{self, CitySettings},
-    draft::Card,
+    draft::{Card, LEGACY_CARDS, catalog_status},
     store::{Store, now},
 };
 use serde::Deserialize;
@@ -99,13 +99,16 @@ impl Store {
 
     pub(crate) async fn enable_admin_card(&self, actor: i64, id: &str) -> Result<bool, sqlx::Error> {
         let mut tx = self.room_write().await?;
-        let enabled: Option<bool> = sqlx::query_scalar(
-            "SELECT enabled FROM hex_catalog WHERE id=? AND current=1",
+        let current: Option<(String, bool)> = sqlx::query_as(
+            "SELECT family,enabled FROM hex_catalog WHERE id=? AND current=1",
         )
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?;
-        let Some(enabled) = enabled else { return Ok(false) };
+        let Some((family, enabled)) = current else { return Ok(false) };
+        if catalog_status(&family, Some(enabled)) == "retired" {
+            return Ok(false);
+        }
         if !enabled {
             sqlx::query("UPDATE hex_catalog SET enabled=1 WHERE id=? AND current=1")
                 .bind(id)
@@ -198,11 +201,26 @@ impl Store {
         let options: Vec<_> = crate::draft::CARDS
             .iter()
             .chain(crate::draft::BALANCE_REVISIONS.iter().map(|r| &r.card))
-            .map(|c| json!({"rule":c.rule,"label":c.effect}))
+            .map(|c| {
+                let category = &c.category;
+                json!({"rule":c.rule,"label":c.effect,"category":category})
+            })
             .collect();
-        Ok(
-            json!({"counts":decode(counts)?,"cards":cards.into_iter().map(decode).collect::<Result<Vec<_>,_>>()?,"audit":logs.into_iter().map(decode).collect::<Result<Vec<_>,_>>()?,"ruleOptions":options}),
-        )
+        let mut cards = cards.into_iter().map(decode).collect::<Result<Vec<_>, _>>()?;
+        for entry in &mut cards {
+            let family = entry["family"].as_str().unwrap_or_default();
+            entry["status"] = json!(catalog_status(family, entry["enabled"].as_bool()));
+        }
+        for card in LEGACY_CARDS.iter() {
+            if !cards.iter().any(|entry| entry["family"].as_str() == Some(&card.id)) {
+                cards.push(json!({
+                    "id": card.id, "family": card.id, "enabled": false,
+                    "status": "retired", "card": card,
+                }));
+            }
+        }
+        Ok(json!({"counts":decode(counts)?,"cards":cards,
+            "audit":logs.into_iter().map(decode).collect::<Result<Vec<_>,_>>()?,"ruleOptions":options}))
     }
     pub(crate) async fn admin_users(&self, page: &Page) -> Result<Value, sqlx::Error> {
         let pattern = page.pattern();
@@ -259,9 +277,10 @@ impl Store {
         let mut connection = self.0.acquire().await?;
         for hand in &mut hands {
             let mut options = Vec::new();
-            let refreshed = hand["refreshed"].as_u64().unwrap_or(0);
-            for slot in 0..3 {
-                let index = slot + if refreshed & (1 << slot) != 0 { 3 } else { 0 };
+            let refreshed = hand["refreshed"].as_i64().unwrap_or(0);
+            let card_count = hand["cards"].as_array().map_or(0, Vec::len);
+            for slot in crate::draft::visible_slots(card_count) {
+                let index = crate::draft::card_index(slot, refreshed);
                 if let Some(id) = hand["cards"].get(index).and_then(Value::as_str) {
                     options.push(crate::draft::saved_card(&mut connection, id).await?);
                 }
@@ -308,25 +327,28 @@ impl Store {
             }
             _ => {}
         }
+        card.halve_on_high_death_share = card.rule.as_ref()
+            .is_some_and(crate::hex_rules::Rule::converts_taken_damage);
         if !crate::hex_rules::normalize_card(&mut card) {
             return Ok(Err(
-                "名称、分类或规则超出允许范围；转化系数≤40%（英雄伤害来源≤20%），直接加成≤15%。",
+                "名称、分类或规则超出允许范围。数值上限因转换来源和触发条件而异。",
             ));
         }
         let mut tx = self.room_write().await?;
         let (family, version) = if let Some(id) = &edit.id {
             let existing =
-                sqlx::query("SELECT family,version FROM hex_catalog WHERE id=? AND current=1")
+                sqlx::query("SELECT family,version,enabled FROM hex_catalog WHERE id=? AND current=1")
                     .bind(id)
                     .fetch_optional(&mut *tx)
                     .await?;
             let Some(existing) = existing else {
                 return Ok(Err("卡牌版本已变更，请刷新后重试。"));
             };
-            (
-                existing.get::<String, _>("family"),
-                existing.get::<i64, _>("version") + 1,
-            )
+            let family: String = existing.get("family");
+            if catalog_status(&family, Some(existing.get("enabled"))) == "retired" {
+                return Ok(Err("这张海克斯已弃用，仅保留历史记录。"));
+            }
+            (family, existing.get::<i64, _>("version") + 1)
         } else {
             (
                 format!("custom_{}", hex::encode(rand::random::<[u8; 8]>())),
@@ -334,7 +356,7 @@ impl Store {
             )
         };
         let active: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM hex_catalog WHERE current=1 AND enabled=1 AND family<>? AND COALESCE(json_extract(body,'$.rule.kind'),'')<>'postGame' AND COALESCE(json_extract(body,'$.rule.variant'),'') NOT IN ('underdog', 'previousHalf', 'noItemsEight')",
+            "SELECT count(*) FROM hex_catalog WHERE current=1 AND enabled=1 AND family<>? AND COALESCE(json_extract(body,'$.rule.kind'),'')<>'postGame' AND COALESCE(json_extract(body,'$.rule.variant'),'') NOT IN ('underdog', 'previousHalf', 'noItemsEight', 'noItemsSix', 'winStreak', 'bloodSwap')",
         )
         .bind(&family)
         .fetch_one(&mut *tx)

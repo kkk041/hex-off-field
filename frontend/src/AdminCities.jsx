@@ -55,7 +55,7 @@ function CityCard({ city, revision, onSaved }) {
   return <>
     {loading && <p className="admin-feedback" role="status">正在读取城邦设置…</p>}
     {error && <AdminError error={error} retry={retry} />}
-    {data && <article className={`admin-card${data.enabled ? '' : ' admin-card-off'}`} data-category="转化">
+    {data && <article className={`admin-card admin-city-card${data.enabled ? '' : ' admin-card-off'}`}>
       <div className="admin-card-meta"><span>{city.scope}</span><span>{data.enabled ? '已启用' : '已停用'}</span></div>
       <h2 className="admin-city-title"><Castle aria-hidden="true" />{city.name}</h2>
       <p><strong>{data.probability}%</strong> 触发概率</p>
@@ -68,5 +68,11 @@ function CityCard({ city, revision, onSaved }) {
 }
 
 export default function AdminCities({ revision, onSaved }) {
-  return <div className="admin-card-grid">{Object.values(cityEvents).map(city => <CityCard key={city.route} city={city} revision={revision} onSaved={onSaved} />)}</div>
+  return <div className="admin-card-grid">{Object.values(cityEvents).map(city => city.manual
+    ? <article key={city.route} className="admin-card admin-city-card">
+      <div className="admin-card-meta"><span>{city.scope}</span></div>
+      <h2 className="admin-city-title"><Castle aria-hidden="true" />{city.name}</h2>
+      <p>{city.effect}</p><small>{city.detail}</small>
+    </article>
+    : <CityCard key={city.route} city={city} revision={revision} onSaved={onSaved} />)}</div>
 }

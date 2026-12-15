@@ -1,4 +1,4 @@
-.client-match-chart { padding: 18px 20px; border: 1px solid #5c5037; border-radius: 9px; background: radial-gradient(ellipse at 90% 15%, #112d37a0, transparent 70%), #07131c; color: #e7e9e6; }
+.client-match-chart { padding: 18px 20px; border: 1px solid #5c5037; border-radius: 9px; background: radial-gradient(ellipse at 90% 15%, #112d3780, transparent 70%), var(--site-inset); color: #e7e9e6; }
 .client-match-chart[hidden] { display: none; }
 .client-chart-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 15px; border-bottom: 1px solid #3d4037; }
 .client-chart-heading h2 { font-size: 23px; color: #f2e7c9; }
@@ -35,7 +35,8 @@
 .client-chart-champion > .history-icon { width: 45px; height: 45px; border-radius: 50%; }
 .client-chart-hex { position:absolute; left:-53px; top:calc(50% + 25px); z-index:3; }
 .client-chart-hex .hex-emblem.hex-sigil.hex-badge-emblem { width:27px; height:27px; }
-.client-chart-champion.self { border-color: #e3ba4d; box-shadow: 0 0 0 2px #c6a34b25; }
+.client-chart-champion.self { border-color: var(--match-self-accent); }
+.client-chart-champion > .match-self-tag { position: absolute; top: -5px; left: -7px; min-height: 19px; }
 .client-chart-lowest-mark { position: absolute; right: -10px; bottom: -5px; padding: 2px 4px; border: 1px solid #c36c72; border-radius: 4px; background: #732d3b; color: #ffebe2; font-size: 9px; font-weight: 800; }
 .client-chart-row.lowest { background: #9b34402e; outline:1px solid #a74f5b; border-radius:5px; }
 .client-chart-bars { display: grid; gap: 4px; width: 100%; padding-block: 10px; }

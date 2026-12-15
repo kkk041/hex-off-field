@@ -1,7 +1,7 @@
 [
   {
     "id": "v2_convert_01",
-    "category": "转化",
+    "category": "增伤",
     "name": "物理余震",
     "effect": "对英雄物理伤害的10%计入结算伤害。",
     "detail": "加分不超过原始伤害的10%且不超过3500；缺少数据不生效。",
@@ -15,7 +15,7 @@
   },
   {
     "id": "v2_convert_02",
-    "category": "转化",
+    "category": "增伤",
     "name": "暖流回响",
     "effect": "总治疗量的25%计入结算伤害。",
     "detail": "加分不超过原始伤害的20%且不超过5000；缺少数据不生效。",
@@ -29,7 +29,7 @@
   },
   {
     "id": "v2_convert_03",
-    "category": "转化",
+    "category": "增伤",
     "name": "魔法尾音",
     "effect": "对英雄魔法伤害的10%计入结算伤害。",
     "detail": "加分不超过原始伤害的10%且不超过3500；缺少数据不生效。",
@@ -43,7 +43,7 @@
   },
   {
     "id": "v2_convert_04",
-    "category": "转化",
+    "category": "增伤",
     "name": "前排工牌",
     "effect": "承受伤害的12%计入结算伤害。",
     "detail": "加分不超过原始伤害的20%且不超过6000；缺少数据不生效。",
@@ -57,7 +57,7 @@
   },
   {
     "id": "v2_convert_05",
-    "category": "转化",
+    "category": "增伤",
     "name": "钢铁回声",
     "effect": "自我缓和伤害的12%计入结算伤害。",
     "detail": "加分不超过原始伤害的20%且不超过6000；缺少数据不生效。",
@@ -71,7 +71,7 @@
   },
   {
     "id": "v2_convert_06",
-    "category": "转化",
+    "category": "增伤",
     "name": "铁布衫",
     "effect": "承受物理伤害的15%计入结算伤害。",
     "detail": "加分不超过原始伤害的18%且不超过5000；缺少数据不生效。",
@@ -85,7 +85,7 @@
   },
   {
     "id": "v2_convert_07",
-    "category": "转化",
+    "category": "增伤",
     "name": "魔法绝缘",
     "effect": "承受魔法伤害的15%计入结算伤害。",
     "detail": "加分不超过原始伤害的18%且不超过5000；缺少数据不生效。",
@@ -99,7 +99,7 @@
   },
   {
     "id": "v2_convert_08",
-    "category": "转化",
+    "category": "增伤",
     "name": "目标打卡",
     "effect": "对目标伤害的20%计入结算伤害。",
     "detail": "加分不超过原始伤害的12%且不超过3500；缺少数据不生效。",
@@ -113,7 +113,7 @@
   },
   {
     "id": "v2_convert_09",
-    "category": "转化",
+    "category": "增伤",
     "name": "拆迁补贴",
     "effect": "对防御塔伤害的30%计入结算伤害。",
     "detail": "加分不超过原始伤害的15%且不超过4000；缺少数据不生效。",
@@ -127,7 +127,7 @@
   },
   {
     "id": "v2_convert_10",
-    "category": "转化",
+    "category": "增伤",
     "name": "零钱罐",
     "effect": "获得金币的20%计入结算伤害。",
     "detail": "加分不超过原始伤害的12%且不超过3500；缺少数据不生效。",
@@ -141,7 +141,7 @@
   },
   {
     "id": "v2_tactic_01",
-    "category": "战术",
+    "category": "增伤",
     "name": "稳定发挥",
     "effect": "本局结算，伤害加6%。",
     "detail": "仅增加自己的结算伤害。",
@@ -153,7 +153,7 @@
   },
   {
     "id": "v2_tactic_02",
-    "category": "战术",
+    "category": "增伤",
     "name": "助攻便当",
     "effect": "助攻≥12，伤害加10%。",
     "detail": "仅增加自己的结算伤害。",
@@ -165,7 +165,7 @@
   },
   {
     "id": "v2_tactic_03",
-    "category": "战术",
+    "category": "增伤",
     "name": "到场证明",
     "effect": "参团率≥60%，伤害加12%。",
     "detail": "仅增加自己的结算伤害。",
@@ -177,7 +177,7 @@
   },
   {
     "id": "v2_tactic_04",
-    "category": "战术",
+    "category": "增伤",
     "name": "热闹参与者",
     "effect": "击杀＋助攻≥20，伤害加10%。",
     "detail": "仅增加自己的结算伤害。",
@@ -189,7 +189,7 @@
   },
   {
     "id": "v2_tactic_05",
-    "category": "战术",
+    "category": "增伤",
     "name": "幕后搭档",
     "effect": "助攻≥击杀，且击杀＋助攻≥10，伤害加8%。",
     "detail": "仅增加自己的结算伤害。",
@@ -201,7 +201,7 @@
   },
   {
     "id": "v2_tactic_06",
-    "category": "战术",
+    "category": "增伤",
     "name": "控场时刻",
     "effect": "控制敌人时间≥30秒，伤害加12%。",
     "detail": "仅增加自己的结算伤害。",
@@ -213,7 +213,7 @@
   },
   {
     "id": "v2_tactic_07",
-    "category": "战术",
+    "category": "增伤",
     "name": "装备到位",
     "effect": "已花金币≥获得金币的85%，伤害加8%。",
     "detail": "仅增加自己的结算伤害。",
@@ -225,7 +225,7 @@
   },
   {
     "id": "v2_tactic_08",
-    "category": "战术",
+    "category": "增伤",
     "name": "凯旋小礼",
     "effect": "赢下本局，伤害加12%。",
     "detail": "仅增加自己的结算伤害。",
@@ -237,7 +237,7 @@
   },
   {
     "id": "v2_tactic_09",
-    "category": "战术",
+    "category": "增伤",
     "name": "推塔合伙人",
     "effect": "参与推塔≥1次，伤害加10%。",
     "detail": "仅增加自己的结算伤害。",
@@ -249,7 +249,7 @@
   },
   {
     "id": "v2_tactic_10",
-    "category": "战术",
+    "category": "增伤",
     "name": "扛住了",
     "effect": "承受伤害≥原始伤害，伤害加8%。",
     "detail": "仅增加自己的结算伤害。",
@@ -261,7 +261,7 @@
   },
   {
     "id": "v2_tactic_11",
-    "category": "战术",
+    "category": "增伤",
     "name": "减压阀",
     "effect": "缓和伤害≥承受伤害的60%（承伤需大于0），伤害加10%。",
     "detail": "仅增加自己的结算伤害。",
@@ -273,7 +273,7 @@
   },
   {
     "id": "v2_tactic_12",
-    "category": "战术",
+    "category": "增伤",
     "name": "后援到场",
     "effect": "总治疗量≥原始伤害的30%，伤害加10%。",
     "detail": "仅增加自己的结算伤害。",
@@ -285,7 +285,7 @@
   },
   {
     "id": "v2_tactic_13",
-    "category": "战术",
+    "category": "增伤",
     "name": "三色拼盘",
     "effect": "物理、魔法、真实伤害各占原始伤害≥10%，伤害加12%。",
     "detail": "仅增加自己的结算伤害。",
@@ -297,7 +297,7 @@
   },
   {
     "id": "v2_tactic_14",
-    "category": "战术",
+    "category": "增伤",
     "name": "专注一招",
     "effect": "某一种对英雄伤害占比≥70%，伤害加8%。",
     "detail": "仅增加自己的结算伤害。",
@@ -309,7 +309,7 @@
   },
   {
     "id": "v2_tactic_15",
-    "category": "战术",
+    "category": "增伤",
     "name": "站稳再打",
     "effect": "最长存活≥180秒，且参团率≥40%，伤害加8%。",
     "detail": "仅增加自己的结算伤害。",
@@ -321,7 +321,7 @@
   },
   {
     "id": "v2_tactic_16",
-    "category": "战术",
+    "category": "增伤",
     "name": "双响礼花",
     "effect": "本局取得过双杀，伤害加10%。",
     "detail": "仅增加自己的结算伤害。",
@@ -333,7 +333,7 @@
   },
   {
     "id": "v2_tactic_17",
-    "category": "战术",
+    "category": "增伤",
     "name": "连贯节奏",
     "effect": "最高连续击杀≥3，伤害加10%。",
     "detail": "仅增加自己的结算伤害。",
@@ -345,7 +345,7 @@
   },
   {
     "id": "v2_tactic_18",
-    "category": "战术",
+    "category": "增伤",
     "name": "熟练上岗",
     "effect": "结束时等级≥16，伤害加8%。",
     "detail": "仅增加自己的结算伤害。",
@@ -357,7 +357,7 @@
   },
   {
     "id": "v2_tactic_19",
-    "category": "战术",
+    "category": "增伤",
     "name": "持续输出",
     "effect": "每分钟对英雄伤害≥1000，伤害加12%。",
     "detail": "仅增加自己的结算伤害。",
@@ -369,7 +369,7 @@
   },
   {
     "id": "v2_tactic_20",
-    "category": "战术",
+    "category": "增伤",
     "name": "返场及时",
     "effect": "死亡次数≤本方平均，且参团率≥40%，伤害加12%。",
     "detail": "仅增加自己的结算伤害。",
@@ -381,7 +381,7 @@
   },
   {
     "id": "v2_team_01",
-    "category": "协作",
+    "category": "增伤",
     "name": "势均力敌",
     "effect": "双方全队总伤害较低一方达到较高一方的90%，伤害加10%。",
     "detail": "仅增加自己的结算伤害。",
@@ -393,7 +393,7 @@
   },
   {
     "id": "v2_team_02",
-    "category": "协作",
+    "category": "增伤",
     "name": "一起上桌",
     "effect": "全队总助攻≥总击杀的1.5倍（击杀需大于0），伤害加10%。",
     "detail": "仅增加自己的结算伤害。",
@@ -405,7 +405,7 @@
   },
   {
     "id": "v2_team_03",
-    "category": "协作",
+    "category": "增伤",
     "name": "均衡拼图",
     "effect": "个人占全队原始伤害15%～25%，伤害加12%。",
     "detail": "仅增加自己的结算伤害。",
@@ -417,7 +417,7 @@
   },
   {
     "id": "v2_team_04",
-    "category": "协作",
+    "category": "增伤",
     "name": "接力输出",
     "effect": "本方至少3人各占全队原始伤害≥15%，伤害加8%。",
     "detail": "仅增加自己的结算伤害。",
@@ -429,7 +429,7 @@
   },
   {
     "id": "v2_team_05",
-    "category": "协作",
+    "category": "增伤",
     "name": "助攻领班",
     "effect": "助攻为本方最高且≥8（并列均触发），伤害加12%。",
     "detail": "仅增加自己的结算伤害。",
@@ -441,7 +441,7 @@
   },
   {
     "id": "v2_team_06",
-    "category": "协作",
+    "category": "增伤",
     "name": "控场搭档",
     "effect": "控制时间为本方前二且≥15秒（并列均触发），伤害加10%。",
     "detail": "仅增加自己的结算伤害。",
@@ -453,7 +453,7 @@
   },
   {
     "id": "v2_team_07",
-    "category": "协作",
+    "category": "增伤",
     "name": "后排补位",
     "effect": "原始伤害为本方后两名，且参团率≥40%（并列均触发），伤害加15%。",
     "detail": "仅增加自己的结算伤害。",
@@ -465,7 +465,7 @@
   },
   {
     "id": "v2_team_08",
-    "category": "协作",
+    "category": "增伤",
     "name": "节奏跟上",
     "effect": "参团率≥本方平均，且≥40%，伤害加10%。",
     "detail": "仅增加自己的结算伤害。",
@@ -477,7 +477,7 @@
   },
   {
     "id": "v2_team_09",
-    "category": "协作",
+    "category": "增伤",
     "name": "守望相助",
     "effect": "总治疗量为本方最高且≥3000（并列均触发），伤害加10%。",
     "detail": "仅增加自己的结算伤害。",
@@ -489,7 +489,7 @@
   },
   {
     "id": "v2_team_10",
-    "category": "协作",
+    "category": "增伤",
     "name": "同频出击",
     "effect": "至少2位同队房间成员，且他们各自参团率均≥50%，伤害加10%。",
     "detail": "仅增加自己的结算伤害。",
@@ -501,7 +501,7 @@
   },
   {
     "id": "v2_fun_01",
-    "category": "趣味",
+    "category": "增伤",
     "name": "抛个硬币",
     "effect": "抛硬币：一半概率加12%，一半不加分。",
     "detail": "随机结果在结算时固定，重复查看不会重抽。",
@@ -512,7 +512,7 @@
   },
   {
     "id": "v2_fun_02",
-    "category": "趣味",
+    "category": "增伤",
     "name": "小小骰子",
     "effect": "掷1～6点，每点增加2%伤害。",
     "detail": "随机结果在结算时固定，重复查看不会重抽。",
@@ -523,7 +523,7 @@
   },
   {
     "id": "v2_fun_03",
-    "category": "趣味",
+    "category": "增伤",
     "name": "幸运尾号",
     "effect": "伤害末位是0、6、8时加12%，其余加4%。",
     "detail": "随机结果在结算时固定，重复查看不会重抽。",
@@ -534,7 +534,7 @@
   },
   {
     "id": "v2_fun_04",
-    "category": "趣味",
+    "category": "增伤",
     "name": "数字彩蛋",
     "effect": "击杀＋助攻的个位是7时加15%，其余加5%。",
     "detail": "随机结果在结算时固定，重复查看不会重抽。",
@@ -545,7 +545,7 @@
   },
   {
     "id": "v2_fun_05",
-    "category": "趣味",
+    "category": "增伤",
     "name": "双数派对",
     "effect": "助攻是双数加10%，单数加5%。",
     "detail": "随机结果在结算时固定，重复查看不会重抽。",
@@ -556,7 +556,7 @@
   },
   {
     "id": "v2_fun_06",
-    "category": "趣味",
+    "category": "增伤",
     "name": "今日锦鲤",
     "effect": "从同队房间成员抽1位；抽中自己加12%，否则加3%。",
     "detail": "只有自己1人时固定加6%；同牌各自开奖，不叠加。",
@@ -567,7 +567,7 @@
   },
   {
     "id": "v2_fun_07",
-    "category": "趣味",
+    "category": "增伤",
     "name": "口袋盲盒",
     "effect": "等概率开出：总治疗×20%、缓和伤害×8%、伤害加6%。",
     "detail": "转化最多增加原始伤害的10%且不超过3000；开出的数据缺失则不加分。",
@@ -578,7 +578,7 @@
   },
   {
     "id": "v2_fun_08",
-    "category": "趣味",
+    "category": "增伤",
     "name": "凑个整吧",
     "effect": "伤害补到下一个整千，最多增加原始伤害的8%。",
     "detail": "已经整千则不加分；按向下取整后的上限补齐。",
@@ -589,7 +589,7 @@
   },
   {
     "id": "v2_fun_09",
-    "category": "趣味",
+    "category": "增伤",
     "name": "同桌暗号",
     "effect": "与随机1位同队房间成员伤害末位相同加12%，否则加6%。",
     "detail": "只有自己1人时固定加6%；不改变对方伤害。",
@@ -600,7 +600,7 @@
   },
   {
     "id": "v2_fun_10",
-    "category": "趣味",
+    "category": "增伤",
     "name": "开场签文",
     "effect": "随机抽到小吉、中吉、大吉，分别加3%、6%、9%。",
     "detail": "随机结果在结算时固定，重复查看不会重抽。",
@@ -611,7 +611,7 @@
   },
   {
     "id": "v3_team_mercy",
-    "category": "协作",
+    "category": "趣味",
     "name": "强者的余温",
     "effect": "若原伤不垫底，拿出自身8%伤害赠予最低者。",
     "detail": "仅同队房间成员；并列最低平分。每人最多送4000，受赠与个人增伤共用其原伤15%额度且受赠≤4000；只扣实际赠出值。",
@@ -622,7 +622,7 @@
   },
   {
     "id": "v3_team_pressure",
-    "category": "协作",
+    "category": "趣味",
     "name": "榜首威压",
     "effect": "原伤独占榜首时，第3、4名各扣10%伤害。",
     "detail": "至少4位同队房间成员；第3、4名有并列则不触发。每人最多扣4000；同牌不叠加，不重新排位。",
@@ -644,7 +644,7 @@
   },
   {
     "id": "v4_tactic_commander_banner",
-    "category": "战术",
+    "category": "增伤",
     "name": "斩帅夺旗",
     "effect": "斩帅或夺旗完成一项加6%，两项全成加15%。",
     "detail": "斩帅需击杀敌方伤害王至少2次且本方独占最多；夺旗按客户端水晶击杀归属判定，不区分攻击方式。数据不足不判成功。",
@@ -655,7 +655,7 @@
   },
   {
     "id": "v5_team_duel",
-    "category": "协作",
+    "category": "趣味",
     "name": "擂台邀约",
     "effect": "开局指定一人比伤害，败者额外受罚；若败者垫底，可参与赛后奖励。",
     "detail": "全房唯一。比较同队房间成员的最终结算伤害，平局不加罚；对手锁定后不能更换，对手未参赛则不生效。额外惩罚内容按房间约定，基础惩罚照常承担；不改伤害。超时不会自动选择此牌。",
@@ -677,7 +677,7 @@
   },
   {
     "id": "v6_tactic_war_god",
-    "category": "战术",
+    "category": "增伤",
     "name": "战神",
     "effect": "每次击杀增加原始伤害的1%，无加成上限。",
     "detail": "只计算击杀，不含助攻；加分向下取整。",
@@ -688,7 +688,7 @@
   },
   {
     "id": "v6_team_self_destruct",
-    "category": "协作",
+    "category": "趣味",
     "name": "自爆",
     "effect": "随机选一位同队好友，你们各自减少5%～10%的伤害。",
     "detail": "双方独立抽取整数比例，按原伤扣除；同队房间成员不足2人不生效，随机结果随本局固定。",
@@ -699,7 +699,7 @@
   },
   {
     "id": "v6_team_dive_bomb",
-    "category": "协作",
+    "category": "趣味",
     "name": "俯冲轰炸",
     "effect": "自己减少10%伤害，其余同队好友各减少5%～10%。",
     "detail": "每人独立抽取整数比例，按原伤扣除；随机结果随本局固定。",
@@ -710,7 +710,7 @@
   },
   {
     "id": "v9_fun_underdog",
-    "category": "趣味",
+    "category": "增伤",
     "name": "我是弱者",
     "effect": "",
     "detail": "",
@@ -743,7 +743,7 @@
   },
   {
     "id": "v12_team_twin",
-    "category": "协作",
+    "category": "趣味",
     "name": "双生花",
     "effect": "",
     "detail": "",
@@ -754,7 +754,7 @@
   },
   {
     "id": "v12_team_theft",
-    "category": "协作",
+    "category": "趣味",
     "name": "梁上君子",
     "effect": "",
     "detail": "",
@@ -765,7 +765,7 @@
   },
   {
     "id": "v13_convert_remaining_gold",
-    "category": "转化",
+    "category": "增伤",
     "name": "富得流油",
     "effect": "",
     "detail": "",
@@ -777,7 +777,7 @@
   },
   {
     "id": "v14_tactic_five_items",
-    "category": "战术",
+    "category": "增伤",
     "name": "让你一件装备",
     "effect": "",
     "detail": "",
@@ -788,7 +788,7 @@
   },
   {
     "id": "v14_tactic_no_items_eight",
-    "category": "战术",
+    "category": "增伤",
     "name": "开摆",
     "effect": "",
     "detail": "",
@@ -799,7 +799,7 @@
   },
   {
     "id": "v15_female_kills",
-    "category": "战术",
+    "category": "增伤",
     "name": "那女孩靠得太近了",
     "effect": "",
     "detail": "",
@@ -810,7 +810,7 @@
   },
   {
     "id": "v15_change_digit",
-    "category": "战术",
+    "category": "趣味",
     "name": "变数",
     "effect": "",
     "detail": "",
@@ -821,7 +821,7 @@
   },
   {
     "id": "v15_average",
-    "category": "战术",
+    "category": "趣味",
     "name": "绝对保底",
     "effect": "",
     "detail": "",
@@ -832,7 +832,7 @@
   },
   {
     "id": "v15_slow_cook",
-    "category": "战术",
+    "category": "增伤",
     "name": "慢炖",
     "effect": "",
     "detail": "",
@@ -843,7 +843,7 @@
   },
   {
     "id": "v15_quick_draw",
-    "category": "战术",
+    "category": "趣味",
     "name": "快枪手",
     "effect": "",
     "detail": "",
@@ -854,7 +854,7 @@
   },
   {
     "id": "v15_scars",
-    "category": "战术",
+    "category": "增伤",
     "name": "肉身成圣",
     "effect": "",
     "detail": "",
@@ -865,7 +865,7 @@
   },
   {
     "id": "v15_television",
-    "category": "协作",
+    "category": "趣味",
     "name": "老师，我送的是电视机",
     "effect": "",
     "detail": "",
@@ -876,7 +876,7 @@
   },
   {
     "id": "v15_hatred",
-    "category": "协作",
+    "category": "趣味",
     "name": "滔天恨意",
     "effect": "",
     "detail": "",
@@ -898,7 +898,7 @@
   },
   {
     "id": "v15_slap",
-    "category": "战术",
+    "category": "增伤",
     "name": "扇巴掌",
     "effect": "",
     "detail": "",
@@ -908,14 +908,163 @@
     }
   },
   {
+    "id": "blood_swap",
+    "category": "趣味",
+    "name": "血浓于水",
+    "effect": "",
+    "detail": "",
+    "rule": {
+      "kind": "interaction",
+      "variant": "bloodSwap"
+    }
+  },
+  {
     "id": "imperial_brand",
-    "category": "协作",
+    "category": "趣味",
     "name": "为朕而死，岂不应当？",
     "effect": "",
     "detail": "",
     "rule": {
       "kind": "postGame",
       "variant": "imperialBrand"
+    }
+  },
+  {
+    "id": "claim_credit",
+    "category": "趣味",
+    "name": "邀功小子",
+    "effect": "",
+    "detail": "",
+    "rule": {
+      "kind": "postGame",
+      "variant": "claimCredit"
+    }
+  },
+  {
+    "id": "damage_prediction",
+    "category": "趣味",
+    "name": "土块",
+    "effect": "",
+    "rule": { "kind": "postGame", "variant": "damagePrediction" }
+  },
+  {
+    "id": "damage_loan",
+    "category": "趣味",
+    "name": "高利贷",
+    "effect": "",
+    "detail": "",
+    "rule": {
+      "kind": "milestone",
+      "variant": "damageLoan"
+    }
+  },
+  {
+    "id": "loss_streak",
+    "category": "增伤",
+    "name": "连输保底",
+    "effect": "",
+    "detail": "",
+    "rule": {
+      "kind": "milestone",
+      "variant": "lossStreak"
+    }
+  },
+  {
+    "id": "win_streak",
+    "category": "增伤",
+    "name": "高手",
+    "effect": "",
+    "detail": "",
+    "rule": {
+      "kind": "milestone",
+      "variant": "winStreak"
+    }
+  },
+  {
+    "id": "enchanter_mortality",
+    "category": "增伤",
+    "name": "区王",
+    "effect": "",
+    "rule": {
+      "kind": "boost",
+      "condition": "enchanterMortality",
+      "rate": 0.6
+    }
+  },
+  {
+    "id": "enchanter_heal_damage",
+    "category": "增伤",
+    "name": "奶王",
+    "effect": "",
+    "rule": {
+      "kind": "milestone",
+      "variant": "enchanterHealDamage"
+    }
+  },
+  {
+    "id": "enchanter_escort",
+    "category": "增伤",
+    "name": "全程护航",
+    "effect": "",
+    "rule": {
+      "kind": "boost",
+      "condition": "enchanterEscort",
+      "rate": 0.15
+    }
+  },
+  {
+    "id": "enchanter_control",
+    "category": "增伤",
+    "name": "控场指挥",
+    "effect": "",
+    "rule": {
+      "kind": "boost",
+      "condition": "enchanterControl",
+      "rate": 0.15
+    }
+  },
+  {
+    "id": "enchanter_sustain",
+    "category": "增伤",
+    "name": "续航中枢",
+    "effect": "",
+    "rule": {
+      "kind": "boost",
+      "condition": "enchanterSustain",
+      "rate": 0.15
+    }
+  },
+  {
+    "id": "enchanter_backline",
+    "category": "增伤",
+    "name": "稳住后排",
+    "effect": "",
+    "rule": {
+      "kind": "boost",
+      "condition": "enchanterBackline",
+      "rate": 0.12
+    }
+  },
+  {
+    "id": "enchanter_push",
+    "category": "增伤",
+    "name": "护送推进",
+    "effect": "",
+    "rule": {
+      "kind": "boost",
+      "condition": "enchanterPush",
+      "rate": 0.15
+    }
+  },
+  {
+    "id": "kill_focus",
+    "category": "增伤",
+    "name": "看你很不爽啊",
+    "effect": "",
+    "detail": "",
+    "rule": {
+      "kind": "milestone",
+      "variant": "killFocus"
     }
   }
 ]

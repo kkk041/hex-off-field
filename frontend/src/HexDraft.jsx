@@ -1,48 +1,41 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useState } from 'react'
+import useSecondsRemaining from './useSecondsRemaining.js'
 import { Castle, Check, Clock3, RefreshCw, Sparkles } from 'lucide-react'
 import './hex-draft.css'
 import HexEmblem from './HexEmblem.jsx'
 import HexCardAuthor from './HexCardAuthor.jsx'
 import Avatar from './Avatar.jsx'
 import { cityEvents, cityRuleDetail, isolatedCityComparison } from './city-events.js'
-import { isUniqueCard, isRebelHunt, requiresConsent, requiresTarget, targetLabel, targetSelectionClosed } from './card-constraints.js'
+import { isUniqueCard, isRebelHunt, requiresConsent, requiresDamagePrediction, requiresTarget, targetLabel, targetSelectionClosed } from './card-constraints.js'
 
-function useSecondsRemaining(deadlineAt, serverNow) {
-  const deadline = useMemo(() => {
-    if (!deadlineAt) return null
-    return performance.now() + deadlineAt - serverNow
-  }, [deadlineAt, serverNow])
-  const [sample, setSample] = useState(() => performance.now())
+const damageNumber = new Intl.NumberFormat('zh-CN')
 
-  useEffect(() => {
-    if (deadline === null) return
-    function update() { setSample(performance.now()) }
-    update()
-    const ticker = window.setInterval(update, 200)
-    return () => window.clearInterval(ticker)
-  }, [deadline])
-
-  return deadline === null ? 0 : Math.min(60, Math.max(0, Math.ceil((deadline - sample) / 1000)))
-}
-
-function CardFace({ card, outgoing = false }) {
+function CardFace({ card, previousHalfDamage, outgoing = false }) {
   return <div className={`hex-face${outgoing ? ' hex-face-outgoing' : ''}`}
-    aria-hidden={outgoing || undefined} data-category={({ 转化: 'dmg', 战术: 'risk', 协作: 'duel', 趣味: 'fun' })[card.category] ?? card.id.split('_')[0]}>
+    aria-hidden={outgoing || undefined} data-category={card.category}>
     <HexEmblem card={card} />
     <span className="hex-category">{card.category}{isUniqueCard(card) && ' · 全房唯一'}</span>
     <h3>{card.name}</h3>
     <p>{card.effect}</p>
+    {!outgoing && card.rule?.variant === 'previousHalf' && <p className="hex-damage-preview">
+      {previousHalfDamage == null ? '暂未同步到上一局伤害' : <><span>按上局原伤预估</span><strong>{damageNumber.format(previousHalfDamage)}</strong></>}
+    </p>}
     {card.detail && <p className="hex-detail">{card.detail}</p>}
     <HexCardAuthor card={card} />
   </div>
 }
 
-function DraftCard({ option, slot, waiting, disabled, teammates, targetLocked, bindingPending, rebel, userId, onPick, onRefresh }) {
-  const { card, refreshed } = option
+function DraftCard({ option, slot, refreshing, picking, disabled, teammates, targetLocked, bindingPending, rebel, rebelIssuerUserId, userId, onPick, onRefresh }) {
+  const { card, refreshed, refreshable = true } = option
   const hunt = isRebelHunt(card)
-  const cannotHunt = hunt && (!rebel || rebel.id === userId)
+  const cannotHunt = hunt && (!rebel || rebel.id === userId || rebelIssuerUserId === userId)
   const [reveal, setReveal] = useState({ current: card, previous: null })
   const [target, setTarget] = useState('')
+  const [forecast, setForecast] = useState('')
+  const needsPrediction = requiresDamagePrediction(card)
+  const predictedDamage = /^[0-9]+$/.test(forecast) ? Number(forecast) : undefined
+  const validPrediction = Number.isSafeInteger(predictedDamage) && Number.isSafeInteger(predictedDamage + 5000)
+  const pregameOnly = needsPrediction || requiresTarget(card)
   const strictTarget = requiresTarget(card)
   const consent = requiresConsent(card)
   const needsTarget = strictTarget || ['fun_002', 'fun_003'].includes(card.id)
@@ -50,15 +43,16 @@ function DraftCard({ option, slot, waiting, disabled, teammates, targetLocked, b
   if (reveal.current.id !== card.id) {
     setReveal({ current: card, previous: reveal.current })
     setTarget('')
+    setForecast('')
   }
 
   return (
-    <li className={needsTarget ? 'hex-slot hex-slot-target' : 'hex-slot'} style={{ '--deal-delay': `${slot * 85}ms` }}>
+    <li className={needsTarget || needsPrediction ? 'hex-slot hex-slot-target' : 'hex-slot'} style={{ '--deal-delay': `${slot * 85}ms` }}>
       <div className="hex-reveal">
         <div key={card.id} className={`hex-rotor${reveal.previous ? ' hex-reroll' : ''}`}>
           <div className="hex-card-back" aria-hidden="true"><Sparkles /></div>
           {reveal.previous && <CardFace card={reveal.previous} outgoing />}
-          <CardFace card={card} />
+          <CardFace card={card} previousHalfDamage={option.previousHalfDamage} />
         </div>
       </div>
       {needsTarget && !!teammates.length && <select className="hex-target" aria-label={`${card.name}的${targetLabel(card)}`}
@@ -69,19 +63,28 @@ function DraftCard({ option, slot, waiting, disabled, teammates, targetLocked, b
       {strictTarget && <p className="hex-target-note">{targetLocked ? '对局已开始，请选择其他牌。'
         : !teammates.length ? '本轮没有可选的队友。'
         : consent ? '队友同意后才会锁定这张牌。' : '锁定后无法更换指定的人。'}</p>}
-      {hunt && <p className="hex-target-note">{!rebel ? '反贼已离开房间，可刷新此牌。'
-        : rebel.id === userId ? '你是本局反贼，可刷新此牌。' : `讨伐目标 · ${rebel.nickname}`}</p>}
+      {needsPrediction && <label className="hex-prediction">
+        <span>预估对英雄伤害</span>
+        <input type="text" inputMode="numeric" pattern="[0-9]+" maxLength={16}
+          value={forecast} placeholder="例如 50000" disabled={disabled || targetLocked}
+          onChange={event => setForecast(event.currentTarget.value)} />
+        <span>{targetLocked ? '对局已开始，预估已截止。' : validPrediction
+          ? '达标区间 ' + damageNumber.format(Math.max(0, predictedDamage - 5000)) + ' – ' + damageNumber.format(predictedDamage + 5000)
+          : '误差不超过 5,000，锁定后不可修改。'}</span>
+      </label>}
+      {hunt && <p className="hex-target-note">{!rebel ? '反贼已离开房间。'
+        : rebel.id === userId || rebelIssuerUserId === userId ? '你本局不能发起讨伐。' : `讨伐目标 · ${rebel.nickname}`}</p>}
       <div className="hex-actions">
-        <button type="button" className="button quiet hex-refresh" onClick={onRefresh} disabled={disabled || refreshed}
+        {refreshable ? <button type="button" className="button quiet hex-refresh" onClick={onRefresh} disabled={disabled || refreshed}
           aria-label={`${refreshed ? '已刷新' : '刷新'} ${card.name}`}>
-          <RefreshCw aria-hidden="true" className={waiting ? 'hex-spinning' : undefined} />
-          {waiting ? '刷新中…' : refreshed ? '已刷新' : '刷新'}
-        </button>
+          <RefreshCw aria-hidden="true" className={refreshing ? 'hex-spinning' : undefined} />
+          {refreshing ? '刷新中…' : refreshed ? '已刷新' : '刷新'}
+        </button> : <span className="hex-fixed">不可刷新</span>}
         <button type="button" className="button secondary hex-pick"
-          onClick={() => onPick(needsTarget ? targetUserId : undefined)}
-          disabled={disabled || cannotHunt || strictTarget && targetLocked || consent && bindingPending || ((strictTarget || needsTarget && teammates.length > 0) && !targetUserId)}
+          onClick={() => onPick(needsTarget ? targetUserId : undefined, needsPrediction ? predictedDamage : undefined)}
+          disabled={disabled || cannotHunt || pregameOnly && targetLocked || needsPrediction && !validPrediction || consent && bindingPending || ((strictTarget || needsTarget && teammates.length > 0) && !targetUserId)}
           aria-label={consent ? '发送绑定邀请' : `选择 ${card.name}`}>
-          {consent ? bindingPending ? '等待回应' : '发送邀请' : '选择'}
+          {picking ? '确认中…' : pregameOnly && targetLocked ? '已截止' : consent ? bindingPending ? '等待回应' : '发送邀请' : '选择'}
         </button>
       </div>
     </li>
@@ -103,7 +106,8 @@ export default function HexDraft({ room, userId, isOwner, pending, error, act })
   const mayStart = isOwner && (!draft || roundComplete) && room.members.some(member => member.id === userId && member.inLolParty === true)
   const locked = selected || roundComplete || seconds === 0
   const teammates = room.members.filter(member => member.id !== userId && draft?.dealtUserIds?.includes(member.id))
-  const targetLocked = targetSelectionClosed(room.gameflow?.phase)
+  const targetLocked = targetSelectionClosed(room.gameflow?.phase) || error?.code === 'targetSelectionClosed'
+  const hasPregameOptions = draft?.options.some(({ card }) => requiresTarget(card) || requiresDamagePrediction(card))
   const invite = draft?.bindingInvite
   const bindingPending = !!invite && !invite.declined && !invite.expired
   const sentInvite = invite?.senderId === userId
@@ -113,8 +117,8 @@ export default function HexDraft({ room, userId, isOwner, pending, error, act })
     void act('draft-start', '/rooms/draft/start', { roomCode: room.code, previousRoundId: draft?.id ?? null })
   }
 
-  function update(action, slot, cardId, targetUserId) {
-    void act(`draft-${action}-${slot}`, `/rooms/draft/${action}`, { roundId: draft.id, slot, cardId, targetUserId })
+  function update(action, slot, cardId, targetUserId, predictedDamage) {
+    void act(`draft-${action}-${slot}`, `/rooms/draft/${action}`, { roundId: draft.id, slot, cardId, targetUserId, predictedDamage })
   }
 
   return (
@@ -153,14 +157,14 @@ export default function HexDraft({ room, userId, isOwner, pending, error, act })
           {pending === 'draft-start' ? '发牌中…' : '开始下一轮'}
         </button>}
         {draft && !roundComplete && <span className="hex-time" data-urgent={seconds <= 10 || undefined}>
-          <Clock3 aria-hidden="true" /><span role="timer" aria-label="选牌剩余时间">{seconds === 60 ? '01:00' : `00:${String(seconds).padStart(2, '0')}`}</span>
+          <Clock3 aria-hidden="true" /><span role="timer" aria-label="选牌剩余时间">{`${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`}</span>
         </span>}
       </header>
       {!draft && <div className="hex-waiting">
         {isOwner && <button type="button" className="button primary" onClick={start} disabled={!!pending}>
           {pending === 'draft-start' ? '发牌中…' : '开始选牌'}
         </button>}
-        <p>{isOwner ? '每人三张牌，每张可刷新一次。' : '等待房主发起选牌。'}</p>
+        <p>{isOwner ? '三张增伤牌各可刷新一次，另有一张固定趣味牌。' : '等待房主发起选牌。'}</p>
       </div>}
       {selected && <div className="hex-result" role="status">
         <span className="hex-result-mark"><Check aria-hidden="true" /></span>
@@ -169,32 +173,37 @@ export default function HexDraft({ room, userId, isOwner, pending, error, act })
           <h3>{selected.name}</h3>
           <p>{selected.effect}</p>
           {requiresTarget(selected) && <p>{requiresConsent(selected) ? '已绑定' : '已指定'} {room.members.find(m => m.id === selectedTarget)?.nickname ?? '队友已离开房间'}</p>}
+          {selection.predictedDamage != null && <p>已锁定预估伤害 {damageNumber.format(selection.predictedDamage)}</p>}
           {selected.detail && <p>{selected.detail}</p>}
         </div>
         <HexCardAuthor card={selected} />
       </div>}
       {!selected && !!draft?.options.length && <>
+        {error ? <p className="hex-choice-message" role="alert">{error.message}</p>
+          : targetLocked && !locked && hasPregameOptions && <p className="hex-choice-message" role="status">对局已开始。请在倒计时结束前选择一张不需要赛前输入的牌，或先刷新牌面。</p>}
         {sentInvite && bindingPending && !targetLocked && <p className="hex-hint" role="status">已发出双生花邀请，选择其他牌可以撤回。</p>}
-        {(sentInvite || receivedInvite) && (invite.declined || invite.expired) && <p className="hex-hint" role="status">
-          {invite.declined ? sentInvite ? '队友已拒绝双生花邀请。' : '你已拒绝双生花邀请。' : '双生花邀请已超时。'}请继续选择你的海克斯。
+        {(sentInvite || receivedInvite) && (invite.declined || invite.expired || targetLocked) && <p className="hex-hint" role="status">
+          {invite.declined ? sentInvite ? '队友已拒绝双生花邀请。' : '你已拒绝双生花邀请。' : invite.expired ? '双生花邀请已超时。' : '对局已开始，双生花邀请已结束。'}请继续选择你的海克斯。
         </p>}
-        {!roundComplete && <div className="hex-time-track" aria-hidden="true"><span style={{ transform: `scaleX(${seconds / 60})` }} /></div>}
-        <ul className="hex-options" key={draft.id} aria-label="当前海克斯">
+        {!roundComplete && <div className="hex-time-track" aria-hidden="true"><span style={{ transform: `scaleX(${Math.min(1, seconds / 60)})` }} /></div>}
+        <ul className="hex-options" data-four={draft.options.length === 4 || undefined} key={draft.id} aria-label="当前海克斯">
           {draft.options.map((option, slot) => (
             <DraftCard key={slot} option={option} slot={slot} teammates={teammates} userId={userId}
-              rebel={room.members.find(member => member.id === draft.rebelUserId)} targetLocked={targetLocked} bindingPending={bindingPending}
-              waiting={pending === `draft-refresh-${slot}`} disabled={!!pending || !!locked}
-              onPick={target => update('pick', slot, option.card.id, target)}
+              rebel={room.members.find(member => member.id === draft.rebelUserId)} rebelIssuerUserId={draft.rebelIssuerUserId} targetLocked={targetLocked} bindingPending={bindingPending}
+              refreshing={pending === `draft-refresh-${slot}`} picking={pending === `draft-pick-${slot}`}
+              disabled={!!pending || !!locked}
+              onPick={(target, prediction) => update('pick', slot, option.card.id, target, prediction)}
               onRefresh={() => update('refresh', slot, option.card.id)} />
           ))}
         </ul>
         <p className="hex-hint" role="status">
-          {seconds === 0 ? '时间到，正在从无需指定对手的当前牌面里补选。'
-            : '每张牌可刷新一次。超时自动锁定，需指定队友或对手的牌不会自动选择。'}
+          {seconds === 0 ? '时间到，正在从可自动锁定的牌面里补选。'
+            : draft.options.length === 4 ? '增伤牌各可刷新一次。超时会自动补选可直接锁定的牌。'
+              : '每张牌可刷新一次。超时从无需指定目标的牌中自动选择。'}
         </p>
       </>}
       {draft && draft.options.length === 0 && <p className="hex-hint">你将在下一轮收到牌。</p>}
-      {error && <p className="error hex-hint" role="alert">{error.message}</p>}
+      {error && (selected || !draft?.options.length) && <p className="error hex-hint" role="alert">{error.message}</p>}
     </section>
   )
 }

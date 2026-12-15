@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { ArrowLeft, Castle, ChevronDown, ChevronUp, Clock3, Swords, TrendingDown } from 'lucide-react'
 import { request } from './api.js'
+import useRoomHistoryData, { hasPendingReview } from './useRoomHistoryData.js'
+import ClaimVote from './ClaimVote.jsx'
 import { compareSettlementResults, lowestDamageIds, lowestSettlementIds, orderedTeams, ourTeamId } from './scoreboard.js'
 import ClientMatchChart from './ClientMatchChart.jsx'
 import SettlementBoard from './Settlement.jsx'
@@ -13,7 +15,8 @@ const base = 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-dat
 const defaultAssets = base + '/default'
 const localizedAssets = base + '/zh_cn'
 const emptyAssets = { champion: {}, item: {}, augment: {} }
-let assetRequest
+const catalogPaths = { champion: 'champion-summary', item: 'items', augment: 'cherry-augments' }
+const catalogRequests = new Map()
 const numbers = new Intl.NumberFormat('zh-CN')
 const compact = new Intl.NumberFormat('zh-CN', { notation: 'compact', maximumFractionDigits: 2 })
 const time = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false })
@@ -28,21 +31,32 @@ function catalog(url) {
   return fetch(url, { credentials: 'omit', referrerPolicy: 'no-referrer' }).then((response) => {
     if (!response.ok) throw new Error('Catalog unavailable')
     return response.json()
-  }).then((rows) => Object.fromEntries(rows.map((row) => [row.id, row]))).catch(() => ({}))
+  }).then((rows) => Object.fromEntries(rows.map((row) => [row.id, row])))
 }
 
-export function useAssets() {
+function loadCatalog(kind) {
+  if (!catalogRequests.has(kind)) {
+    catalogRequests.set(kind, catalog(`${localizedAssets}/v1/${catalogPaths[kind]}.json`).catch(() => {
+      catalogRequests.delete(kind)
+      return null
+    }))
+  }
+  return catalogRequests.get(kind)
+}
+
+export function useAssets({ champions = true, items = false, augments = false } = {}) {
   const [assets, setAssets] = useState(emptyAssets)
   useEffect(() => {
-    assetRequest ??= Promise.all([
-      catalog(localizedAssets + '/v1/champion-summary.json'),
-      catalog(localizedAssets + '/v1/items.json'),
-      catalog(localizedAssets + '/v1/cherry-augments.json'),
-    ]).then(([champion, item, augment]) => ({ champion, item, augment }))
     let active = true
-    assetRequest.then((value) => { if (active) setAssets(value) })
+    const needs = { champion: champions, item: items, augment: augments }
+    for (const kind of Object.keys(catalogPaths)) {
+      if (!needs[kind]) continue
+      loadCatalog(kind).then(value => {
+        if (active && value) setAssets(previous => ({ ...previous, [kind]: value }))
+      })
+    }
     return () => { active = false }
-  }, [])
+  }, [champions, items, augments])
   return assets
 }
 
@@ -88,9 +102,12 @@ function rowStats(stats) {
   return [stats.kills, stats.deaths, stats.assists].map((value) => display(value)).join(' / ')
 }
 
+const itemKeys = Array.from({ length: 7 }, (_, index) => `item${index}`)
+const augmentKeys = Array.from({ length: 6 }, (_, index) => `playerAugment${index + 1}`)
+
 function Loadout({ stats, assets }) {
-  const items = Array.from({ length: 7 }, (_, index) => stats[`item${index}`] ?? 0)
-  const augments = Array.from({ length: 6 }, (_, index) => stats[`playerAugment${index + 1}`]).filter((id) => id > 0)
+  const items = itemKeys.map(key => stats[key] ?? 0)
+  const augments = augmentKeys.map(key => stats[key]).filter((id) => id > 0)
   return <div className="history-loadout">
     {!!augments.length && <div className="history-icon-group" aria-label="局内海克斯">
       {augments.map((id, index) => <AssetIcon key={index} kind="augment" id={id} assets={assets} />)}
@@ -150,7 +167,7 @@ function TeamPanel({ id, players, assets, ours = false, knownSide = true }) {
           <th scope="col">局内海克斯 / 装备</th><th scope="col">金币</th><th scope="col">补刀</th><th scope="col">推塔伤害</th></tr></thead>
         <tbody>{players.map((player) => <tr className={`${player.own ? 'history-match-self' : ''}${lowest.has(player.participantId) ? ' is-lowest-damage' : ''}`} key={player.participantId}>
           <th scope="row"><div className="history-player"><AssetIcon kind="champion" id={player.championId} assets={assets} />
-            <div><strong>{player.riotId || `玩家 ${player.participantId}`}{player.own && <small>我</small>}</strong>
+            <div><strong>{player.riotId || `玩家 ${player.participantId}`}{player.own && <span className="match-self-tag">我</span>}</strong>
               <span>{assets.champion[player.championId]?.name || `英雄 ${player.championId}`}</span>
               {lowest.has(player.participantId) && <span className="lowest-damage-badge"><TrendingDown aria-hidden="true" />
                 我方最低伤害{lowest.size > 1 && ' · 并列'}<b>{display(player.stats.totalDamageDealtToChampions)}</b>
@@ -169,9 +186,15 @@ function TeamPanel({ id, players, assets, ours = false, knownSide = true }) {
   </section>
 }
 
-function MatchDetail({ game, assets, heading, chart: sharedChart }) {
+function MatchDetail({ game, heading, chart: sharedChart, visible = true }) {
   const [localChart, setChart] = useState(false)
   const chart = sharedChart ?? localChart
+  const showLoadout = visible && !chart
+  const assets = useAssets({
+    champions: visible,
+    items: showLoadout && game.players.some(({ stats }) => itemKeys.some(key => stats[key] > 0)),
+    augments: showLoadout && game.players.some(({ stats }) => augmentKeys.some(key => stats[key] > 0)),
+  })
   const sides = orderedTeams(game)
   const ownTeam = ourTeamId(game)
   const ownPlayers = sides.find(([id]) => id === ownTeam)?.[1] ?? []
@@ -189,7 +212,6 @@ function MatchDetail({ game, assets, heading, chart: sharedChart }) {
   </>
 }
 
-const hasPendingReview = game => game?.settlement?.players.some(player => player.manualReview === 'pending')
 
 function CityMatchNotice({ settlement, pendingReview }) {
   const [expanded, setExpanded] = useState(false)
@@ -238,7 +260,7 @@ function CityMatchNotice({ settlement, pendingReview }) {
       </div>
     </section>
   }
-  if (settlement.city === 'heartsteel' || settlement.city === 'chaos') {
+  if (['heartsteel', 'chaos', 'quickRefine', 'perfectFarewell', 'totalMadness'].includes(settlement.city)) {
     const city = cityEvents[settlement.city]
     const adjusted = settlement.players.filter(player => player.cityAdjustment)
     return <section className="history-city-result history-city-comparison" aria-label="城邦结算">
@@ -276,27 +298,36 @@ function CityMatchNotice({ settlement, pendingReview }) {
   </p>
 }
 
-function AdjustedMatch({ game, assets, chart, onReview }) {
+function AdjustedMatch({ game, assets, chart, onReview, onVote, lowestDamageEffect }) {
   const pendingReview = hasPendingReview(game)
   const players = game.settlement.players.toSorted(compareSettlementResults)
     .map(result => ({ ...game.players.find(player => player.participantId === result.participantId), result }))
   return <>
     <CityMatchNotice settlement={game.settlement} pendingReview={pendingReview} />
-    {pendingReview && <p className="history-reading-note" role="status">还有挑战待房主确认，当前伤害为暂算结果。</p>}
+    {players.filter(player => player.result.claimVote).map(({ result }) =>
+      <ClaimVote key={result.participantId} vote={result.claimVote} nickname={result.nickname} onVote={onVote} />)}
+    {pendingReview && <p className="history-reading-note" role="status">赛后投票或挑战尚未完成，当前为暂算伤害。</p>}
     {chart ? <MatchChart players={pendingReview ? players : players.filter(p => !p.result.excludedFromRanking)} assets={assets} adjusted ourTeam={ourTeamId(game)}
       lowest={pendingReview || isCityTie(game.settlement) ? new Set() : lowestSettlementIds(game.settlement.players)} />
-      : <SettlementBoard game={game} players={players} onReview={onReview} pendingReview={pendingReview}
+      : <SettlementBoard game={game} players={players} onReview={onReview} pendingReview={pendingReview} lowestDamageEffect={lowestDamageEffect}
         renderIcon={player => <AssetIcon kind="champion" id={player.championId} assets={assets} />} />}
     {chart && !pendingReview && players.some(p => p.result.postGame) && <section className="post-game-chart-summary" aria-label="本局赛后互动"><h3>赛后互动</h3>{players.filter(p => p.result.postGame).map(p => <article key={p.participantId}><strong>{p.result.nickname}</strong><PostGameOutcome outcome={p.result.postGame} excluded={p.result.excludedFromRanking} /></article>)}</section>}
   </>
 }
 
-function RoomMatchContent({ game, assets, reload }) {
+function RoomMatchContent({ game, assets, reload, lowestDamageEffect }) {
   const [view, setView] = useState('adjusted')
   const [chart, setChart] = useState(false)
   async function review(participantId, approved) {
     try {
       await request(`/rooms/matches/${roomGameKey(game)}`, { participantId, approved })
+    } finally {
+      reload()
+    }
+  }
+  async function vote(approved) {
+    try {
+      await request('/rooms/matches/' + roomGameKey(game) + '/claim-vote', { approved })
     } finally {
       reload()
     }
@@ -314,31 +345,20 @@ function RoomMatchContent({ game, assets, reload }) {
     </div>
     {!game.settlement && <p className="history-reading-note">这局没有可用的赛前选牌记录。</p>}
     <div className="match-view-panels">
-      {game.settlement && <div className={`match-view-panel${view === 'adjusted' ? ' is-active' : ''}`} inert={view !== 'adjusted'} aria-hidden={view !== 'adjusted'}><AdjustedMatch game={game} assets={assets} chart={chart} onReview={review} /></div>}
-      <div className={`match-view-panel${view === 'original' || !game.settlement ? ' is-active' : ''}`} inert={view !== 'original' && !!game.settlement} aria-hidden={view !== 'original' && !!game.settlement}><MatchDetail game={game} assets={assets} chart={chart} /></div>
+      {game.settlement && <div className={`match-view-panel${view === 'adjusted' ? ' is-active' : ''}`} inert={view !== 'adjusted'} aria-hidden={view !== 'adjusted'}><AdjustedMatch game={game} assets={assets} chart={chart} onReview={review} onVote={vote} lowestDamageEffect={lowestDamageEffect} /></div>}
+      <div className={`match-view-panel${view === 'original' || !game.settlement ? ' is-active' : ''}`} inert={view !== 'original' && !!game.settlement} aria-hidden={view !== 'original' && !!game.settlement}><MatchDetail game={game} chart={chart} visible={view === 'original' || !game.settlement} /></div>
     </div>
   </>
 }
 
-export function LatestRoomResult({ roomCode, latestGame, gameflow }) {
+export function LatestRoomResult({ game, reload, lowestDamageEffect }) {
   const assets = useAssets()
-  const gameKey = latestGame ? roomGameKey(latestGame) : null
-  const key = `${roomCode}/${gameKey}`
-  const { data: game, error, retry } = useRoomHistoryData(
-    gameKey && `/rooms/matches/${gameKey}`, { retryErrors: true },
-  )
-  const preparing = ['ChampSelect', 'Matchmaking', 'ReadyCheck', 'GameStart'].includes(gameflow?.phase)
-  const previous = !!latestGame && (preparing || (gameflow?.gameId && gameflow.gameId !== latestGame.gameId))
+  if (!game) return null
 
-  return <section className="room-latest-result" aria-label={previous ? '上一局赛果' : '本局赛果'}>
-    {!gameKey && <p className="history-empty" role="status">对局结束后，伤害数据和赛果会自动展现在这里。</p>}
-    {error && <p className="error" role="status">{error} 正在自动重试。</p>}
-    {gameKey && !game && !error && <p className="history-empty" role="status">正在同步本局赛果…</p>}
-    {game && <div className="room-result-content">
-      {game.platformId === 'SIMULATION' && <p className="simulation-label">模拟赛果</p>}
-      <RoomMatchContent key={key} game={game} assets={assets} reload={retry} />
-    </div>}
-  </section>
+  return <div className="room-result-content">
+    {game.platformId === 'SIMULATION' && <p className="simulation-label">模拟赛果</p>}
+    <RoomMatchContent game={game} assets={assets} reload={reload} lowestDamageEffect={lowestDamageEffect} />
+  </div>
 }
 
 export default function History({ selection, user, collectorStatus, openSettings, hasRoom }) {
@@ -442,55 +462,16 @@ export default function History({ selection, user, collectorStatus, openSettings
         {!!game?.roomMembers?.length && <section className="room-match-members" aria-labelledby="room-match-members-title">
           <h3 id="room-match-members-title">本局房间队友</h3>
           <ul>{game.roomMembers.map((member, index) => <li key={index}>
-            <strong>{member.nickname}{member.own && <small>我</small>}</strong>
+            <strong>{member.nickname}{member.own && <span className="match-self-tag">我</span>}</strong>
             {member.riotId && <span>{member.riotId}</span>}
           </li>)}</ul>
         </section>}
         {game && (game.roomCode
-          ? <RoomMatchContent key={selectedKey} game={game} assets={assets} reload={retryGame} />
-          : <MatchDetail key={selectedKey} game={game} assets={assets} />)}
+          ? <RoomMatchContent key={selectedKey} game={game} assets={assets} reload={retryGame} lowestDamageEffect={user.lowestDamageEffect} />
+          : <MatchDetail key={selectedKey} game={game} />)}
       </section>
     </div>
   </main>
-}
-
-function useRoomHistoryData(path, { poll = false, retryErrors = false } = {}) {
-  const [data, setData] = useState(null)
-  const [failure, setFailure] = useState(null)
-  const [revision, setRevision] = useState(0)
-
-  useEffect(() => {
-    if (!path) return
-    const controller = new AbortController()
-    let timer
-    let waitingForReview = false
-    async function load() {
-      let failed = false
-      try {
-        const value = await request(path, undefined, controller.signal)
-        if (controller.signal.aborted) return
-        waitingForReview = hasPendingReview(value)
-        setFailure(null)
-        setData({ path, value })
-      } catch (error) {
-        failed = true
-        if (!controller.signal.aborted) setFailure({ path, message: error.message })
-      } finally {
-        if ((poll || waitingForReview || retryErrors && failed) && !controller.signal.aborted) {
-          timer = window.setTimeout(load, poll ? 3000 : 2000)
-        }
-      }
-    }
-    setFailure(null)
-    void load()
-    return () => { controller.abort(); window.clearTimeout(timer) }
-  }, [path, poll, retryErrors, revision])
-
-  return {
-    data: data?.path === path ? data.value : null,
-    error: failure?.path === path ? failure.message : null,
-    retry: () => setRevision(value => value + 1),
-  }
 }
 
 function EmptyHistory({ user, status, openSettings }) {

@@ -1,7 +1,12 @@
 .settlement-ranking { list-style:none; display:grid; gap:8px; margin:12px 0 0; padding:0; }
-.settlement-entry { background:#101d2b; border:1px solid #304458; border-radius:10px; padding:13px 16px; overflow:hidden; }
+.settlement-entry { background:var(--site-glass); border:1px solid #304458; border-radius:10px; padding:13px 16px; overflow:hidden; }
 .settlement-entry-summary { display:grid; grid-template-columns:minmax(230px,1fr) minmax(320px,1.35fr) 58px; align-items:center; gap:16px; }
-.settlement-entry.is-self { border-color:#6d879f; }
+.settlement-entry.is-self { border-inline-start:4px solid var(--match-self-accent); }
+.settlement-entry.is-self:not(.settlement-seal-members > *) {
+  border-color:#598b9c;
+  border-inline-start-color:var(--match-self-accent);
+  background:linear-gradient(100deg, #27738855, transparent 60%), var(--site-glass);
+}
 .settlement-seal-group {
   position: relative;
   isolation: isolate;
@@ -9,7 +14,7 @@
   padding: 12px;
   border: 1px solid #ad535a;
   border-radius: 12px;
-  background: radial-gradient(ellipse at top, #3b1b26, #171822 68%);
+  background: radial-gradient(ellipse at top, color-mix(in srgb, #3b1b26 var(--site-tint), transparent), var(--site-inset) 68%);
 }
 .settlement-seal-chains {
   position: absolute;
@@ -47,19 +52,19 @@
 .settlement-seal-members { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .settlement-seal-members > .settlement-entry {
   border-color: #84434e;
-  background: linear-gradient(105deg, #311b27, #131c29 65%);
+  background: linear-gradient(105deg, color-mix(in srgb, #311b27 var(--site-tint), transparent), var(--site-inset) 65%);
 }
+.settlement-seal-members .match-self-tag { position: relative; z-index: 4; }
 .settlement-seal-members .settlement-equation .settlement-final strong { color: #ffb4ae; }
 .settlement-seal-members :is(.settlement-detail-button, .settlement-review, .settlement-calculation) {
   position: relative;
   z-index: 2;
 }
-.settlement-seal-members .settlement-calculation { background: #181923; }
+.settlement-seal-members .settlement-calculation { background: var(--site-inset); }
 .settlement-entry-heading { display:flex; align-items:center; gap:10px; min-width:0; }
 .settlement-position { color:#72879a; font-size:12px; font-variant-numeric:tabular-nums; }
 .settlement-person { display:grid; min-width:0; flex:1; gap:5px; }
 .settlement-person>strong { display:flex; align-items:center; gap:5px; flex-wrap:wrap; font-size:15px; }
-.settlement-person small { padding:2px 5px; margin-left:7px; border-radius:4px; color:#c6def5; background:#294660; font-size:9px; }
 .settlement-person>.settlement-card-tag { display:inline-flex; align-items:center; gap:5px; justify-self:start; padding:4px 7px; border:1px solid #8b7549; border-radius:5px; color:#f6d995; background:#3d341f; font-size:12px; font-weight:700; }
 .settlement-card-tag svg { width:15px; height:15px; }
 .settlement-equation {
@@ -69,9 +74,6 @@
   grid-template-rows:auto auto;
   row-gap:7px;
   padding:8px 12px;
-  border-left:1px solid #314656;
-  background:#0b17236b;
-  border-radius:6px;
 }
 .settlement-equation>div { display:grid; grid-row:1 / 3; grid-template-rows:subgrid; }
 .settlement-equation .settlement-original { grid-column:1; }
@@ -93,17 +95,17 @@
 .settlement-entry-footer>span { color:#8da4b7; font-size:10px; }
 .settlement-entry-footer .button { min-height:34px; font-size:11px; color:#d1e1ed; padding-right:0; }
 .settlement-entry-footer svg { width:13px; height:13px; }
-.settlement-calculation { border-top:1px solid #34495a; padding:16px 0 20px; font-size:12px; line-height:1.8; color:#b8cbdc; }
+.settlement-calculation { border-top:1px solid #34495a; padding:16px 0 20px; font-size:15px; line-height:1.65; color:#d3e1ed; }
 .settlement-calculation .calculation-rule { display:flex; flex-wrap:wrap; gap:10px; color:#edf1ed; }
 .settlement-calculation .calculation-rule strong { color:#f5d38b; }
-.settlement-calculation dl { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px 24px; padding:12px; border-radius:6px; background:#0b1724; }
+.settlement-calculation dl { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:7px 24px; padding:12px; border-radius:6px; background:var(--site-inset); }
 .settlement-calculation dl>div { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:5px; }
 .settlement-calculation dd { margin:0; color:#edf1ed; }
-.settlement-calculation h4 { margin:12px 0 4px; color:#dce8f1; font-size:12px; }
+.settlement-calculation h4 { margin:12px 0 4px; color:#dce8f1; font-size:inherit; }
 .settlement-calculation ul { margin:0; padding-left:18px; }
 .settlement-reverse { display:flex; flex-wrap:wrap; align-items:center; gap:12px; padding-top:12px; color:#d1b6f0; font-size:11px; }
 .settlement-reverse strong { font-size:20px; }.settlement-reverse span { color:var(--muted); }
-@media(max-width:1100px) { .settlement-entry-summary { grid-template-columns:minmax(0,1fr) 58px; gap:10px; } .settlement-equation { grid-column:1/-1; grid-row:2; border-left:0; border-top:1px solid #314656; } .settlement-detail-button { grid-column:2; grid-row:1; } }
+@media(max-width:1100px) { .settlement-entry-summary { grid-template-columns:minmax(0,1fr) 58px; gap:10px; } .settlement-equation { grid-column:1/-1; grid-row:2; } .settlement-detail-button { grid-column:2; grid-row:1; } }
 @media(max-width:600px) { .settlement-entry { padding:12px; } .settlement-equation { --settlement-value-size:20px; padding:10px 6px; grid-template-columns:minmax(0,1fr) 17px minmax(0,1fr) 17px minmax(0,1fr); } .settlement-equation span { font-size:10px; } .settlement-calculation dl { grid-template-columns:1fr; } }
 @media(max-width:600px) { .settlement-seal-group { padding:8px; } .settlement-seal-members > .settlement-entry { padding-inline:8px; } }
 .settlement-review { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 16px; margin-top:10px; padding-top:10px; border-top:1px solid #314656; color:var(--ink); }
@@ -112,3 +114,33 @@
 .settlement-review-actions { display:flex; flex-wrap:wrap; gap:6px; }
 .settlement-review-actions .button { min-height:44px; }
 .settlement-card-status { margin:10px 0 0; font-size:13px; color:var(--danger); }
+
+.settlement-equation :is(.settlement-equation-change, .settlement-equation-change .change-direction) {
+  font-size: var(--settlement-value-size);
+  font-weight: 500;
+  line-height: 1.2;
+}
+.settlement-equation .settlement-equation-change { display: inline-flex; align-items: baseline; gap: .25em; color: #a5e6c4; }
+.settlement-equation .is-negative .settlement-equation-change { color: #ffadb0; }
+.settlement-equation .change-direction { display: inline-flex; }
+.settlement-equation .change-direction > span { color: inherit; font-size: inherit; }
+.settlement-calculation .settlement-deltas { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; padding: 0; background: none; }
+.settlement-calculation .settlement-delta {
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 13px;
+  padding: 4px 10px;
+  border: 1px solid #455a6e;
+  border-radius: 7px;
+  background: var(--site-inset);
+}
+.settlement-delta dt { font-size: .92em; }
+.settlement-delta dd { font-weight: 400; font-size: 1.12em; font-variant-numeric: tabular-nums; }
+.settlement-delta[data-direction='up'] { border-color: #58c19b83; }
+.settlement-delta[data-direction='down'] { border-color: #ee8b958f; }
+.settlement-delta[data-direction='up'] dd { color: #9aebc5; }
+.settlement-delta[data-direction='down'] dd { color: #ffb1b4; }
+
+.settlement-prediction { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 6px 0; }
+.settlement-prediction dt { color: var(--muted); font-size: 12px; }
+.settlement-prediction dd { margin: 3px 0 0; color: var(--ink); font-size: 15px; font-variant-numeric: tabular-nums; }

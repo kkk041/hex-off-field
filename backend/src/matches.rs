@@ -9,12 +9,15 @@ use crate::{
     draft::match_round,
     history::{GameKey, MatchDetail, PlayerCard, PublicPlayer},
     match_review::{ReviewContext, ReviewRequest},
-    settlement::{Entrant, settle_for_city, settle_with_reviews},
-    store::{Store, StoreError, find_room, now},
+    settlement::{Entrant, settle_with_extras},
+    round_effects::{self, Claim, RoundExtras},
+    store::{Store, StoreError, find_room, find_viewed_room, now},
 };
 
 pub(crate) const DAMAGE: &str = "totalDamageDealtToChampions";
 pub(crate) const SIMULATION_PLATFORM: &str = "SIMULATION";
+// The client scoreboard plus verified event stats can exceed 128 fields per player.
+const ROOM_PLAYER_STAT_LIMIT: usize = 160;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -90,7 +93,7 @@ impl MatchReport {
                 || player.champion_id <= 0
                 || !matches!(player.team_id, 100 | 200)
                 || !player.stats.contains_key(DAMAGE)
-                || player.stats.len() > 128
+                || player.stats.len() > ROOM_PLAYER_STAT_LIMIT
                 || player
                     .stats
                     .iter()
@@ -539,7 +542,7 @@ impl Store {
         game_id: &str,
     ) -> Result<Option<RoomGameDetail>, StoreError> {
         let mut tx = self.0.begin().await?;
-        let room = find_room(&mut tx, user_id)
+        let room = find_viewed_room(&mut tx, user_id)
             .await?
             .ok_or(StoreError::RoomMissing)?;
         let game: Option<RoomGame> = sqlx::query_as(&format!(
@@ -594,8 +597,19 @@ impl Store {
                 stats: player.stats.clone(),
             });
         let mut settlement: Option<Value> = game.hex_result.as_deref().map(decode).transpose()?;
-        let can_review = settlement.as_mut().and_then(Value::as_object_mut)
-            .and_then(|value| value.remove("reviewContext")).is_some() && owner;
+        let has_context = settlement.as_mut().and_then(Value::as_object_mut)
+            .and_then(|value| value.remove("reviewContext")).is_some();
+        let can_review = has_context && owner;
+        if let Some(rows) = settlement.as_mut().and_then(|value| value["players"].as_array_mut()) {
+            for row in rows {
+                if let Some(vote) = row.get_mut("claimVote") {
+                    let can_vote = vote["pending"] == true && vote["voters"].as_array().is_some_and(|voters|
+                        voters.iter().any(|voter| voter["userId"] == user_id && voter["approved"].is_null()));
+                    vote["canVote"] = Value::Bool(can_vote);
+                    vote["serverNow"] = Value::from(now());
+                }
+            }
+        }
         let room_members = members.into_iter().map(|member| PublicMatchMember {
             nickname: member.nickname,
             riot_id: member.riot_id,
@@ -639,31 +653,57 @@ impl Store {
         let mut context: ReviewContext = serde_json::from_value(settlement["reviewContext"].take())
             .map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
         context.decisions.insert(request.participant_id, request.approved);
-        let (started_at, game_duration, game_mode, map_id, queue_id, winning_team_id) =
-            sqlx::query_as(
-                "SELECT started_at,duration_seconds,game_mode,map_id,queue_id,winning_team_id
-                 FROM match WHERE platform_id=? AND game_id=?",
-            ).bind(platform).bind(game_id).fetch_one(&mut *tx).await?;
-        let players = sqlx::query_as::<_, SavedPlayer>(
-            "SELECT participant_id,puuid,game_name,champion_id,team_id,stats_json
-             FROM match_player WHERE platform_id=? AND game_id=? ORDER BY participant_id",
-        ).bind(platform).bind(game_id).fetch_all(&mut *tx).await?.into_iter()
-            .map(Player::try_from).collect::<Result<_, _>>()?;
-        let report = MatchReport {
-            room_code: room.code,
-            platform_id: platform.into(),
-            game_id: game_id.into(),
-            started_at, game_duration, game_mode, map_id, queue_id, winning_team_id,
-            team_towers: context.team_towers,
-            players,
-        };
-        let entrants = context.entrants(&report.players)?;
-        let result = settle_with_reviews(&report, &entrants, &context.decisions, context.city)?;
-        sqlx::query("UPDATE room_match SET hex_result=? WHERE room_key=? AND platform_id=? AND game_id=?")
-            .bind(serde_json::to_string(&result).expect("serializable settlement"))
-            .bind(&room.key).bind(platform).bind(game_id)
-            .execute(&mut *tx).await?;
+        replay_settlement(&mut tx, &room.key, &room.code, platform, game_id, &context).await?;
         tx.commit().await?;
+        Ok(())
+    }
+
+    pub(crate) async fn claim_vote(&self, user_id: i64, platform: &str, game_id: &str, approved: bool) -> Result<(), StoreError> {
+        let mut tx = self.room_write().await?;
+        let active: Option<(String, String, String)> = sqlx::query_as(
+            "SELECT v.room_key, rm.room_code, rm.hex_result FROM match_claim_votes v
+             JOIN room_match rm USING(room_key, platform_id, game_id)
+             WHERE v.platform_id=? AND v.game_id=? AND v.deadline>?
+               AND EXISTS(SELECT 1 FROM json_each(rm.member_snapshot) member WHERE json_extract(member.value,'$.userId')=?)
+             ORDER BY v.deadline DESC LIMIT 1",
+        ).bind(platform).bind(game_id).bind(now()).bind(user_id).fetch_optional(&mut *tx).await?;
+        let Some((room_key, room_code, body)) = active else { return Err(StoreError::ClaimClosed); };
+        let mut context = saved_review_context(&body)?;
+        let Some(claim) = context.extras.claim.as_mut() else { return Err(StoreError::ClaimClosed); };
+        if claim.closed || claim.deadline <= now() { return Err(StoreError::ClaimClosed); }
+        let Some(vote) = claim.votes.get_mut(&user_id) else { return Err(StoreError::ClaimForbidden); };
+        if vote.is_some() { return Err(StoreError::ClaimClosed); }
+        *vote = Some(approved);
+        if claim.votes.values().all(Option::is_some) { claim.closed = true; }
+        replay_settlement(&mut tx, &room_key, &room_code, platform, game_id, &context).await?;
+        if context.extras.claim.as_ref().is_some_and(|claim| claim.closed) {
+            remove_claim(&mut tx, &room_key, platform, game_id).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub(crate) async fn finalize_due_claims(&self) -> Result<(), sqlx::Error> {
+        let deadline = now();
+        let keys: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT room_key, platform_id, game_id FROM match_claim_votes WHERE deadline<=? ORDER BY deadline LIMIT 10",
+        ).bind(deadline).fetch_all(&self.0).await?;
+        for (room_key, platform, game_id) in keys {
+            let mut tx = self.room_write().await?;
+            let active: Option<(String, String)> = sqlx::query_as(
+                "SELECT rm.room_code, rm.hex_result FROM match_claim_votes v JOIN room_match rm USING(room_key,platform_id,game_id)
+                 WHERE v.room_key=? AND v.platform_id=? AND v.game_id=? AND v.deadline<=?",
+            ).bind(&room_key).bind(&platform).bind(&game_id).bind(deadline).fetch_optional(&mut *tx).await?;
+            if let Some((room_code, body)) = active {
+                let mut context = saved_review_context(&body)?;
+                if let Some(claim) = context.extras.claim.as_mut() {
+                    claim.closed = true;
+                    replay_settlement(&mut tx, &room_key, &room_code, &platform, &game_id, &context).await?;
+                }
+            }
+            remove_claim(&mut tx, &room_key, &platform, &game_id).await?;
+            tx.commit().await?;
+        }
         Ok(())
     }
 
@@ -756,17 +796,25 @@ impl Store {
         let mut members: Vec<MemberSnapshot> = sqlx::query_as(
             "SELECT u.id AS user_id, u.nickname, u.riot_id || '#' || u.tag_line AS riot_id, u.puuid
              FROM members m JOIN users u ON u.id = m.user_id JOIN match_player p ON p.puuid = u.puuid
-             WHERE m.room_id = ? AND p.platform_id = ? AND p.game_id = ? AND p.team_id = ? ORDER BY m.id",
-        ).bind(owner.room_id).bind(&report.platform_id).bind(&report.game_id).bind(owner_team)
+             WHERE m.room_id = ? AND p.platform_id = ? AND p.game_id = ? AND p.team_id = ?
+               AND (m.promoted_at IS NULL OR m.promoted_at <= ?) ORDER BY m.id",
+        ).bind(owner.room_id).bind(&report.platform_id).bind(&report.game_id).bind(owner_team).bind(report.started_at)
             .fetch_all(&mut *tx).await?;
         let mut round_id = None;
         let mut hex_result = None;
+        let mut claim_deadline = None;
         if report.queue_id == Some(2400) && report.map_id == 12 && report.game_mode == "KIWI" {
-            if let Some(round) =
-                match_round(&mut tx, owner.room_id, report.started_at).await?
-            {
+            let round = match_round(&mut tx, owner.room_id, report.started_at).await?;
+            if let Some(round) = &round {
+                let spectators_at_start: Vec<i64> = sqlx::query_scalar(
+                    "SELECT user_id FROM room_spectators WHERE room_id=?1 AND joined_at<=?2
+                     UNION ALL SELECT user_id FROM members WHERE room_id=?1 AND promoted_at>?2",
+                ).bind(owner.room_id).bind(report.started_at).fetch_all(&mut *tx).await?;
                 // Keep the identity that was locked with the card if a player rebinds later.
                 for hand in &round.hands {
+                    if spectators_at_start.contains(&hand.user_id) {
+                        continue;
+                    }
                     let Some(puuid) = &hand.puuid_at_deal else {
                         continue;
                     };
@@ -796,39 +844,52 @@ impl Store {
                         });
                     }
                 }
-                let mut entrants = Vec::new();
-                for member in &members {
-                    let Some(player) = report
-                        .players
-                        .iter()
-                        .find(|p| p.puuid == member.puuid && p.team_id == owner_team)
-                    else {
-                        continue;
-                    };
-                    let hand = round.hands.iter().find(|h| h.user_id == member.user_id);
-                    let needs_previous = hand
-                        .map(|hand| hand.needs_previous_damage())
-                        .transpose()?
-                        .unwrap_or(false);
-                    let previous_damage = if needs_previous {
-                        previous_damage(&mut tx, &member.puuid, report.started_at).await?
+            }
+            let mut entrants = Vec::new();
+            let mut extras = RoundExtras::default();
+            for member in &members {
+                let Some(player) = report.players.iter()
+                    .find(|p| p.puuid == member.puuid && p.team_id == owner_team) else { continue };
+                let hand = round.as_ref().and_then(|round| round.hands.iter().find(|h| h.user_id == member.user_id));
+                let card = hand.map(|hand| hand.card()).transpose()?;
+                let variant = round_effects::variant(card.as_ref());
+                let previous_damage = if hand.map(|hand| hand.needs_previous_damage()).transpose()?.unwrap_or(false) {
+                    previous_damage(&mut tx, &member.puuid, report.started_at).await?
+                } else { None };
+                if report.game_duration >= 300 {
+                    if matches!(variant, Some("lossStreak" | "winStreak")) {
+                        let top = variant == Some("winStreak");
+                        let room_key = top.then_some(owner.room_key.as_str());
+                        let count = round_effects::load_streak(&mut tx, member.user_id, report.started_at, top, room_key).await?;
+                        extras.history.insert(member.user_id, count);
+                    }
+                    if let Some(action) = round_effects::loan_action(&mut tx, member.user_id, &report, variant == Some("damageLoan")).await? {
+                        extras.loans.insert(member.user_id, action);
+                    }
+                }
+                entrants.push(Entrant { player, nickname: member.nickname.clone(), hand, user_id: member.user_id, previous_damage });
+            }
+            if report.game_duration >= 300 {
+                if let Some(holder) = entrants.iter().find(|entrant| entrant.hand.and_then(|hand| hand.card().ok())
+                    .as_ref().is_some_and(|card| round_effects::variant(Some(card)) == Some("claimCredit"))) {
+                    extras.claim = Some(Claim::new(holder, &entrants));
+                }
+            }
+            if entrants.iter().any(|entrant| entrant.hand.is_some()) || !extras.loans.is_empty() {
+                let city = round.as_ref().and_then(|round| round.city);
+                if city == Some(crate::city::City::PerfectFarewell) {
+                    if report.game_duration >= 300 {
+                        extras.farewell = crate::city::farewell_history(&mut tx, &owner.room_key, report.started_at).await?;
                     } else {
-                        None
-                    };
-                    entrants.push(Entrant {
-                        player,
-                        nickname: member.nickname.clone(),
-                        hand,
-                        user_id: member.user_id,
-                        previous_damage,
-                    });
+                        sqlx::query("UPDATE rooms SET farewell_queued=1 WHERE id=?")
+                            .bind(owner.room_id).execute(&mut *tx).await?;
+                    }
                 }
-                if entrants.iter().any(|entrant| entrant.hand.is_some()) {
-                    let settled = settle_for_city(&report, &entrants, round.city)?;
-                    round_id = Some(round.id);
-                    hex_result =
-                        Some(serde_json::to_string(&settled).expect("serializable settlement"));
-                }
+                let settled = settle_with_extras(&report, &entrants, &Default::default(), city, &extras)?;
+                round_effects::record_loans(&mut tx, &report, &members, &extras, &settled.players).await?;
+                claim_deadline = settled.players.iter().find_map(|row| row.claim_vote.as_ref().filter(|vote| vote.pending).map(|vote| vote.deadline));
+                round_id = round.as_ref().map(|round| round.id);
+                hex_result = Some(serde_json::to_string(&settled).expect("serializable settlement"));
             }
         }
         attach_room_game(
@@ -841,9 +902,52 @@ impl Store {
             hex_result.as_deref(),
         )
         .await?;
+        if let Some(deadline) = claim_deadline {
+            sqlx::query("INSERT INTO match_claim_votes(room_key,platform_id,game_id,deadline) VALUES(?,?,?,?)")
+                .bind(&owner.room_key).bind(&report.platform_id).bind(&report.game_id).bind(deadline).execute(&mut *tx).await?;
+        }
         tx.commit().await?;
         Ok(ReportReceipt { duplicate: false })
     }
+}
+
+fn saved_review_context(body: &str) -> Result<ReviewContext, sqlx::Error> {
+    let mut value: Value = decode(body)?;
+    serde_json::from_value(value["reviewContext"].take()).map_err(|error| sqlx::Error::Decode(Box::new(error)))
+}
+
+async fn remove_claim(connection: &mut SqliteConnection, room_key: &str, platform: &str, game_id: &str) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM match_claim_votes WHERE room_key=? AND platform_id=? AND game_id=?")
+        .bind(room_key).bind(platform).bind(game_id).execute(connection).await?;
+    Ok(())
+}
+
+async fn replay_settlement(connection: &mut SqliteConnection, room_key: &str, room_code: &str, platform: &str, game_id: &str, context: &ReviewContext) -> Result<(), sqlx::Error> {
+        let (started_at, game_duration, game_mode, map_id, queue_id, winning_team_id) =
+            sqlx::query_as(
+                "SELECT started_at,duration_seconds,game_mode,map_id,queue_id,winning_team_id
+                 FROM match WHERE platform_id=? AND game_id=?",
+            ).bind(platform).bind(game_id).fetch_one(&mut *connection).await?;
+        let players = sqlx::query_as::<_, SavedPlayer>(
+            "SELECT participant_id,puuid,game_name,champion_id,team_id,stats_json
+             FROM match_player WHERE platform_id=? AND game_id=? ORDER BY participant_id",
+        ).bind(platform).bind(game_id).fetch_all(&mut *connection).await?.into_iter()
+            .map(Player::try_from).collect::<Result<_, _>>()?;
+        let report = MatchReport {
+            room_code: room_code.into(),
+            platform_id: platform.into(),
+            game_id: game_id.into(),
+            started_at, game_duration, game_mode, map_id, queue_id, winning_team_id,
+            team_towers: context.team_towers,
+            players,
+        };
+        let entrants = context.entrants(&report.players)?;
+        let result = settle_with_extras(&report, &entrants, &context.decisions, context.city, &context.extras)?;
+        sqlx::query("UPDATE room_match SET hex_result=? WHERE room_key=? AND platform_id=? AND game_id=?")
+            .bind(serde_json::to_string(&result).expect("serializable settlement"))
+            .bind(room_key).bind(platform).bind(game_id)
+            .execute(&mut *connection).await?;
+    Ok(())
 }
 
 impl TryFrom<SavedPlayer> for Player {

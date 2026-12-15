@@ -1,0 +1,28 @@
+@echo off
+setlocal DisableDelayedExpansion
+title HexOffField Collector
+set "HEX_COLLECTOR_FILE=%~f0"
+set "HEX_COLLECTOR_HELP="
+if /i "%~1"=="--help" set "HEX_COLLECTOR_HELP=1"
+echo HexOffField Collector
+powershell.exe -NoLogo -NoProfile -Command ^
+  "$ErrorActionPreference='Stop'; $digest='@PAYLOAD_SHA256@'; $origin='@ORIGIN@';" ^
+  "$root=Join-Path $env:LOCALAPPDATA 'HexOffField\Collector'; $release=Join-Path $root $digest; $python=Join-Path $release 'python.exe';" ^
+  "if (-not [IO.File]::Exists($python)) {" ^
+  "  Write-Host 'Preparing the collector...'; [IO.Directory]::CreateDirectory($root) | Out-Null;" ^
+  "  $text=[IO.File]::ReadAllText($env:HEX_COLLECTOR_FILE); $marker=[string][char]58+'HEX_PAYLOAD'; $offset=$text.LastIndexOf($marker,[StringComparison]::Ordinal);" ^
+  "  if ($offset -lt 0) { throw 'The collector file is incomplete. Download it again.' };" ^
+  "  $bytes=[Convert]::FromBase64String($text.Substring($offset+$marker.Length));" ^
+  "  $sha=[Security.Cryptography.SHA256]::Create(); try { $actual=[BitConverter]::ToString($sha.ComputeHash($bytes)).Replace('-','').ToLowerInvariant() } finally { $sha.Dispose() };" ^
+  "  if ($actual -cne $digest) { throw 'The collector file is damaged. Download it again.' };" ^
+  "  $stage=Join-Path $root ('stage-'+[Guid]::NewGuid().ToString('N')); $archive=$stage+'.zip';" ^
+  "  [IO.File]::WriteAllBytes($archive,$bytes); Add-Type -AssemblyName System.IO.Compression.FileSystem;" ^
+  "  try { [IO.Compression.ZipFile]::ExtractToDirectory($archive,$stage);" ^
+  "    try { [IO.Directory]::Move($stage,$release) } catch { if (-not [IO.File]::Exists($python)) { throw } };" ^
+  "  } finally { [IO.File]::Delete($archive) }" ^
+  "};" ^
+  "$collector=Join-Path $release 'collector.py'; if ($env:HEX_COLLECTOR_HELP) { & $python $collector --help } else { & $python $collector watch --interactive --server $origin }; exit $LASTEXITCODE"
+set "HEX_COLLECTOR_EXIT=%ERRORLEVEL%"
+if not "%HEX_COLLECTOR_EXIT%"=="0" pause
+exit /b %HEX_COLLECTOR_EXIT%
+:HEX_PAYLOAD

@@ -43,7 +43,7 @@ export function AdminGameDetail({ record, close }) {
   const path = `/admin/games/${encodeURIComponent(record.roomKey)}/${encodeURIComponent(record.platformId)}/${encodeURIComponent(record.gameId)}`
   const resource = useAdminResource(path)
   const data = resource.data
-  const assets = useAssets()
+  const assets = useAssets({ items: Boolean(data), augments: Boolean(data) })
   return <AdminModal title={`房间 ${record.roomCode} · 对局详情`} close={close}>
     {resource.loading && <p className="admin-feedback" role="status">正在读取本局详细记录…</p>}
     {resource.error && <AdminError error={resource.error} retry={resource.retry} />}

@@ -10,7 +10,7 @@ use sqlx::{
 };
 
 use crate::{
-    collector::{Gameflow, ObservedGameflow},
+    collector::{GamePhase, Gameflow, ObservedGameflow},
     draft::{DraftError, DraftView},
     history::GameKey,
     matches::{RoomDamageLeaders, latest_room_game, room_damage_leaders},
@@ -28,6 +28,7 @@ pub enum StoreError {
     AlreadyInRoom,
     RoomMissing,
     RoomFull,
+    NotSpectating,
     RoomOwnerOnly,
     InvalidKickTarget,
     CollectorUnauthorized,
@@ -38,6 +39,8 @@ pub enum StoreError {
     InvalidSimulationRoster,
     ReviewForbidden,
     ReviewClosed,
+    ClaimForbidden,
+    ClaimClosed,
     Draft(DraftError),
     Database(sqlx::Error),
 }
@@ -62,6 +65,8 @@ pub struct Store(pub(crate) SqlitePool);
 pub struct User {
     pub id: i64,
     pub nickname: String,
+    pub avatar_updated_at: Option<i64>,
+    pub lowest_damage_effect: String,
     pub is_admin: bool,
     pub is_super_admin: bool,
     pub riot_id: Option<String>,
@@ -76,6 +81,8 @@ pub struct User {
 pub struct PublicUser {
     pub id: i64,
     pub nickname: String,
+    pub avatar_updated_at: Option<i64>,
+    pub lowest_damage_effect: String,
     pub is_admin: bool,
     pub is_super_admin: bool,
     pub riot_id: Option<String>,
@@ -93,6 +100,8 @@ impl User {
         PublicUser {
             id: self.id,
             nickname: self.nickname.clone(),
+            avatar_updated_at: self.avatar_updated_at,
+            lowest_damage_effect: self.lowest_damage_effect.clone(),
             is_admin: self.is_admin,
             is_super_admin: self.is_super_admin,
             riot_id,
@@ -111,12 +120,23 @@ impl User {
 struct Member {
     id: i64,
     nickname: String,
+    avatar_updated_at: Option<i64>,
     joined_at: i64,
     identity_verified: bool,
     #[serde(skip)]
     puuid: Option<String>,
     #[sqlx(skip)]
     in_lol_party: Option<bool>,
+    #[sqlx(skip)]
+    in_match: bool,
+}
+
+#[derive(FromRow, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Spectator {
+    id: i64,
+    nickname: String,
+    avatar_updated_at: Option<i64>,
 }
 
 #[derive(Serialize)]
@@ -126,11 +146,14 @@ pub struct Room {
     owner_id: i64,
     capacity: i64,
     members: Vec<Member>,
+    spectators: Vec<Spectator>,
+    spectating: bool,
     draft: Option<DraftView>,
     latest_game: Option<GameKey>,
     damage_leaders: RoomDamageLeaders,
     gameflow: Option<ObservedGameflow>,
     can_kick_members: bool,
+    farewell_queued: bool,
 }
 
 #[derive(FromRow)]
@@ -147,6 +170,18 @@ pub(crate) async fn find_room(
 ) -> Result<Option<RoomRow>, sqlx::Error> {
     sqlx::query_as("SELECT r.id, r.code, r.owner_id, r.room_key AS key FROM rooms r JOIN members m ON m.room_id = r.id WHERE m.user_id = ?")
         .bind(user_id).fetch_optional(connection).await
+}
+
+// Viewing does not grant the permissions that require a player seat.
+pub(crate) async fn find_viewed_room(
+    connection: &mut SqliteConnection,
+    user_id: i64,
+) -> Result<Option<RoomRow>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT r.id, r.code, r.owner_id, r.room_key AS key FROM rooms r WHERE r.id = COALESCE(
+            (SELECT room_id FROM members WHERE user_id=?1),
+            (SELECT room_id FROM room_spectators WHERE user_id=?1))",
+    ).bind(user_id).fetch_optional(connection).await
 }
 
 async fn add_member(
@@ -193,8 +228,10 @@ impl Store {
         let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
         let mut retired_new_families = Vec::new();
         for card in crate::draft::CARDS.iter() {
-            let inserted = sqlx::query("INSERT INTO hex_catalog(id,family,version,body,enabled,current,created_at) VALUES(?,?,1,?,1,1,?) ON CONFLICT DO NOTHING")
-                .bind(&card.id).bind(&card.id).bind(serde_json::to_string(card)?).bind(now()).execute(&mut *tx).await?;
+            let enabled = !matches!(card.id.as_str(),
+                "enchanter_push" | "enchanter_sustain" | "enchanter_backline" | "enchanter_control");
+            let inserted = sqlx::query("INSERT INTO hex_catalog(id,family,version,body,enabled,current,created_at) VALUES(?,?,1,?,?,1,?) ON CONFLICT DO NOTHING")
+                .bind(&card.id).bind(&card.id).bind(serde_json::to_string(card)?).bind(enabled).bind(now()).execute(&mut *tx).await?;
             if inserted.rows_affected() > 0 && matches!(card.id.as_str(),
                 "v2_fun_08" | "v2_tactic_02" | "v2_tactic_13" | "v2_tactic_11" | "v2_tactic_19"
             ) {
@@ -220,6 +257,48 @@ impl Store {
         for family in retired_new_families {
             sqlx::query("UPDATE hex_catalog SET enabled=0 WHERE family=? AND current=1")
                 .bind(family).execute(&mut *tx).await?;
+        }
+        // Relabel catalog versions without changing IDs, rules, or draw status.
+        let prior_categories: Vec<String> = sqlx::query_scalar(
+            "SELECT body FROM hex_catalog WHERE json_extract(body,'$.category') IS NOT '增伤'",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        for body in prior_categories {
+            let card: crate::draft::Card = serde_json::from_str(&body)?;
+            let category = card.rule.as_ref().map(crate::hex_rules::Rule::category)
+                .or_else(|| crate::draft::LEGACY_CARDS.iter().find(|legacy| legacy.id == card.id)
+                    .map(|legacy| legacy.category.as_str()));
+            if let Some(category) = category.filter(|category| *category != card.category) {
+                sqlx::query("UPDATE hex_catalog SET body=json_set(body,'$.category',?) WHERE id=?")
+                    .bind(category).bind(&card.id).execute(&mut *tx).await?;
+            }
+        }
+        // Publish a new ID so dealt hands and saved results keep their rules.
+        // Carry forward administrator settings, including cards paused in the draw pool.
+        let current_cards: Vec<(String, i64, String, bool)> = sqlx::query_as(
+            "SELECT family,version,body,enabled FROM hex_catalog WHERE current=1",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        for (family, version, body, enabled) in current_cards {
+            let mut card: crate::draft::Card = serde_json::from_str(&body)?;
+            if family == "v2_tactic_17" && card.id.ends_with("_balance_20261213") && card.name == "高手" {
+                sqlx::query("UPDATE hex_catalog SET body=json_set(body,'$.name','连贯节奏') WHERE id=?")
+                    .bind(&card.id).execute(&mut *tx).await?;
+            }
+            let Some(rule) = card.rule.as_ref() else { continue };
+            if card.halve_on_high_death_share || !rule.converts_taken_damage() {
+                continue;
+            }
+            let old_id = card.id;
+            card.id = format!("{old_id}_death_share");
+            card.halve_on_high_death_share = true;
+            assert!(crate::hex_rules::normalize_card(&mut card));
+            sqlx::query("UPDATE hex_catalog SET current=0 WHERE id=?")
+                .bind(old_id).execute(&mut *tx).await?;
+            sqlx::query("INSERT INTO hex_catalog(id,family,version,body,enabled,current,created_at) VALUES(?,?,?,?,?,1,?)")
+                .bind(&card.id).bind(family).bind(version + 1).bind(serde_json::to_string(&card)?).bind(enabled).bind(now()).execute(&mut *tx).await?;
         }
         tx.commit().await?;
         Ok(Self(pool))
@@ -299,7 +378,7 @@ impl Store {
         let Some(token_hash) = token_hash else {
             return Ok(None);
         };
-        Ok(sqlx::query_as("SELECT u.* FROM users u JOIN sessions s ON s.user_id = u.id WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled=0")
+        Ok(sqlx::query_as("SELECT u.id,u.nickname,u.avatar_updated_at,u.lowest_damage_effect,u.is_admin,u.is_super_admin,u.riot_id,u.tag_line,u.pending_name,u.pending_tag,u.binding_error FROM users u JOIN sessions s ON s.user_id = u.id WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled=0")
             .bind(token_hash).bind(now()).fetch_optional(&self.0).await?)
     }
 
@@ -326,13 +405,20 @@ impl Store {
 
     pub async fn room_for(&self, user_id: i64) -> Result<Option<Room>, StoreError> {
         let mut tx = self.0.begin().await?;
-        let Some(room) = find_room(&mut tx, user_id).await? else {
+        let Some(room) = find_viewed_room(&mut tx, user_id).await? else {
             tx.commit().await?;
             return Ok(None);
         };
-        let mut members: Vec<Member> = sqlx::query_as("SELECT u.id, u.nickname, m.joined_at, u.puuid IS NOT NULL AS identity_verified, u.puuid FROM members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ? ORDER BY m.id")
+        let mut members: Vec<Member> = sqlx::query_as("SELECT u.id, u.nickname, u.avatar_updated_at, m.joined_at, u.puuid IS NOT NULL AS identity_verified, u.puuid FROM members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ? ORDER BY m.id")
             .bind(room.id).fetch_all(&mut *tx).await?;
+        let spectators: Vec<Spectator> = sqlx::query_as(
+            "SELECT u.id, u.nickname, u.avatar_updated_at FROM room_spectators s
+             JOIN users u ON u.id=s.user_id WHERE s.room_id=? ORDER BY s.joined_at, s.user_id",
+        ).bind(room.id).fetch_all(&mut *tx).await?;
+        let spectating = spectators.iter().any(|spectator| spectator.id == user_id);
         let draft = DraftView::load(&mut tx, room.id, user_id).await?;
+        let farewell_queued = sqlx::query_scalar("SELECT farewell_queued FROM rooms WHERE id=?")
+            .bind(room.id).fetch_one(&mut *tx).await?;
         let latest_game = latest_room_game(&mut tx, &room.key).await?;
         let damage_leaders = room_damage_leaders(&mut tx, &room.key).await?;
         let gameflow = Gameflow::load(&mut tx, room.id).await?;
@@ -346,17 +432,26 @@ impl Store {
                 }
             }
         }
+        if gameflow.as_ref().is_some_and(|flow| matches!(flow.phase, GamePhase::InProgress | GamePhase::InGame)) {
+            for member in &mut members {
+                member.in_match = member.id == room.owner_id || (member.identity_verified
+                    && draft.as_ref().is_some_and(|draft| draft.has_active_player(member.id)));
+            }
+        }
         tx.commit().await?;
         Ok(Some(Room {
             code: room.code,
             owner_id: room.owner_id,
             capacity: CAPACITY,
             members,
+            spectators,
+            spectating,
             draft,
             latest_game,
             damage_leaders,
             gameflow,
             can_kick_members: room.owner_id == user_id,
+            farewell_queued,
         }))
     }
 
@@ -367,7 +462,7 @@ impl Store {
 
     pub async fn create_room(&self, user_id: i64) -> Result<(), StoreError> {
         let mut tx = self.room_write().await?;
-        if find_room(&mut tx, user_id).await?.is_none() {
+        if find_viewed_room(&mut tx, user_id).await?.is_none() {
             let room_id = loop {
                 let code: String = (0..6)
                     .map(|_| ROOM_CODE_CHARS[rand::random_range(0..ROOM_CODE_CHARS.len())] as char)
@@ -386,7 +481,7 @@ impl Store {
 
     pub async fn join_room(&self, user_id: i64, code: &str) -> Result<(), StoreError> {
         let mut tx = self.room_write().await?;
-        if let Some(room) = find_room(&mut tx, user_id).await? {
+        if let Some(room) = find_viewed_room(&mut tx, user_id).await? {
             if room.code != code {
                 return Err(StoreError::AlreadyInRoom);
             }
@@ -403,10 +498,39 @@ impl Store {
             .bind(room_id)
             .fetch_one(&mut *tx)
             .await?;
+        if count < CAPACITY {
+            add_member(&mut tx, user_id, room_id).await?;
+        } else {
+            sqlx::query("INSERT INTO room_spectators (user_id,room_id,joined_at) VALUES (?,?,?)")
+                .bind(user_id).bind(room_id).bind(now()).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn take_room_seat(&self, user_id: i64, code: &str) -> Result<(), StoreError> {
+        let mut tx = self.room_write().await?;
+        let room = find_viewed_room(&mut tx, user_id).await?.ok_or(StoreError::RoomMissing)?;
+        if room.code != code {
+            return Err(StoreError::RoomMissing);
+        }
+        // Retry safely if the first request took the seat but its response was lost.
+        if find_room(&mut tx, user_id).await?.is_some() {
+            return Ok(());
+        }
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM members WHERE room_id=?")
+            .bind(room.id).fetch_one(&mut *tx).await?;
         if count >= CAPACITY {
             return Err(StoreError::RoomFull);
         }
-        add_member(&mut tx, user_id, room_id).await?;
+        let removed = sqlx::query("DELETE FROM room_spectators WHERE user_id=? AND room_id=?")
+            .bind(user_id).bind(room.id).execute(&mut *tx).await?.rows_affected();
+        if removed != 1 {
+            return Err(StoreError::NotSpectating);
+        }
+        let promoted_at = now();
+        sqlx::query("INSERT INTO members (user_id,room_id,joined_at,promoted_at) VALUES (?,?,?,?)")
+            .bind(user_id).bind(room.id).bind(promoted_at).bind(promoted_at).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -447,6 +571,8 @@ impl Store {
 
     pub async fn leave_room(&self, user_id: i64) -> Result<(), StoreError> {
         let mut tx = self.room_write().await?;
+        sqlx::query("DELETE FROM room_spectators WHERE user_id=?")
+            .bind(user_id).execute(&mut *tx).await?;
         if let Some(room) = find_room(&mut tx, user_id).await? {
             sqlx::query("DELETE FROM members WHERE user_id = ?")
                 .bind(user_id)

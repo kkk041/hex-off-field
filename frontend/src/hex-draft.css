@@ -14,6 +14,7 @@
 .hex-waiting .button { min-width: 174px; min-height: 48px; }
 
 .hex-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: clamp(9px, 2vw, 24px); margin: 18px auto 0; max-width: 1020px; padding: 0; list-style: none; }
+.hex-options[data-four] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .hex-slot { display: flex; min-width: 0; flex-direction: column; gap: 8px; }
 .hex-target-note { color:#c9d7e5; font-size:12px; line-height:1.6; margin:0; }
 .hex-reveal { flex: 1; display: grid; min-width: 0; perspective: 850px; }
@@ -35,7 +36,6 @@
 .hex-card-back svg { width: 28px; height: 28px; }
 .hex-face {
   --sigil: #f7d98c;
-  --sigil-position: 0%;
   display: grid;
   min-height: 304px;
   align-content: start;
@@ -45,10 +45,8 @@
   background: radial-gradient(ellipse at 50% 22%, #192b3d, #0c1725 72%);
   border: 1px solid #ad9063;
 }
-.hex-face[data-category="risk"] { --sigil: #8ee2e4; --sigil-position: 25%; }
-.hex-face[data-category="duel"] { --sigil: #a9bfff; --sigil-position: 50%; }
-.hex-face[data-category="role"] { --sigil: #a5eadb; --sigil-position: 75%; }
-.hex-face[data-category="fun"] { --sigil: #e2c5ff; --sigil-position: 100%; }
+.hex-face[data-category="增伤"] { --sigil: #8ee2e4; }
+.hex-face[data-category="趣味"] { --sigil: #e2c5ff; border-color: #8265aa; background: radial-gradient(ellipse at 50% 22%, #2a203c, #111525 72%); }
 .hex-face-outgoing { position: absolute; inset: 0; overflow: hidden; }
 .hex-reroll .hex-face-outgoing { animation: hex-old-face 500ms step-end both; }
 .hex-reroll .hex-face:not(.hex-face-outgoing) { animation: hex-new-face 500ms step-end both; }
@@ -62,9 +60,13 @@
 .hex-category { color: var(--sigil); font-size: 12px; font-weight: 700; }
 .hex-face h3 { margin: 0 0 5px; font-family: "Songti SC", SimSun, serif; font-size: 23px; overflow-wrap: anywhere; }
 .hex-face p { color: var(--stage-ink); font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.hex-face .hex-damage-preview { display: grid; justify-items: inherit; gap: 2px; padding: 8px 10px; border: 1px solid #8066aa; border-radius: 9px; background: #2d2148; color: #ede2ff; }
+.hex-damage-preview span { color: #cfbce8; font-size: 11px; }
+.hex-damage-preview strong { font-size: 25px; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .hex-face .hex-detail { color: var(--stage-muted); font-size: 12px; }
 .hex-actions { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 4px; }
 .hex-actions .button { min-height: 40px; padding-inline: 8px; }
+.hex-fixed { align-self: center; color: #cbb4e2; font-size: 12px; }
 .hex-actions .hex-refresh { color: var(--stage-muted); }
 .hex-actions .hex-refresh:hover:not(:disabled) { color: var(--stage-ink); background: #293a62; }
 .hex-refresh svg, .hex-pick svg { width: 14px; height: 14px; }
@@ -72,6 +74,7 @@
 .hex-actions .hex-pick:hover:not(:disabled) { background: var(--gold); color: var(--stage); }
 .hex-hint { margin-top: 14px; text-align: center; }
 .hex-hint.error { color: #ffb3b0; }
+.hex-choice-message { margin: 13px 0 0; padding: 9px 12px; border: 1px solid #8b6e40; border-radius: 7px; color: #ffe0a0; background: #332b20; font-size: 13px; line-height: 1.5; }
 .hex-result { display: flex; align-items: flex-start; gap: 14px; margin-top: 14px; padding: 18px; border: 1px solid #8c744b; background: #0e1a28d9; border-radius: 12px; }
 .hex-result-mark { display: grid; place-items: center; width: 40px; height: 40px; flex: none; border-radius: 50%; background: var(--gold); color: var(--stage); }
 .hex-result h3 { margin: 4px 0 8px; color: var(--stage-ink); font-size: 23px; }
@@ -90,8 +93,12 @@
 
 @keyframes hex-refresh-spin { to { transform: rotate(360deg); } }
 
+@media (min-width: 681px) and (max-width: 860px) {
+  .hex-options[data-four] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 @media (max-width: 680px) {
-  .hex-options { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .hex-options, .hex-options[data-four] { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .hex-slot { min-height: 0; flex-direction: row; align-items: stretch; }
   .hex-slot-target { flex-direction: column; }
   .hex-face { min-height: 108px; padding: 8px; grid-template-columns: 54px minmax(0, 1fr); gap: 2px 8px; text-align: left; align-items: center; }
@@ -245,3 +252,7 @@
   .hex-city-solo-player { grid-template-columns: minmax(0, 1fr); }
   .hex-city-solo-bonus { gap: 2px; }
 }
+
+.hex-prediction { display: grid; gap: 5px; min-width: 0; color: var(--ink); font-size: 13px; }
+.hex-prediction input { min-height: 40px; border-color: #785992; background: var(--site-inset); }
+.hex-prediction span:last-child { min-height: 1.45em; color: var(--muted); font-size: 12px; font-weight: 500; }

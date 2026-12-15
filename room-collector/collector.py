@@ -16,7 +16,7 @@ from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPSHandler, HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from match_inspection import game_id_text, print_summary, recent_match_id, summarize_match
-from local_pairing import LocalPairing, create_pair_server
+from local_pairing import LocalPairing, PAIR_CODE, create_pair_server
 from history_sync import HistoryResults, fetch_recent, pack_match
 from room_results import RoomResults
 
@@ -370,13 +370,12 @@ PARTY_PHASES = {"Lobby", "Matchmaking", "ReadyCheck", "ChampSelect"}
 
 class PartyRoster:
     def __init__(self):
-        self.queued = None
+        self.recent = None
 
     def observe(self, gameflow, read, owner_puuid):
         phase = gameflow and gameflow["phase"]
-        if phase not in PARTY_PHASES or phase == "Lobby":
-            self.queued = None
         if phase not in PARTY_PHASES:
+            self.recent = None
             return
 
         try:
@@ -387,11 +386,13 @@ class PartyRoster:
         if (1 <= len(puuids) <= 5 and all(isinstance(puuid, str) and 1 <= len(puuid) <= 128 and puuid == puuid.strip() for puuid in puuids)
                 and len(puuids) == len(set(puuids)) and owner_puuid in puuids):
             gameflow["partyPuuids"] = sorted(puuids)
-            if phase != "Lobby":
-                self.queued = (time.monotonic(), gameflow["partyPuuids"])
-        elif phase == "ChampSelect" and self.queued and time.monotonic() - self.queued[0] <= 30:
-            # The lobby endpoint can disappear as the client switches to champion select.
-            gameflow["partyPuuids"] = self.queued[1]
+            self.recent = (time.monotonic(), gameflow["partyPuuids"])
+        elif phase != "ChampSelect" and isinstance(members, list) and owner_puuid not in puuids:
+            # The client explicitly stopped reporting the room owner in this party.
+            self.recent = None
+        elif phase == "ChampSelect" and self.recent and time.monotonic() - self.recent[0] <= 30:
+            # The lobby endpoint can disappear before we sample Matchmaking or ReadyCheck.
+            gameflow["partyPuuids"] = self.recent[1]
 
 
 def monitor_once(args, config, credentials, results, history_results=None, party_roster=None):
@@ -503,6 +504,19 @@ class DesktopPairing(LocalPairing):
         # stdin is owned by the desktop process. Exit if it closes unexpectedly.
         os._exit(0)
 
+def manual_console_code(args):
+    if os.name != "nt" or not getattr(args, "interactive", False):
+        return None
+    import msvcrt
+    if not msvcrt.kbhit() or msvcrt.getwch().lower() != "p":
+        return None
+    code = getpass.getpass("粘贴网页配对码，取消可直接回车：").strip().lower()
+    if PAIR_CODE.fullmatch(code):
+        return code
+    if code:
+        print("配对码格式有误，请重新复制。", flush=True)
+    return None
+
 
 def run_monitor(args, pairing, url, config):
     previous_message = None
@@ -514,7 +528,9 @@ def run_monitor(args, pairing, url, config):
         if config:
             pairing.publish("linked")
             try:
-                credentials, message, _ = monitor_once(args, config, credentials, room_results, history_results, party_roster)
+                credentials, message, gameflow = monitor_once(args, config, credentials, room_results, history_results, party_roster)
+                if gameflow and gameflow["phase"] == "ChampSelect" and "partyPuuids" not in gameflow:
+                    message = "已进入英雄选择，但客户端未返回组队名单，暂时无法发牌。"
             except CollectorError as error:
                 if error.status == 401:
                     config = None
@@ -526,6 +542,8 @@ def run_monitor(args, pairing, url, config):
         else:
             credentials, identity = probe_lcu(args, credentials)
             code = pairing.take_code()
+            if identity and not code:
+                code = manual_console_code(args)
             if not identity:
                 pairing.publish("waitingForLol")
                 message = "采集器正在等待英雄联盟客户端登录。"
@@ -542,7 +560,9 @@ def run_monitor(args, pairing, url, config):
                     message = str(error)
             else:
                 pairing.publish("available")
-                message = "已检测到英雄联盟，等待同桌网页打开真实战绩或房间。"
+                message = "已检测到英雄联盟，正在等 HexOffField 网页完成配对。"
+                if getattr(args, "interactive", False):
+                    message += " 如果网页未连上，按 P 输入设置里生成的配对码。"
         if message != previous_message:
             print(message, flush=True)
             previous_message = message
@@ -552,6 +572,7 @@ def run_monitor(args, pairing, url, config):
 def main():
     parser = argparse.ArgumentParser(description="同桌国服身份校验采集器")
     parser.add_argument("command", nargs="?", choices=("pair", "bind", "watch", "check", "inspect-match", "sync-history", "desktop"), default="bind")
+    parser.add_argument("--interactive", action="store_true", help="允许从 Windows 控制台手动输入配对码")
     parser.add_argument("--server", help="网站根地址，初次配对时使用")
     parser.add_argument("--site-origin", help="浏览器网站根地址；本机穿透部署可与仅本机访问的 --server 分开配置")
     parser.add_argument("--league-dir", type=Path, help="LeagueClientUx.exe 所在目录")
