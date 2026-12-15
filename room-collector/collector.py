@@ -366,6 +366,18 @@ def gameflow_from_session(session):
 
 
 PARTY_PHASES = {"Lobby", "Matchmaking", "ReadyCheck", "ChampSelect"}
+FAST_POLL_PHASES = {"Matchmaking", "ReadyCheck", "ChampSelect"}
+
+
+def monitor_delay(config, gameflow):
+    if not config:
+        return 5
+    phase = gameflow.get("phase") if isinstance(gameflow, dict) else None
+    if phase in FAST_POLL_PHASES:
+        return 1
+    if phase == "Lobby":
+        return 2
+    return 5
 
 
 class PartyRoster:
@@ -525,6 +537,7 @@ def run_monitor(args, pairing, url, config):
     history_results = HistoryResults()
     party_roster = PartyRoster()
     while True:
+        gameflow = None
         if config:
             pairing.publish("linked")
             try:
@@ -566,7 +579,7 @@ def run_monitor(args, pairing, url, config):
         if message != previous_message:
             print(message, flush=True)
             previous_message = message
-        time.sleep(5)
+        time.sleep(monitor_delay(config, gameflow))
 
 
 def main():

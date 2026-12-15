@@ -91,7 +91,7 @@ function DraftCard({ option, slot, refreshing, picking, disabled, teammates, tar
   )
 }
 
-export default function HexDraft({ room, userId, isOwner, pending, error, act }) {
+export default function HexDraft({ room, userId, isOwner, pending, error, act, visible }) {
   const draft = room.draft
   const city = cityEvents[draft?.city]
   const solo = room.members.find(member => member.id === draft?.citySoloUserId)
@@ -99,7 +99,7 @@ export default function HexDraft({ room, userId, isOwner, pending, error, act })
   const soloBonus = draft?.citySoloBonusPercent
   const cityLabel = draft?.settled ? '上一局城邦' : '本局城邦'
   const roundComplete = draft && draft.locked === draft.participants
-  const seconds = useSecondsRemaining(roundComplete ? null : draft?.deadlineAt, draft?.serverNow)
+  const seconds = useSecondsRemaining(roundComplete ? null : draft?.deadlineAt, draft?.serverNow, visible)
   const selection = draft?.selections?.find(s => s.userId === userId)
   const selected = selection?.card
   const selectedTarget = selection?.targetUserId

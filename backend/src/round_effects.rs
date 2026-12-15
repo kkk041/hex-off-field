@@ -270,7 +270,7 @@ pub(crate) async fn load_streak(
     uid: i64,
     started_at: i64,
     top: bool,
-    room_key: Option<&str>,
+    room_key: &str,
 ) -> Result<usize, sqlx::Error> {
     let prior: Vec<(Option<String>, String)> = sqlx::query_as(
         "SELECT rm.hex_result, COALESCE((SELECT CAST(p.participant_id AS TEXT) FROM match_player p
@@ -278,7 +278,7 @@ pub(crate) async fn load_streak(
          FROM room_match rm JOIN match m USING(platform_id,game_id)
          LEFT JOIN json_each(rm.member_snapshot) member ON json_extract(member.value,'$.userId')=?1
          WHERE rm.platform_id<>'SIMULATION' AND m.duration_seconds>=300 AND m.started_at<?2
-           AND (?3 IS NULL OR rm.room_key=?3) AND (?3 IS NOT NULL OR member.value IS NOT NULL)
+           AND rm.room_key=?3
          GROUP BY rm.platform_id,rm.game_id ORDER BY m.started_at DESC, rm.platform_id, rm.game_id DESC LIMIT ?4",
     ).bind(uid).bind(started_at).bind(room_key).bind(if top {5} else {3}).fetch_all(tx).await?;
     Ok(prior
@@ -451,12 +451,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn finale_cities_use_same_room_history_and_reverse_the_post_hex_score() {
+    async fn finale_cities_use_raw_room_history_and_reverse_the_post_hex_score() {
         use crate::city::{City, farewell_history};
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("finales.sqlite")).await.unwrap();
         let mut tx = store.room_write().await.unwrap();
-        let current = game(110);
+        let mut current = game(110);
+        current.players[0].stats.insert("totalDamageDealtToChampions".into(), 60_000);
         let prior = game(108);
         let other = game(109);
         let roster = members(&players(&prior, None));
@@ -471,21 +472,21 @@ mod tests {
         let card = hand("v2_tactic_01");
         let entrants = players(&current, Some(&card));
         let extras = RoundExtras {
-            farewell: farewell_history(&mut tx, "final-room", current.started_at).await.unwrap(),
+            farewell: farewell_history(&mut tx, "final-room", crate::city::FarewellMatches::RealBefore(current.started_at)).await.unwrap(),
             ..Default::default()
         };
         let score = |city| serde_json::to_value(
             settle_with_extras(&current, &entrants, &Default::default(), Some(city), &extras).unwrap()
         ).unwrap();
         let farewell = score(City::PerfectFarewell);
-        assert_eq!(farewell["players"][0]["preCityDamage"], 42_400);
-        assert_eq!(farewell["players"][0]["adjustedDamage"], 61_200);
-        assert_eq!(farewell["players"][1]["adjustedDamage"], 20_000);
+        assert_eq!(farewell["players"][0]["preCityDamage"], 60_000);
+        assert_eq!(farewell["players"][0]["adjustedDamage"], 50_000);
+        assert_eq!(farewell["players"][1]["adjustedDamage"], 30_000);
         assert_eq!(farewell["players"][2]["adjustedDamage"], 30_000);
         assert_eq!(farewell["players"][2]["cityAdjustment"]["previousGames"], 0);
         let reversed = score(City::TotalMadness);
-        assert_eq!(reversed["players"][0]["adjustedDamage"], 424);
-        assert_eq!(reversed["players"][0]["cityAdjustment"]["reversedDigits"], "00424");
+        assert_eq!(reversed["players"][0]["adjustedDamage"], 636);
+        assert_eq!(reversed["players"][0]["cityAdjustment"]["reversedDigits"], "00636");
         assert_eq!(reversed["players"][1]["adjustedDamage"], 3);
         assert_eq!(reversed["players"][1]["originalDamage"], 30_000);
     }
@@ -630,19 +631,19 @@ mod tests {
                 Some(r#"{"players":[{"participantId":1,"adjustedDamage":50000},{"participantId":2,"adjustedDamage":30000},{"participantId":3,"adjustedDamage":25000}]}"#)).await.unwrap();
         }
         let game = game(115);
-        let streak = load_streak(&mut tx, 1, game.started_at, true, Some("test-key"))
+        let streak = load_streak(&mut tx, 1, game.started_at, true, "test-key")
             .await
             .unwrap();
         assert_eq!(streak, 5);
-        assert_eq!(load_streak(&mut tx, 1, game.started_at, true, Some("another-room")).await.unwrap(), 0);
+        assert_eq!(load_streak(&mut tx, 1, game.started_at, true, "another-room").await.unwrap(), 0);
         assert_eq!(
-            load_streak(&mut tx, 3, game.started_at, false, None)
+            load_streak(&mut tx, 3, game.started_at, false, "test-key")
                 .await
                 .unwrap(),
             3
         );
         assert_eq!(
-            load_streak(&mut tx, 2, game.started_at, true, Some("test-key"))
+            load_streak(&mut tx, 2, game.started_at, true, "test-key")
                 .await
                 .unwrap(),
             0
@@ -658,15 +659,18 @@ mod tests {
         assert_eq!(result.players[0].adjusted_damage, 60_000);
         let card = hand("kill_focus");
         let entrants = players(&game, Some(&card));
-        let result = settle_with_extras(
-            &game,
-            &entrants,
-            &Default::default(),
-            Some(crate::city::City::QuickRefine),
-            &Default::default(),
-        )
-        .unwrap();
-        assert_eq!(result.players[0].pre_city_damage, Some(47_200));
-        assert_eq!(result.players[0].adjusted_damage, 50_032);
+        use crate::city::{City, QUICK_REFINE_ID};
+        let settle = |city| settle_with_extras(
+            &game, &entrants, &Default::default(), city, &Default::default(),
+        ).unwrap();
+        let legacy_city = serde_json::from_str::<City>(r#""quickRefine""#).unwrap();
+        let legacy = settle(Some(legacy_city));
+        assert_eq!(legacy.players[0].pre_city_damage, Some(47_200));
+        assert_eq!(legacy.players[0].adjusted_damage, 50_032);
+
+        let pending_city = City::for_round(false, None, 2, false, false, Some(QUICK_REFINE_ID), false);
+        let pending = settle(pending_city);
+        assert_eq!(pending.players[0].adjusted_damage, 47_200);
+        assert_eq!(serde_json::to_value(&pending.players[0].city_adjustment).unwrap()["kind"], "quickRefineUnavailable");
     }
 }

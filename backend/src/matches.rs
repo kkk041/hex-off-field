@@ -803,7 +803,15 @@ impl Store {
         let mut round_id = None;
         let mut hex_result = None;
         let mut claim_deadline = None;
-        if report.queue_id == Some(2400) && report.map_id == 12 && report.game_mode == "KIWI" {
+        let assigned_farewell = sqlx::query(
+            "DELETE FROM room_farewell_games WHERE room_id=? AND game_id=?",
+        ).bind(owner.room_id).bind(&report.game_id).execute(&mut *tx).await?.rows_affected() > 0;
+        let eligible_mode = report.queue_id == Some(2400) && report.map_id == 12 && report.game_mode == "KIWI";
+        if assigned_farewell && !eligible_mode {
+            sqlx::query("UPDATE rooms SET farewell_queued=1 WHERE id=?")
+                .bind(owner.room_id).execute(&mut *tx).await?;
+        }
+        if eligible_mode {
             let round = match_round(&mut tx, owner.room_id, report.started_at).await?;
             if let Some(round) = &round {
                 let spectators_at_start: Vec<i64> = sqlx::query_scalar(
@@ -859,8 +867,7 @@ impl Store {
                 if report.game_duration >= 300 {
                     if matches!(variant, Some("lossStreak" | "winStreak")) {
                         let top = variant == Some("winStreak");
-                        let room_key = top.then_some(owner.room_key.as_str());
-                        let count = round_effects::load_streak(&mut tx, member.user_id, report.started_at, top, room_key).await?;
+                        let count = round_effects::load_streak(&mut tx, member.user_id, report.started_at, top, &owner.room_key).await?;
                         extras.history.insert(member.user_id, count);
                     }
                     if let Some(action) = round_effects::loan_action(&mut tx, member.user_id, &report, variant == Some("damageLoan")).await? {
@@ -875,11 +882,16 @@ impl Store {
                     extras.claim = Some(Claim::new(holder, &entrants));
                 }
             }
-            if entrants.iter().any(|entrant| entrant.hand.is_some()) || !extras.loans.is_empty() {
-                let city = round.as_ref().and_then(|round| round.city);
-                if city == Some(crate::city::City::PerfectFarewell) {
+            let city = if assigned_farewell {
+                Some(crate::city::City::PerfectFarewell)
+            } else {
+                round.as_ref().and_then(|round| round.city)
+            };
+            let farewell = city == Some(crate::city::City::PerfectFarewell);
+            if farewell || entrants.iter().any(|entrant| entrant.hand.is_some()) || !extras.loans.is_empty() {
+                if farewell {
                     if report.game_duration >= 300 {
-                        extras.farewell = crate::city::farewell_history(&mut tx, &owner.room_key, report.started_at).await?;
+                        extras.farewell = crate::city::farewell_history(&mut tx, &owner.room_key, crate::city::FarewellMatches::RealBefore(report.started_at)).await?;
                     } else {
                         sqlx::query("UPDATE rooms SET farewell_queued=1 WHERE id=?")
                             .bind(owner.room_id).execute(&mut *tx).await?;

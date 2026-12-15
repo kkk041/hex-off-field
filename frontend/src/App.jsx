@@ -97,8 +97,7 @@ function Auth({ pending, error, submit, clearError, requiresInvite }) {
         </div>
       </section>
       <section className="auth-form-area" aria-labelledby="auth-title">
-        {desktop && <div className="desktop-auth-brand"><img src={`${import.meta.env.BASE_URL}hexofffield-logo.png`} width="44" height="44" alt="" />HexOffField</div>}
-        <h1 id="auth-title">{register ? '创建账号' : desktop ? '登录' : '登录 HexOffField'}</h1>
+        <h1 id="auth-title">{register ? '创建账号' : '登录 HexOffField'}</h1>
         <div className="mode-switch" role="group" aria-label="账号操作">
           <button type="button" aria-pressed={!register} onClick={() => switchMode(false)} disabled={!!pending}>登录</button>
           <button type="button" aria-pressed={register} onClick={() => switchMode(true)} disabled={!!pending}>注册</button>
@@ -145,10 +144,9 @@ function Lobby({ code, setCode, pending, error, act, clearError, heading }) {
       <header className="page-heading">
         <h1 tabIndex={-1} ref={heading}>房间大厅</h1>
       </header>
-      {desktop && <div className="desktop-lobby-cover"><Swords aria-hidden="true" /><h2>海克斯大乱斗</h2></div>}
       <div className="room-actions">
         <section className="action-panel" aria-labelledby="create-title">
-          <div className="action-heading"><h2 id="create-title">{desktop ? '发起开黑' : '海克斯大乱斗'}</h2><p>最多五人，进房先选局外海克斯。</p></div>
+          <div className="action-heading"><h2 id="create-title">海克斯大乱斗</h2><p>最多五人，进房先选局外海克斯。</p></div>
           <button className="button primary" disabled={!!pending} onClick={() => act('create', '/rooms')}>
             {pending === 'create' ? '正在创建…' : '创建房间'}<ArrowRight aria-hidden="true" />
           </button>

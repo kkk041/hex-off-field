@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 
-export default function useSecondsRemaining(deadlineAt, serverNow) {
+export default function useSecondsRemaining(deadlineAt, serverNow, active = true) {
   const deadline = useMemo(() => {
     if (!deadlineAt) return null
     return performance.now() + deadlineAt - serverNow
@@ -8,12 +8,17 @@ export default function useSecondsRemaining(deadlineAt, serverNow) {
   const [sample, setSample] = useState(() => performance.now())
 
   useEffect(() => {
-    if (deadline === null) return
-    function update() { setSample(performance.now()) }
+    if (deadline === null || !active) return
+    let timer
+    function update() {
+      const now = performance.now()
+      setSample(now)
+      const remaining = deadline - now
+      if (remaining > 0) timer = window.setTimeout(update, Math.max(1, remaining % 1000 || 1000))
+    }
     update()
-    const ticker = window.setInterval(update, 200)
-    return () => window.clearInterval(ticker)
-  }, [deadline])
+    return () => window.clearTimeout(timer)
+  }, [deadline, active])
 
   return deadline === null ? 0 : Math.max(0, Math.ceil((deadline - sample) / 1000))
 }

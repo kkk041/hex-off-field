@@ -24,16 +24,17 @@ export const cityEvents = {
     route: 'quick-refine',
     name: '顷刻炼化',
     scope: '全房共享',
-    effect: '亲手击杀后 1 秒内再次击杀敌方英雄，每次伤害加 3%。',
-    detail: '按毫秒比较你相邻两次亲手击杀，首杀不计。连续三杀若两段间隔都不超过 1 秒，就加 6%。无加成上限。',
+    effect: '从你打伤对面英雄的第一下算起，1 秒内亲手把他秒掉，结算伤害就加 3%。',
+    detail: '这局第一杀也算，秒得越多加得越多，上不封顶。',
+    pausedReason: '赛后还查不到秒杀次数，这个城邦暂时抽不到。',
   },
   perfectFarewell: {
     route: 'perfect-farewell',
     name: '完美谢幕',
     scope: '房主手动开启',
     manual: true,
-    effect: '最后一局，用每个人在这个房间的平均伤害决出排名。',
-    detail: '只算各自参加的有效对局，包含本局。按海克斯结算伤害取平均，四舍五入。以往没有海克斯结算的场次使用原始伤害。',
+    effect: '这把打完，按每个人在这个房间的原始平均伤害排名。',
+    detail: '把每个人在这个房间打过的全部有效对局原始伤害加起来，再除以他自己的参赛局数。这把也算，所有局外海克斯加成都不计入平均。',
   },
   totalMadness: {
     route: 'total-madness',
@@ -60,12 +61,13 @@ export function cityRuleDetail(city, damageCapPercent) {
 export function cityAdjustmentText(adjustment) {
   if (adjustment.kind === 'perfectFarewell') {
     const prior = Number(adjustment.previousDamage).toLocaleString('zh-CN')
-    return '前 ' + adjustment.previousGames + ' 局共 ' + prior + ' 伤害 · 加上本局后取平均'
+    return '前 ' + adjustment.previousGames + ' 局共 ' + prior + ' 原始伤害 · 加上本局原始伤害后取平均'
   }
   if (adjustment.kind === 'totalMadness') return '倒序得到 ' + adjustment.reversedDigits
+  if (adjustment.kind === 'quickRefineUnavailable') return '这局查不到秒杀次数，伤害照常结算。'
   if (adjustment.kind === 'quickRefine') {
-    if (adjustment.quickKills == null) return '未读到完整击杀时间线'
-    return adjustment.quickKills + ' 次极速接杀 · 伤害 +' + adjustment.percent + '%'
+    if (adjustment.quickKills == null) return '旧规则 · 未读到完整击杀时间线'
+    return '旧规则 · ' + adjustment.quickKills + ' 次接杀 · 伤害 +' + adjustment.percent + '%'
   }
   if (adjustment.kind === 'heartsteel') {
     if (adjustment.equipped == null) return '装备记录不全 · 伤害照常结算'

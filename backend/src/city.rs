@@ -45,7 +45,9 @@ pub(crate) enum City {
     Heartsteel,
     Chaos,
     ChaosUncapped,
+    // Keep the original enum value for saved review contexts.
     QuickRefine,
+    QuickRefineUnavailable,
     PerfectFarewell,
     TotalMadness,
 }
@@ -55,7 +57,7 @@ impl City {
         match shared {
             Some(PERFECT_FAREWELL_ID) => return Some(Self::PerfectFarewell),
             Some(TOTAL_MADNESS_ID) => return Some(Self::TotalMadness),
-            Some(QUICK_REFINE_ID) => return Some(Self::QuickRefine),
+            Some(QUICK_REFINE_ID) => return Some(Self::QuickRefineUnavailable),
             Some(HEARTSTEEL_ID) => return Some(Self::Heartsteel),
             Some(CHAOS_ID) => return Some(Self::chaos(chaos_cap_enabled)),
             _ => {}
@@ -85,7 +87,7 @@ impl City {
         match self {
             Self::LittleK => LITTLE_K_ID,
             Self::Heartsteel => HEARTSTEEL_ID,
-            Self::QuickRefine => QUICK_REFINE_ID,
+            Self::QuickRefine | Self::QuickRefineUnavailable => QUICK_REFINE_ID,
             Self::PerfectFarewell => PERFECT_FAREWELL_ID,
             Self::TotalMadness => TOTAL_MADNESS_ID,
             Self::Chaos | Self::ChaosUncapped => CHAOS_ID,
@@ -94,7 +96,7 @@ impl City {
     }
 
     pub(crate) fn shared_id(self) -> Option<&'static str> {
-        matches!(self, Self::Heartsteel | Self::Chaos | Self::ChaosUncapped | Self::QuickRefine).then(|| self.id())
+        matches!(self, Self::Heartsteel | Self::Chaos | Self::ChaosUncapped).then(|| self.id())
     }
 
     pub(crate) fn finale_id(self) -> Option<&'static str> {
@@ -111,7 +113,7 @@ impl City {
 
     pub(crate) fn solo_user_id(self) -> Option<i64> {
         match self {
-            Self::LittleK | Self::Heartsteel | Self::Chaos | Self::ChaosUncapped | Self::QuickRefine | Self::PerfectFarewell | Self::TotalMadness => None,
+            Self::LittleK | Self::Heartsteel | Self::Chaos | Self::ChaosUncapped | Self::QuickRefine | Self::QuickRefineUnavailable | Self::PerfectFarewell | Self::TotalMadness => None,
             Self::DormVsSolo(id, _) | Self::DormVsSoloReduced(id, _) | Self::Isolated(id, _) => Some(id),
         }
     }
@@ -151,8 +153,8 @@ pub(crate) async fn draw<'e>(
     participants: i64,
 ) -> Result<Option<City>, sqlx::Error> {
     let settings: Vec<(String, u8, bool)> = sqlx::query_as(
-        "SELECT id, probability, damage_cap_enabled FROM city_settings WHERE enabled=1 ORDER BY id",
-    ).fetch_all(executor).await?;
+        "SELECT id, probability, damage_cap_enabled FROM city_settings WHERE enabled=1 AND id<>? ORDER BY id",
+    ).bind(QUICK_REFINE_ID).fetch_all(executor).await?;
     let mut remaining = i64::from(roll);
     for (id, probability, damage_cap_enabled) in settings {
         remaining -= i64::from(probability);
@@ -160,7 +162,6 @@ pub(crate) async fn draw<'e>(
             return Ok(match id.as_str() {
                 LITTLE_K_ID => Some(City::LittleK),
                 DORM_VS_SOLO_ID => solo_user_id.map(|id| City::Isolated(id, participants)),
-                QUICK_REFINE_ID => Some(City::QuickRefine),
                 TOTAL_MADNESS_ID => Some(City::TotalMadness),
                 HEARTSTEEL_ID => Some(City::Heartsteel),
                 CHAOS_ID => Some(City::chaos(damage_cap_enabled)),
@@ -196,6 +197,7 @@ pub(crate) enum CityAdjustment {
     TotalMadness { reversed_digits: String },
     Heartsteel { equipped: Option<bool>, percent: i64 },
     QuickRefine { quick_kills: Option<i64>, percent: i64 },
+    QuickRefineUnavailable,
     Chaos { kills: i64, deaths: i64, gain_percent: i64, loss_percent: i64, percent: i64 },
 }
 
@@ -209,7 +211,7 @@ pub(crate) fn award(city: City, report: &MatchReport, entrants: &[Entrant<'_>], 
         City::DormVsSolo(solo, participants) | City::DormVsSoloReduced(solo, participants) | City::Isolated(solo, participants) if duration >= 300 => {
             award_dorm_vs_solo(solo, participants, city.solo_bonus_percent()?, entrants, rows)
         }
-        City::Heartsteel | City::Chaos | City::ChaosUncapped | City::QuickRefine if duration >= 300 => {
+        City::Heartsteel | City::Chaos | City::ChaosUncapped | City::QuickRefine | City::QuickRefineUnavailable if duration >= 300 => {
             apply_damage_city(city, report, entrants, rows);
             None
         }
@@ -229,7 +231,8 @@ pub(crate) fn apply_finale(
             City::PerfectFarewell => {
                 let prior = history.get(&entrant.user_id).copied().unwrap_or_default();
                 let count = prior.games as i128 + 1;
-                let average = (prior.damage + i128::from(before) + count / 2) / count;
+                let current = i128::from(row.original_damage);
+                let average = (prior.damage + current + count / 2) / count;
                 (average as i64, CityAdjustment::PerfectFarewell {
                     previous_games: prior.games, previous_damage: prior.damage,
                 })
@@ -240,7 +243,11 @@ pub(crate) fn apply_finale(
             }
             _ => return,
         };
-        row.pre_city_damage = Some(before);
+        row.pre_city_damage = Some(if city == City::PerfectFarewell {
+            row.original_damage
+        } else {
+            before
+        });
         row.city_adjustment = Some(adjustment);
         row.adjusted_damage = damage;
     }
@@ -252,25 +259,31 @@ pub(crate) struct FarewellHistory {
     damage: i128,
 }
 
+pub(crate) enum FarewellMatches {
+    RealBefore(i64),
+    Simulated,
+}
+
 pub(crate) async fn farewell_history(
     connection: &mut sqlx::SqliteConnection,
     room_key: &str,
-    started_at: i64,
+    matches: FarewellMatches,
 ) -> Result<std::collections::BTreeMap<i64, FarewellHistory>, sqlx::Error> {
+    let real_before = match matches {
+        FarewellMatches::RealBefore(started_at) => Some(started_at),
+        FarewellMatches::Simulated => None,
+    };
+    // The simulated result is attached to the room after this read, so all its saved matches are prior matches.
     let scores: Vec<(i64, i64)> = sqlx::query_as(
-        "SELECT json_extract(member.value,'$.userId'),
-                COALESCE(CASE WHEN json_extract(r.hex_result,'$.city')='perfectFarewell'
-                              THEN json_extract(result.value,'$.preCityDamage') END,
-                         json_extract(result.value,'$.adjustedDamage'), p.champion_damage)
+        "SELECT json_extract(member.value,'$.userId'), p.champion_damage
          FROM room_match r JOIN match g USING(platform_id,game_id)
          JOIN json_each(r.member_snapshot) member
          JOIN match_player p ON p.platform_id=r.platform_id AND p.game_id=r.game_id
              AND p.team_id=r.owner_player_team_id AND p.puuid=json_extract(member.value,'$.puuid')
-         LEFT JOIN json_each(r.hex_result,'$.players') result
-             ON json_extract(result.value,'$.participantId')=p.participant_id
-         WHERE r.room_key=? AND r.platform_id<>'SIMULATION' AND g.started_at<?
+         WHERE r.room_key=?1 AND ((?2 IS NULL AND r.platform_id=?3)
+                                  OR (?2 IS NOT NULL AND r.platform_id<>?3 AND g.started_at<?2))
            AND g.duration_seconds>=300 AND json_type(r.hex_result,'$.reviewContext') IS NULL",
-    ).bind(room_key).bind(started_at).fetch_all(connection).await?;
+    ).bind(room_key).bind(real_before).bind(crate::matches::SIMULATION_PLATFORM).fetch_all(connection).await?;
     let mut history: std::collections::BTreeMap<i64, FarewellHistory> = Default::default();
     for (user_id, damage) in scores {
         let score = history.entry(user_id).or_default();
@@ -299,6 +312,8 @@ fn apply_damage_city(city: City, report: &MatchReport, entrants: &[Entrant<'_>],
             };
             let percent = if equipped == Some(true) { 10 } else { 0 };
             (percent, CityAdjustment::Heartsteel { equipped, percent })
+        } else if city == City::QuickRefineUnavailable {
+            (0, CityAdjustment::QuickRefineUnavailable)
         } else if city == City::QuickRefine {
             let stats = &entrant.player.stats;
             let quick_kills = stats.get("hexQuickKills").copied().filter(|&count| {

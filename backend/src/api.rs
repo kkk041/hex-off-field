@@ -26,7 +26,7 @@ use crate::{
         SIMULATION_PLATFORM,
     },
     simulation::SimulateMatch,
-    store::{self, PublicUser, ROOM_CODE_CHARS, Room, Store, StoreError, User},
+    store::{self, FriendOverview, FriendUser, PublicUser, ROOM_CODE_CHARS, Room, Store, StoreError, User},
 };
 
 const COOKIE: &str = "tongzhuo_session";
@@ -107,6 +107,16 @@ impl From<StoreError> for ApiError {
             StoreError::RiotIdTaken => {
                 Self::new(StatusCode::CONFLICT, "该 Riot ID 已被其他网站账号绑定。")
             }
+            StoreError::FriendNotFound => Self::new(StatusCode::NOT_FOUND, "没有找到这个用户。"),
+            StoreError::FriendSelf => Self::new(StatusCode::BAD_REQUEST, "不能添加自己为好友。"),
+            StoreError::FriendRelationshipExists => Self::new(
+                StatusCode::CONFLICT,
+                "你们已经是好友，或已有一条好友申请待处理。",
+            ),
+            StoreError::FriendRequestMissing => Self::new(
+                StatusCode::CONFLICT,
+                "这条好友申请已经处理，请刷新后再看。",
+            ),
             StoreError::SessionExpired => Self::unauthorized(),
             StoreError::AlreadyInRoom => {
                 Self::new(StatusCode::CONFLICT, "请先离开当前房间，再加入其他房间。")
@@ -236,6 +246,11 @@ pub(crate) fn configured_router(
         .route("/profile/appearance", post(save_appearance))
         .route("/profile/details", post(save_profile).layer(DefaultBodyLimit::max(325 * 1024)))
         .route("/profile/avatar/{id}/{version}", get(profile_avatar))
+        .route("/friends", get(friends))
+        .route("/friends/search", get(search_friends))
+        .route("/friends/request", post(request_friend))
+        .route("/friends/respond", post(respond_friend))
+        .route("/friends/remove", post(remove_friend))
         .route("/admin/analytics", get(admin_analytics))
         .route("/admin/analytics/options", get(analytics_options))
         .route("/admin", get(admin_overview))
@@ -656,6 +671,79 @@ async fn profile_avatar(
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "头像不存在。"))?;
     Ok(([("Content-Type", "image/png"), ("Cache-Control", "private, max-age=86400, immutable"),
           ("X-Content-Type-Options", "nosniff")], bytes).into_response())
+}
+
+#[derive(Deserialize)]
+struct FriendSearch {
+    #[serde(default)]
+    q: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FriendTarget {
+    friend_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct FriendResponse {
+    friend_id: String,
+    accept: bool,
+}
+
+fn friend_id(value: &str) -> ApiResult<i64> {
+    value.trim().parse::<i64>().ok().filter(|id| *id >= 0)
+        .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "好友 ID 格式不正确。"))
+}
+
+async fn friends(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<FriendOverview>> {
+    let user = require_user(&app, &headers).await?;
+    Ok(Json(app.store.friend_overview(user.id).await?))
+}
+
+async fn search_friends(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Query(search): Query<FriendSearch>,
+) -> ApiResult<Json<Vec<FriendUser>>> {
+    let user = require_user(&app, &headers).await?;
+    let query = search.q.trim();
+    if query.is_empty() || query.chars().count() > 40 || query.chars().any(char::is_control) {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "请输入好友 ID 或网站昵称。"));
+    }
+    Ok(Json(app.store.search_friends(user.id, query).await?))
+}
+
+async fn request_friend(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<FriendTarget>, JsonRejection>,
+) -> ApiResult<Json<FriendOverview>> {
+    let user = require_user(&app, &headers).await?;
+    let target = friend_id(&json_body(body)?.friend_id)?;
+    Ok(Json(app.store.request_friend(user.id, target).await?))
+}
+
+async fn respond_friend(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<FriendResponse>, JsonRejection>,
+) -> ApiResult<Json<FriendOverview>> {
+    let user = require_user(&app, &headers).await?;
+    let response = json_body(body)?;
+    let target = friend_id(&response.friend_id)?;
+    Ok(Json(app.store.respond_friend(user.id, target, response.accept).await?))
+}
+
+async fn remove_friend(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<FriendTarget>, JsonRejection>,
+) -> ApiResult<Json<FriendOverview>> {
+    let user = require_user(&app, &headers).await?;
+    let target = friend_id(&json_body(body)?.friend_id)?;
+    Ok(Json(app.store.remove_friend(user.id, target).await?))
 }
 
 async fn bind_riot(
@@ -1102,7 +1190,8 @@ async fn cards(
 ) -> ApiResult<Json<Vec<LibraryCard>>> {
     require_user(&app, &headers).await?;
     let rows: Vec<(String, String, bool)> = sqlx::query_as(
-        "SELECT family,body,enabled FROM hex_catalog WHERE current=1 AND (enabled=1 OR ?) ORDER BY family",
+        "SELECT family,body,enabled FROM hex_catalog WHERE current=1 AND (enabled=1 OR ?)
+         AND COALESCE(json_extract(body,'$.rule.variant'),'')<>'lossStreak' ORDER BY family",
     )
     .bind(query.include_disabled)
     .fetch_all(&app.store.0)
@@ -1392,6 +1481,9 @@ async fn save_admin_city(
         return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "触发概率需为 0–100 的整数。"));
     }
     let id = admin_city_id(&city)?;
+    if id == crate::city::QUICK_REFINE_ID && settings.enabled {
+        return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "顷刻炼化暂时停用，当前无法确认秒杀次数。"));
+    }
     if settings.damage_cap_enabled && id != crate::city::CHAOS_ID {
         return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "伤害幅度限制仅适用于混乱之地。"));
     }

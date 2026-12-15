@@ -356,12 +356,14 @@ impl Store {
             )
         };
         let active: i64 = sqlx::query_scalar(
-            "SELECT count(*) FROM hex_catalog WHERE current=1 AND enabled=1 AND family<>? AND COALESCE(json_extract(body,'$.rule.kind'),'')<>'postGame' AND COALESCE(json_extract(body,'$.rule.variant'),'') NOT IN ('underdog', 'previousHalf', 'noItemsEight', 'noItemsSix', 'winStreak', 'bloodSwap')",
+            "SELECT count(*) FROM hex_catalog WHERE current=1 AND enabled=1 AND family<>? AND COALESCE(json_extract(body,'$.rule.kind'),'')<>'postGame' AND COALESCE(json_extract(body,'$.rule.variant'),'') NOT IN ('underdog', 'previousHalf', 'noItemsEight', 'noItemsSix', 'lossStreak', 'winStreak', 'bloodSwap')",
         )
         .bind(&family)
         .fetch_one(&mut *tx)
         .await?;
-        if active + i64::from(edit.enabled && card.unique_key().is_none()) < 6 {
+        let counts_toward_pool = edit.enabled && card.unique_key().is_none()
+            && !matches!(crate::round_effects::variant(Some(&card)), Some("lossStreak" | "winStreak"));
+        if active + i64::from(counts_toward_pool) < 6 {
             return Ok(Err(
                 "至少保留6张启用的非唯一海克斯，保证所有人可发牌和刷新。",
             ));

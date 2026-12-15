@@ -31,6 +31,11 @@ function DamageDelta({ label, value }) {
 }
 
 function SettlementChanges({ result }) {
+  if (result.cityAdjustment?.kind === 'perfectFarewell') {
+    return <dl className="settlement-deltas" aria-label="伤害变动">
+      <DamageDelta label="历史平均调整" value={result.adjustedDamage - result.originalDamage} />
+    </dl>
+  }
   const hexDelta = (result.preCityDamage ?? result.adjustedDamage) - result.originalDamage
   const cityDelta = result.preCityDamage == null ? 0 : result.adjustedDamage - result.preCityDamage
   // Interactions in stored settlements expose these totals in the calculation note.
@@ -52,11 +57,12 @@ function SettlementRow({ player, rank, game, renderIcon, onReview, pendingReview
   const result = player.result
   const delta = result.adjustedDamage - result.originalDamage
   const cityApplied = result.preCityDamage != null
+  const perfectFarewell = result.cityAdjustment?.kind === 'perfectFarewell'
   const cityComparison = game.settlement.cityComparison
   const isSolo = cityComparison?.soloParticipantId === result.participantId
   const cityRole = isSolo ? '孤立者' : '团队'
   const cardBadge = <HexCardBadge card={result.card} automatic={result.automatic} />
-  const deltaLabel = cityApplied ? '海克斯与城邦净变化' : delta < 0 ? '海克斯净扣分' : '海克斯加成'
+  const deltaLabel = perfectFarewell ? '房间历史平均调整' : cityApplied ? '海克斯与城邦净变化' : delta < 0 ? '海克斯净扣分' : '海克斯加成'
   const facts = calculationFacts(result, game)
   const taken = game.players.find(player => player.participantId === result.participantId)?.stats?.totalDamageTaken
   const scarsRate = scarsReplacementRate(result, game)
@@ -122,7 +128,7 @@ function SettlementRow({ player, rank, game, renderIcon, onReview, pendingReview
     {expanded && <section id={`calculation-${player.participantId}`} className="settlement-calculation" aria-label={`${result.nickname}的计算详情`}>
       <SettlementChanges result={result} />
       {result.cityAdjustment && <p>{cityAdjustmentText(result.cityAdjustment)}</p>}
-      <p>{cityApplied ? `海克斯结算后 ${fmt(result.preCityDamage)}，计入${cityComparison ? `「${cityRole}」的` : ''}城邦规则后为 ${fmt(result.adjustedDamage)}。` : replacement != null ? `${replacementLabel} = ${fmt(replacement)}，替代原始伤害。` : delta === 0 ? '本局海克斯净变化为0，具体过程见下方。' : '海克斯净变化包含个人牌效与好友互动。'}</p>
+      <p>{perfectFarewell ? `本局原始伤害 ${fmt(result.originalDamage)}，计入该玩家在本房间的历史原始伤害后，平均为 ${fmt(result.adjustedDamage)}。` : cityApplied ? `海克斯结算后 ${fmt(result.preCityDamage)}，计入${cityComparison ? `「${cityRole}」的` : ''}城邦规则后为 ${fmt(result.adjustedDamage)}。` : replacement != null ? `${replacementLabel} = ${fmt(replacement)}，替代原始伤害。` : delta === 0 ? '本局海克斯净变化为0，具体过程见下方。' : '海克斯净变化包含个人牌效与好友互动。'}</p>
       <p className="calculation-rule"><strong>{result.card?.name ?? '未选牌'}</strong>{result.card?.effect}</p>{result.card?.detail && <p>{result.card.detail}</p>}
       {!!facts.length && <dl>{facts.map(([label, value], i) => <div key={i}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
       {result.appliedCard && <p>本局实际抽中：{result.appliedCard.name} · {result.appliedCard.effect}</p>}

@@ -25,9 +25,12 @@ pub enum GamePhase {
 }
 
 impl GamePhase {
+    pub(crate) fn is_playing(self) -> bool {
+        matches!(self, Self::GameStart | Self::InProgress | Self::InGame | Self::Reconnect)
+    }
+
     pub(crate) fn has_started(self) -> bool {
-        matches!(self, Self::GameStart | Self::InProgress | Self::InGame | Self::Reconnect
-            | Self::WaitingForStats | Self::PreEndOfGame | Self::EndOfGame)
+        self.is_playing() || matches!(self, Self::WaitingForStats | Self::PreEndOfGame | Self::EndOfGame)
     }
 
     pub(crate) fn has_party(self) -> bool {
@@ -109,7 +112,7 @@ impl Gameflow {
 #[serde(rename_all = "camelCase")]
 pub struct ObservedGameflow {
     pub(crate) phase: GamePhase,
-    game_id: Option<String>,
+    pub(crate) game_id: Option<String>,
     updated_at: i64,
     #[serde(skip)]
     pub(crate) source_id: i64,
@@ -410,6 +413,9 @@ impl Store {
             let source = Gameflow::load(&mut tx, room_id).await?;
             if source.is_some_and(|source| source.source_id == user_id) {
                 if flow.phase.has_started() {
+                    if let Some(game_id) = flow.game_id.as_deref().filter(|_| flow.phase.is_playing()) {
+                        crate::draft::bind_queued_farewell(&mut tx, room_id, game_id).await?;
+                    }
                     crate::draft::mark_party_round_started(&mut tx, room_id).await?;
                 } else {
                     crate::draft::cancel_interrupted_draft(&mut tx, room_id, flow).await?;

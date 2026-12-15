@@ -131,7 +131,7 @@ pub async fn missing_settlement(
     }
     let mut extras = crate::round_effects::RoundExtras::default();
     if round.city == Some(crate::city::City::PerfectFarewell) && report.game_duration >= 300 {
-        extras.farewell = crate::city::farewell_history(&mut tx, &saved.room_key, report.started_at).await?;
+        extras.farewell = crate::city::farewell_history(&mut tx, &saved.room_key, crate::city::FarewellMatches::RealBefore(report.started_at)).await?;
     }
     let settlement = settle_with_extras(&report, &entrants, &Default::default(), round.city, &extras)
         .map_err(|e| format!("Settlement failed: {e:?}"))?;
@@ -175,6 +175,7 @@ mod tests {
         let mut tx = store.room_write().await.unwrap();
         let room_id = sqlx::query_scalar("SELECT id FROM rooms WHERE owner_id=?")
             .bind(owner.id).fetch_one(&mut *tx).await.unwrap();
+        sqlx::query("UPDATE city_settings SET enabled=0").execute(&mut *tx).await.unwrap();
         deal_round(&mut tx, room_id, vec![owner.id], None, false).await.unwrap();
         tx.commit().await.unwrap();
         let began = now() - 400_000;

@@ -6,6 +6,16 @@ from room_results import RoomResults
 
 
 class GameflowTests(unittest.TestCase):
+    def test_queue_and_champion_select_are_polled_quickly(self):
+        config = {"puuid": "host"}
+        for phase in ["Matchmaking", "ReadyCheck", "ChampSelect"]:
+            with self.subTest(phase=phase):
+                self.assertEqual(collector.monitor_delay(config, {"phase": phase}), 1)
+        self.assertEqual(collector.monitor_delay(config, {"phase": "Lobby"}), 2)
+        self.assertEqual(collector.monitor_delay(config, {"phase": "InProgress"}), 5)
+        self.assertEqual(collector.monitor_delay(config, None), 5)
+        self.assertEqual(collector.monitor_delay(None, {"phase": "ChampSelect"}), 5)
+
     def test_party_is_refreshed_before_play_and_only_cached_across_queue_transition(self):
         roster = collector.PartyRoster()
         read = Mock(return_value=[{"puuid": "host"}, {"puuid": "guest"}])

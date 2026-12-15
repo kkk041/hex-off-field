@@ -7,6 +7,7 @@ use rand::{
 use serde::Deserialize;
 
 use crate::{
+    city::{City, FarewellMatches, farewell_history},
     draft::{Card, DraftError, LockedHand, simulation_hands},
     hex_rules::REMAINING_GOLD,
     history::GameKey,
@@ -14,7 +15,8 @@ use crate::{
         DAMAGE, MatchReport, MemberSnapshot, Player, SIMULATION_PLATFORM, attach_room_game,
         save_scoreboard,
     },
-    settlement::{Entrant, settle_for_city},
+    round_effects::RoundExtras,
+    settlement::{Entrant, settle_with_extras},
     store::{CAPACITY, Store, StoreError, find_room, now},
 };
 
@@ -91,7 +93,7 @@ impl Store {
                 .filter(|body| {
                     serde_json::from_str::<Card>(body).is_ok_and(|c| {
                         !c.requires_target()
-                            && crate::round_effects::variant(Some(&c)) != Some("winStreak")
+                            && !matches!(crate::round_effects::variant(Some(&c)), Some("lossStreak" | "winStreak"))
                             && !c.rule.as_ref().is_some_and(crate::hex_rules::Rule::uses_damage_prediction)
                             && city.is_none_or(|city| city.allows_card(&c))
                             && c.unique_key().is_none_or(|key| !unique.contains(key))
@@ -147,15 +149,19 @@ impl Store {
                 previous_damage: previous.get(&member.puuid).copied(),
             })
             .collect();
-        let result =
-            serde_json::to_string(&settle_for_city(&report, &entrants, city)?).expect("serializable settlement");
+        let mut extras = RoundExtras::default();
+        if city == Some(City::PerfectFarewell) {
+            extras.farewell = farewell_history(&mut tx, &room.key, FarewellMatches::Simulated).await?;
+        }
+        let settled = settle_with_extras(&report, &entrants, &Default::default(), city, &extras)?;
+        let result = serde_json::to_string(&settled).expect("serializable settlement");
         attach_room_game(
             &mut tx,
             &room.key,
             &report,
             100,
             &members,
-            None,
+            Some(request.round_id),
             Some(&result),
         )
         .await?;

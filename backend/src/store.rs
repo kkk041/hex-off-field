@@ -24,6 +24,10 @@ pub enum StoreError {
     UsernameTaken,
     InvalidRegistrationInvite,
     RiotIdTaken,
+    FriendNotFound,
+    FriendSelf,
+    FriendRelationshipExists,
+    FriendRequestMissing,
     SessionExpired,
     AlreadyInRoom,
     RoomMissing,
@@ -64,6 +68,7 @@ pub struct Store(pub(crate) SqlitePool);
 #[derive(FromRow)]
 pub struct User {
     pub id: i64,
+    pub friend_id: i64,
     pub nickname: String,
     pub avatar_updated_at: Option<i64>,
     pub lowest_damage_effect: String,
@@ -80,6 +85,7 @@ pub struct User {
 #[serde(rename_all = "camelCase")]
 pub struct PublicUser {
     pub id: i64,
+    pub friend_id: String,
     pub nickname: String,
     pub avatar_updated_at: Option<i64>,
     pub lowest_damage_effect: String,
@@ -99,6 +105,7 @@ impl User {
             .map(|(name, tag)| format!("{name}#{tag}"));
         PublicUser {
             id: self.id,
+            friend_id: self.friend_id.to_string(),
             nickname: self.nickname.clone(),
             avatar_updated_at: self.avatar_updated_at,
             lowest_damage_effect: self.lowest_damage_effect.clone(),
@@ -113,6 +120,23 @@ impl User {
             binding_error: self.binding_error.clone(),
         }
     }
+}
+
+#[derive(FromRow, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FriendUser {
+    pub id: i64,
+    pub friend_id: String,
+    pub nickname: String,
+    pub avatar_updated_at: Option<i64>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FriendOverview {
+    pub friends: Vec<FriendUser>,
+    pub incoming: Vec<FriendUser>,
+    pub outgoing: Vec<FriendUser>,
 }
 
 #[derive(FromRow, Serialize)]
@@ -154,6 +178,7 @@ pub struct Room {
     gameflow: Option<ObservedGameflow>,
     can_kick_members: bool,
     farewell_queued: bool,
+    farewell_active: bool,
 }
 
 #[derive(FromRow)]
@@ -198,15 +223,20 @@ async fn add_member(
     Ok(())
 }
 
-async fn insert_user<'e>(
-    executor: impl sqlx::Executor<'e, Database = Sqlite>,
+async fn insert_user(
+    connection: &mut SqliteConnection,
     username: &str,
     nickname: &str,
     hash: &str,
 ) -> Result<User, StoreError> {
-    sqlx::query_as("INSERT INTO users (username, nickname, password_hash,created_at) VALUES (?, ?, ?, ?) ON CONFLICT(username) DO NOTHING RETURNING *")
-        .bind(username).bind(nickname).bind(hash).bind(now()).fetch_optional(executor).await?
-        .ok_or(StoreError::UsernameTaken)
+    let user = sqlx::query_as("INSERT INTO users (username,nickname,password_hash,created_at,friend_id)
+        VALUES (?,?,?,?,(SELECT next_id FROM friend_id_sequence))
+        ON CONFLICT(username) DO NOTHING RETURNING *")
+        .bind(username).bind(nickname).bind(hash).bind(now()).fetch_optional(&mut *connection).await?
+        .ok_or(StoreError::UsernameTaken)?;
+    sqlx::query("UPDATE friend_id_sequence SET next_id=next_id+1")
+        .execute(connection).await?;
+    Ok(user)
 }
 
 impl Store {
@@ -310,7 +340,10 @@ impl Store {
         nickname: &str,
         hash: &str,
     ) -> Result<User, StoreError> {
-        insert_user(&self.0, username, nickname, hash).await
+        let mut tx = self.room_write().await?;
+        let user = insert_user(&mut tx, username, nickname, hash).await?;
+        tx.commit().await?;
+        Ok(user)
     }
 
     pub async fn save_registration_invite(&self, code_hash: &str, expires_at: i64) -> Result<bool, StoreError> {
@@ -334,7 +367,7 @@ impl Store {
         if consumed.rows_affected() != 1 {
             return Err(StoreError::InvalidRegistrationInvite);
         }
-        let user = insert_user(&mut *tx, username, nickname, hash).await?;
+        let user = insert_user(&mut tx, username, nickname, hash).await?;
         tx.commit().await?;
         Ok(user)
     }
@@ -378,8 +411,89 @@ impl Store {
         let Some(token_hash) = token_hash else {
             return Ok(None);
         };
-        Ok(sqlx::query_as("SELECT u.id,u.nickname,u.avatar_updated_at,u.lowest_damage_effect,u.is_admin,u.is_super_admin,u.riot_id,u.tag_line,u.pending_name,u.pending_tag,u.binding_error FROM users u JOIN sessions s ON s.user_id = u.id WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled=0")
+        Ok(sqlx::query_as("SELECT u.id,u.friend_id,u.nickname,u.avatar_updated_at,u.lowest_damage_effect,u.is_admin,u.is_super_admin,u.riot_id,u.tag_line,u.pending_name,u.pending_tag,u.binding_error FROM users u JOIN sessions s ON s.user_id = u.id WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled=0")
             .bind(token_hash).bind(now()).fetch_optional(&self.0).await?)
+    }
+
+    pub async fn friend_overview(&self, user_id: i64) -> Result<FriendOverview, StoreError> {
+        let friends = sqlx::query_as(
+            "SELECT u.id,CAST(u.friend_id AS TEXT) AS friend_id,u.nickname,u.avatar_updated_at
+             FROM friendships f JOIN users u ON u.id=CASE WHEN f.user_low=? THEN f.user_high ELSE f.user_low END
+             WHERE (f.user_low=? OR f.user_high=?) AND f.accepted_at IS NOT NULL AND u.disabled=0
+             ORDER BY u.nickname COLLATE NOCASE,u.friend_id",
+        ).bind(user_id).bind(user_id).bind(user_id).fetch_all(&self.0).await?;
+        let incoming = sqlx::query_as(
+            "SELECT u.id,CAST(u.friend_id AS TEXT) AS friend_id,u.nickname,u.avatar_updated_at
+             FROM friendships f JOIN users u ON u.id=f.requested_by
+             WHERE (f.user_low=? OR f.user_high=?) AND f.accepted_at IS NULL AND f.requested_by<>? AND u.disabled=0
+             ORDER BY f.created_at DESC",
+        ).bind(user_id).bind(user_id).bind(user_id).fetch_all(&self.0).await?;
+        let outgoing = sqlx::query_as(
+            "SELECT u.id,CAST(u.friend_id AS TEXT) AS friend_id,u.nickname,u.avatar_updated_at
+             FROM friendships f JOIN users u ON u.id=CASE WHEN f.user_low=? THEN f.user_high ELSE f.user_low END
+             WHERE (f.user_low=? OR f.user_high=?) AND f.accepted_at IS NULL AND f.requested_by=? AND u.disabled=0
+             ORDER BY f.created_at DESC",
+        ).bind(user_id).bind(user_id).bind(user_id).bind(user_id).fetch_all(&self.0).await?;
+        Ok(FriendOverview { friends, incoming, outgoing })
+    }
+
+    pub async fn search_friends(&self, user_id: i64, query: &str) -> Result<Vec<FriendUser>, StoreError> {
+        let exact_id = query.parse::<i64>().ok().filter(|id| *id >= 0);
+        Ok(sqlx::query_as(
+            "SELECT id,CAST(friend_id AS TEXT) AS friend_id,nickname,avatar_updated_at FROM users
+             WHERE id<>? AND disabled=0 AND (friend_id=? OR instr(lower(nickname),lower(?))>0)
+             ORDER BY (friend_id=?) DESC,(lower(nickname)=lower(?)) DESC,length(nickname),friend_id LIMIT 20",
+        ).bind(user_id).bind(exact_id).bind(query).bind(exact_id).bind(query)
+            .fetch_all(&self.0).await?)
+    }
+
+    async fn user_by_friend_id(
+        connection: &mut SqliteConnection,
+        friend_id: i64,
+    ) -> Result<i64, StoreError> {
+        sqlx::query_scalar("SELECT id FROM users WHERE friend_id=? AND disabled=0")
+            .bind(friend_id).fetch_optional(connection).await?.ok_or(StoreError::FriendNotFound)
+    }
+
+    pub async fn request_friend(&self, user_id: i64, friend_id: i64) -> Result<FriendOverview, StoreError> {
+        let mut tx = self.room_write().await?;
+        let target_id = Self::user_by_friend_id(&mut tx, friend_id).await?;
+        if target_id == user_id { return Err(StoreError::FriendSelf); }
+        let (low, high) = if user_id < target_id { (user_id, target_id) } else { (target_id, user_id) };
+        let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM friendships WHERE user_low=? AND user_high=?)")
+            .bind(low).bind(high).fetch_one(&mut *tx).await?;
+        if exists { return Err(StoreError::FriendRelationshipExists); }
+        sqlx::query("INSERT INTO friendships(user_low,user_high,requested_by,created_at) VALUES(?,?,?,?)")
+            .bind(low).bind(high).bind(user_id).bind(now()).execute(&mut *tx).await?;
+        tx.commit().await?;
+        self.friend_overview(user_id).await
+    }
+
+    pub async fn respond_friend(&self, user_id: i64, friend_id: i64, accept: bool) -> Result<FriendOverview, StoreError> {
+        let mut tx = self.room_write().await?;
+        let target_id = Self::user_by_friend_id(&mut tx, friend_id).await?;
+        let (low, high) = if user_id < target_id { (user_id, target_id) } else { (target_id, user_id) };
+        let result = if accept {
+            sqlx::query("UPDATE friendships SET accepted_at=? WHERE user_low=? AND user_high=? AND requested_by=? AND accepted_at IS NULL")
+                .bind(now()).bind(low).bind(high).bind(target_id).execute(&mut *tx).await?
+        } else {
+            sqlx::query("DELETE FROM friendships WHERE user_low=? AND user_high=? AND requested_by=? AND accepted_at IS NULL")
+                .bind(low).bind(high).bind(target_id).execute(&mut *tx).await?
+        };
+        if result.rows_affected() != 1 { return Err(StoreError::FriendRequestMissing); }
+        tx.commit().await?;
+        self.friend_overview(user_id).await
+    }
+
+    pub async fn remove_friend(&self, user_id: i64, friend_id: i64) -> Result<FriendOverview, StoreError> {
+        let mut tx = self.room_write().await?;
+        let target_id = Self::user_by_friend_id(&mut tx, friend_id).await?;
+        let (low, high) = if user_id < target_id { (user_id, target_id) } else { (target_id, user_id) };
+        let deleted = sqlx::query("DELETE FROM friendships WHERE user_low=? AND user_high=?")
+            .bind(low).bind(high).execute(&mut *tx).await?;
+        if deleted.rows_affected() != 1 { return Err(StoreError::FriendRequestMissing); }
+        tx.commit().await?;
+        self.friend_overview(user_id).await
     }
 
     pub async fn delete_session(&self, token_hash: Option<&str>) -> Result<(), StoreError> {
@@ -422,6 +536,14 @@ impl Store {
         let latest_game = latest_room_game(&mut tx, &room.key).await?;
         let damage_leaders = room_damage_leaders(&mut tx, &room.key).await?;
         let gameflow = Gameflow::load(&mut tx, room.id).await?;
+        let farewell_active = if let Some(game_id) = gameflow.as_ref().filter(|flow| flow.phase.has_started())
+            .and_then(|flow| flow.game_id.as_deref())
+        {
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM room_farewell_games WHERE room_id=? AND game_id=?)")
+                .bind(room.id).bind(game_id).fetch_one(&mut *tx).await?
+        } else {
+            false
+        };
         if let Some((flow, party)) = gameflow.as_ref().and_then(|flow| Some((flow, flow.party_puuids.as_ref()?))) {
             let source_is_present = members.iter().any(|member| {
                 member.id == flow.source_id && member.puuid.as_ref().is_some_and(|puuid| party.contains(puuid))
@@ -452,6 +574,7 @@ impl Store {
             gameflow,
             can_kick_members: room.owner_id == user_id,
             farewell_queued,
+            farewell_active,
         }))
     }
 

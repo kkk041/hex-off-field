@@ -144,7 +144,7 @@ async fn only_room_owner_can_kick_a_current_teammate_without_erasing_hands() {
     crate::draft::deal_round(&mut tx, room_id, vec![*owner_id, *guest_id, *other_id], None, false).await.unwrap();
     tx.commit().await.unwrap();
     let farewell = api.state(guest).await;
-    assert_eq!(farewell["room"]["farewellQueued"], false);
+    assert_eq!(farewell["room"]["farewellQueued"], true);
     assert_eq!(farewell["room"]["draft"]["city"], "perfectFarewell");
     // Reset this independent scenario so the existing kick assertions can start a new draft.
     sqlx::query("DELETE FROM hex_rounds WHERE room_id=?").bind(room_id).execute(&store.0).await.unwrap();
@@ -243,6 +243,77 @@ async fn only_room_owner_can_kick_a_current_teammate_without_erasing_hands() {
             .len(),
         3
     );
+}
+
+#[tokio::test]
+async fn perfect_farewell_binds_to_the_observed_game_and_settles_without_cards() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("farewell.sqlite")).await.unwrap();
+    let owner = store.register("farewell_owner", "房主", LEGACY_HASH).await.unwrap();
+    let guest = store.register("farewell_guest", "队友", LEGACY_HASH).await.unwrap();
+    let owner_secret = "a".repeat(64);
+    let guest_secret = "b".repeat(64);
+    for (user, secret) in [(&owner, &owner_secret), (&guest, &guest_secret)] {
+        let hash = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(secret));
+        store.add_session(&hash, user.id, now() + 60_000).await.unwrap();
+    }
+    let owner_cookie = format!("tongzhuo_session={owner_secret}");
+    store.create_room(owner.id).await.unwrap();
+    let code: String = sqlx::query_scalar("SELECT code FROM rooms WHERE owner_id=?")
+        .bind(owner.id).fetch_one(&store.0).await.unwrap();
+    store.join_room(guest.id, &code).await.unwrap();
+    sqlx::query("UPDATE users SET puuid='lcu-2',riot_id='队友',tag_line='CN1' WHERE id=?")
+        .bind(guest.id).execute(&store.0).await.unwrap();
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = Api { client: Client::new(), url: format!("http://{}", listener.local_addr().unwrap()) };
+    let router = api::router(store.clone(), false, true);
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let (token, _) = api.pair(&owner_cookie, "lcu-1", "房主").await;
+
+    let mut previous = game(&json!(code));
+    previous["gameId"] = json!("9100000001");
+    previous["startedAt"] = json!(now() - 7_200_000);
+    previous["gameMode"] = json!("KIWI");
+    previous["mapId"] = json!(12);
+    previous["queueId"] = json!(2400);
+    assert_eq!(api.bearer("/match/report", Some(previous), &token).await.status(), 200);
+
+    assert_eq!(api.post(
+        "/rooms/cities/perfect-farewell",
+        json!({"roomCode":code,"confirmed":true}),
+        &owner_cookie,
+    ).await.status(), 200);
+    assert_eq!(api.state(&owner_cookie).await["room"]["farewellQueued"], true);
+
+    let game_id = "9100000002";
+    let heartbeat = json!({"status":"ready","gameflow":{"phase":"InProgress","gameId":game_id}});
+    assert_eq!(api.bearer("/collector/heartbeat", Some(heartbeat), &token).await.status(), 204);
+    let active = api.state(&owner_cookie).await;
+    assert_eq!(active["room"]["farewellQueued"], false);
+    assert_eq!(active["room"]["farewellActive"], true);
+
+    let mut current = game(&json!(code));
+    current["gameId"] = json!(game_id);
+    current["startedAt"] = json!(now() - 1_800_000);
+    current["gameMode"] = json!("KIWI");
+    current["mapId"] = json!(12);
+    current["queueId"] = json!(2400);
+    current["players"][0]["stats"]["totalDamageDealtToChampions"] = json!(9_000);
+    current["players"][1]["stats"]["totalDamageDealtToChampions"] = json!(6_000);
+    assert_eq!(api.bearer("/match/report", Some(current), &token).await.status(), 200);
+
+    let result: String = sqlx::query_scalar("SELECT hex_result FROM room_match WHERE game_id=?")
+        .bind(game_id).fetch_one(&store.0).await.unwrap();
+    let result: Value = serde_json::from_str(&result).unwrap();
+    assert_eq!(result["city"], "perfectFarewell");
+    let players = result["players"].as_array().unwrap();
+    let owner_result = players.iter().find(|row| row["participantId"] == 1).unwrap();
+    let guest_result = players.iter().find(|row| row["participantId"] == 2).unwrap();
+    assert_eq!(owner_result["preCityDamage"], 9_000);
+    assert_eq!(owner_result["adjustedDamage"], 5_000);
+    assert_eq!(owner_result["cityAdjustment"]["previousGames"], 1);
+    assert_eq!(guest_result["adjustedDamage"], 4_000);
 }
 
 #[tokio::test]
@@ -1084,8 +1155,10 @@ async fn admin_permissions_versions_and_account_disable_are_enforced() {
     let public_cards: Vec<Value> = api.call("/cards", None, &cookies[1], "")
         .await.error_for_status().unwrap().json().await.unwrap();
     assert!(public_cards.iter().all(|card| card["enabled"] == true));
+    assert!(public_cards.iter().all(|card| card["rule"]["variant"] != "lossStreak"));
     let library: Vec<Value> = api.call("/cards?includeDisabled=true", None, &cookies[1], "")
         .await.error_for_status().unwrap().json().await.unwrap();
+    assert!(library.iter().all(|card| card["rule"]["variant"] != "lossStreak"));
     let disabled_id = "v2_fun_05_balance_20261213";
     assert!(library.iter().any(|card| card["id"] == retired_id && card["status"] == "retired"));
     assert!(library.iter().any(|card| card["id"] == disabled_id && card["status"] == "disabled"));
@@ -2480,4 +2553,63 @@ async fn profile_changes_the_signed_in_users_nickname_and_serves_a_versioned_ava
     let state = api.state(&cookie).await;
     assert_eq!(state["user"]["lowestDamageEffect"], "chains");
     assert_eq!(state["user"]["avatarUpdatedAt"], version);
+}
+
+#[tokio::test]
+async fn friends_use_public_ids_and_nickname_search_without_confusing_duplicate_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("friends.sqlite")).await.unwrap();
+    let owner = store.register("admin", "kkk", LEGACY_HASH).await.unwrap();
+    let first = store.register("friend_one", "同名队友", LEGACY_HASH).await.unwrap();
+    let second = store.register("friend_two", "同名队友", LEGACY_HASH).await.unwrap();
+    let discarded = store.register("discarded", "临时账号", LEGACY_HASH).await.unwrap();
+    assert_eq!(owner.friend_id, 0);
+    assert_eq!(first.friend_id, 1);
+    assert_eq!(second.friend_id, 2);
+    assert_eq!(discarded.friend_id, 3);
+    sqlx::query("DELETE FROM users WHERE id=?").bind(discarded.id).execute(&store.0).await.unwrap();
+    let replacement = store.register("replacement", "后来注册", LEGACY_HASH).await.unwrap();
+    assert_eq!(replacement.friend_id, 4);
+
+    let owner_secret = "d".repeat(64);
+    let first_secret = "e".repeat(64);
+    for (secret, user_id) in [(&owner_secret, owner.id), (&first_secret, first.id)] {
+        let hash = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(secret));
+        store.add_session(&hash, user_id, now() + 60_000).await.unwrap();
+    }
+    let owner_cookie = format!("tongzhuo_session={owner_secret}");
+    let first_cookie = format!("tongzhuo_session={first_secret}");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = Api { client: Client::new(), url: format!("http://{}", listener.local_addr().unwrap()) };
+    let router = api::router(store, false, true);
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+
+    assert_eq!(api.state(&owner_cookie).await["user"]["friendId"], "0");
+    let matches: Value = api.call("/friends/search?q=同名", None, &owner_cookie, "").await
+        .error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(matches.as_array().unwrap().len(), 2);
+    assert_eq!(matches[0]["friendId"], "1");
+    assert_eq!(matches[1]["friendId"], "2");
+    let exact: Value = api.call("/friends/search?q=2", None, &owner_cookie, "").await
+        .error_for_status().unwrap().json().await.unwrap();
+    assert!(exact.as_array().unwrap().iter().any(|user| user["friendId"] == "2"));
+
+    assert_eq!(api.post("/friends/request", json!({"friendId":"0"}), &owner_cookie).await.status(), 400);
+    let owner_friends: Value = api.post("/friends/request", json!({"friendId":"1"}), &owner_cookie).await
+        .error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(owner_friends["outgoing"][0]["friendId"], "1");
+    assert_eq!(api.post("/friends/request", json!({"friendId":"1"}), &owner_cookie).await.status(), 409);
+    let first_friends: Value = api.call("/friends", None, &first_cookie, "").await
+        .error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(first_friends["incoming"][0]["friendId"], "0");
+
+    let accepted: Value = api.post("/friends/respond", json!({"friendId":"0","accept":true}), &first_cookie).await
+        .error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(accepted["friends"][0]["friendId"], "0");
+    let owner_friends: Value = api.call("/friends", None, &owner_cookie, "").await
+        .error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(owner_friends["friends"][0]["friendId"], "1");
+    let removed: Value = api.post("/friends/remove", json!({"friendId":"1"}), &owner_cookie).await
+        .error_for_status().unwrap().json().await.unwrap();
+    assert!(removed["friends"].as_array().unwrap().is_empty());
 }
