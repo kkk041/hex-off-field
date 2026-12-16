@@ -16,7 +16,7 @@ const symbols = {
   team: [Scale, Megaphone, Puzzle, Equal, Crown, AudioLines, Rocket, ArrowDownUp, HeartPulse, Infinity],
   fun: [Coins, Dices, Clover, Binary, PartyPopper, Award, Gem, CircleDot, Disc3, Star],
 }
-const palettes = { 增伤: ['#8ee2e4', '#387786'], 趣味: ['#d8b4ff', '#8856b9'] }
+const palettes = { 增伤: ['#ebcc83', '#997637'], 趣味: ['#d8b4ff', '#8856b9'] }
 const newSymbols = {
   femaleKills: HeartRadar,
   bloodSwap: HeartPulse,
@@ -30,6 +30,7 @@ const newSymbols = {
   enchanterEscort26: LifeBuoy,
   enchanterMortality: ShieldCheck,
   enchanterHealDamage: HeartPulse,
+  enchanterHealBonus: HeartPulse,
   enchanterControl: Hand,
   enchanterSustain: HeartPulse,
   enchanterBackline: ShieldCheck,

@@ -4,7 +4,7 @@ use sqlx::{Connection, SqliteConnection, sqlite::SqliteConnectOptions};
 
 use crate::{
     api,
-    store::{Store, now},
+    store::{Store, StoreError, now},
 };
 
 struct Api {
@@ -68,6 +68,184 @@ impl Api {
 }
 
 const LEGACY_HASH: &str = "00112233445566778899aabbccddeeff:b6758039ef898cc0fc5bb22a9ce9d467afe0cd8ffcc4d07933d0da17e01eff393d4994011b53a8bae7fbb63f09faa38b30fcfead9f227c76697451c3f846d3e6";
+
+#[tokio::test]
+async fn account_mismatch_allows_repair_without_reusing_old_tokens_or_other_identities() {
+    use crate::collector::{Identity, LcuStatus, PairScope};
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("repair.sqlite")).await.unwrap();
+    let user = store.register("repair_owner", "房主", LEGACY_HASH).await.unwrap();
+    store.create_room(user.id).await.unwrap();
+    let identity = Identity {
+        puuid: "lcu-owner".into(),
+        game_name: "房主".into(),
+        tag_line: "CN1".into(),
+    };
+    store.create_pairing(user.id, "first-code", now() + 60_000, PairScope::Room).await.unwrap();
+    store.pair_collector("first-code", "old-token", &identity).await.unwrap();
+    store.create_pairing(user.id, "new-code", now() + 60_000, PairScope::Room).await.unwrap();
+    assert!(matches!(store.pair_collector("new-code", "new-token", &identity).await, Err(StoreError::CollectorForbidden)));
+
+    store.collector_heartbeat("old-token", LcuStatus::AccountMismatch, None).await.unwrap();
+    let other = Identity { puuid: "other-player".into(), game_name: "他人".into(), tag_line: "CN1".into() };
+    assert!(matches!(store.pair_collector("new-code", "new-token", &other).await, Err(StoreError::IdentityChanged)));
+    store.pair_collector("new-code", "new-token", &identity).await.unwrap();
+    assert!(matches!(store.collector_heartbeat("old-token", LcuStatus::Ready, None).await, Err(StoreError::CollectorUnauthorized)));
+    store.collector_heartbeat("new-token", LcuStatus::Ready, None).await.unwrap();
+    assert!(matches!(store.pair_collector("new-code", "third-token", &identity).await, Err(StoreError::CollectorUnauthorized)));
+}
+
+#[tokio::test]
+async fn room_invitations_keep_permissions_capacity_and_idempotency() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("invitations.sqlite")).await.unwrap();
+    let mut users = Vec::new();
+    for index in 0..8 {
+        users.push(store.register(&format!("invite_{index}"), &format!("队友{index}"), LEGACY_HASH).await.unwrap());
+    }
+    let owner = &users[0];
+    store.create_room(owner.id).await.unwrap();
+    let code: String = sqlx::query_scalar("SELECT code FROM rooms WHERE owner_id=?")
+        .bind(owner.id).fetch_one(&store.0).await.unwrap();
+    assert!(matches!(store.invite_to_room(owner.id, users[1].friend_id).await, Err(StoreError::RoomInviteForbidden)));
+    for user in &users[1..] {
+        store.request_friend(owner.id, user.friend_id).await.unwrap();
+        store.respond_friend(user.id, owner.friend_id, true).await.unwrap();
+    }
+    for user in &users[1..4] { store.join_room(user.id, &code).await.unwrap(); }
+    for user in &users[4..] { store.invite_to_room(owner.id, user.friend_id).await.unwrap(); }
+    store.invite_to_room(owner.id, users[4].friend_id).await.unwrap();
+    let a = store.room_invitations(users[4].id).await.unwrap();
+    let b = store.room_invitations(users[5].id).await.unwrap();
+    assert_eq!(a.len(), 1);
+    assert!(matches!(store.respond_room_invitation(users[5].id, a[0].id, true).await, Err(StoreError::RoomInviteExpired)));
+    let (first, second) = tokio::join!(
+        store.respond_room_invitation(users[4].id, a[0].id, true),
+        store.respond_room_invitation(users[5].id, b[0].id, true),
+    );
+    first.unwrap(); second.unwrap();
+    let members: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM members").fetch_one(&store.0).await.unwrap();
+    let spectators: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM room_spectators").fetch_one(&store.0).await.unwrap();
+    assert_eq!((members, spectators), (5, 1));
+    store.respond_room_invitation(users[4].id, a[0].id, true).await.unwrap();
+    store.respond_room_invitation(users[5].id, b[0].id, true).await.unwrap();
+    let remaining = store.room_invitations(users[6].id).await.unwrap();
+    store.create_room(users[6].id).await.unwrap();
+    assert!(matches!(store.respond_room_invitation(users[6].id, remaining[0].id, true).await, Err(StoreError::AlreadyInRoom)));
+    store.leave_room(users[6].id).await.unwrap();
+    sqlx::query("UPDATE room_invitations SET expires_at=0 WHERE id=?").bind(remaining[0].id).execute(&store.0).await.unwrap();
+    assert!(store.room_invitations(users[6].id).await.unwrap().is_empty());
+    assert!(matches!(store.respond_room_invitation(users[6].id, remaining[0].id, true).await, Err(StoreError::RoomInviteExpired)));
+    let last = store.room_invitations(users[7].id).await.unwrap();
+    store.leave_room(owner.id).await.unwrap();
+    assert!(store.room_invitations(users[7].id).await.unwrap().is_empty());
+    assert!(matches!(store.respond_room_invitation(users[7].id, last[0].id, true).await, Err(StoreError::RoomInviteExpired)));
+}
+
+#[tokio::test]
+async fn friend_presence_expires_and_is_only_shared_with_accepted_friends() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("presence.sqlite")).await.unwrap();
+    let owner = store.register("presence_a", "甲", LEGACY_HASH).await.unwrap();
+    let guest = store.register("presence_b", "乙", LEGACY_HASH).await.unwrap();
+    store.add_session("presence-test", guest.id, now() + 600_000).await.unwrap();
+    store.touch_presence("presence-test").await.unwrap();
+    assert!(store.search_friends(owner.id, "乙").await.unwrap()[0].online.is_none());
+    store.request_friend(owner.id, guest.friend_id).await.unwrap();
+    assert!(store.friend_overview(owner.id).await.unwrap().outgoing[0].online.is_none());
+    store.respond_friend(guest.id, owner.friend_id, true).await.unwrap();
+    store.create_room(guest.id).await.unwrap();
+    let overview = store.friend_overview(owner.id).await.unwrap();
+    assert_eq!(overview.friends[0].online, Some(true));
+    assert_eq!(overview.friends[0].activity.as_deref(), Some("inRoom"));
+    sqlx::query("UPDATE sessions SET last_seen_at=0").execute(&store.0).await.unwrap();
+    assert_eq!(store.friend_overview(owner.id).await.unwrap().friends[0].online, Some(false));
+}
+
+#[tokio::test]
+async fn room_invitation_api_requires_login_and_accepts_for_recipient_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("invite-api.sqlite")).await.unwrap();
+    let owner = store.register("invite_api_a", "甲", LEGACY_HASH).await.unwrap();
+    let guest = store.register("invite_api_b", "乙", LEGACY_HASH).await.unwrap();
+    let mut cookies = Vec::new();
+    for (index, id) in [owner.id, guest.id].into_iter().enumerate() {
+        let secret = format!("{:064x}", index + 31);
+        let hash = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&secret));
+        store.add_session(&hash, id, now() + 600_000).await.unwrap();
+        cookies.push(format!("tongzhuo_session={secret}"));
+    }
+    store.create_room(owner.id).await.unwrap();
+    store.request_friend(owner.id, guest.friend_id).await.unwrap();
+    store.respond_friend(guest.id, owner.friend_id, true).await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = Api { client: Client::new(), url: format!("http://{}", listener.local_addr().unwrap()) };
+    let router = api::router(store.clone(), false, true);
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let body = json!({"friendId":guest.friend_id.to_string()});
+    assert_eq!(api.post("/rooms/invite", body.clone(), "").await.status(), 401);
+    assert_eq!(api.post("/rooms/invite", body, &cookies[0]).await.status(), 200);
+    let state = api.state(&cookies[1]).await;
+    let id = state["roomInvitations"][0]["id"].clone();
+    assert_eq!(api.post("/rooms/invitations/respond", json!({"invitationId":id,"accept":true}), &cookies[0]).await.status(), 409);
+    let response: Value = api.post("/rooms/invitations/respond", json!({"invitationId":id,"accept":true}), &cookies[1]).await
+        .error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(response["room"]["members"].as_array().unwrap().len(), 2);
+    assert!(response["roomInvitations"].as_array().unwrap().is_empty());
+    assert_eq!(api.post("/presence", json!({}), &cookies[1]).await.status(), 200);
+    assert_eq!(store.friend_overview(owner.id).await.unwrap().friends[0].online, Some(true));
+
+    assert_eq!(api.post("/friends/status", json!({"status":"away","message":"吃饭去了"}), "").await.status(), 401);
+    let status: Value = api.post("/friends/status", json!({"status":"away","message":"吃饭去了"}), &cookies[1]).await
+        .error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(status["status"], "away");
+    let grouped: Value = api.post("/friends/groups", json!({"name":"大乱斗"}), &cookies[0]).await
+        .error_for_status().unwrap().json().await.unwrap();
+    let group = grouped["groups"][0]["id"].clone();
+    assert!(group.is_number());
+    let noted: Value = api.post("/friends/preferences", json!({"friendId":guest.friend_id.to_string(),"note":"好兄弟","groupId":group}), &cookies[0]).await
+        .error_for_status().unwrap().json().await.unwrap();
+    assert_eq!(noted["friends"][0]["note"], "好兄弟");
+    assert_eq!(noted["friends"][0]["groupId"], group);
+    assert_eq!(noted["friends"][0]["status"], "away");
+    assert!(!api.post("/friends/groups", json!({"id":group,"name":null}), &cookies[1]).await.status().is_success());
+    let deleted: Value = api.post("/friends/groups", json!({"id":group,"name":null}), &cookies[0]).await
+        .error_for_status().unwrap().json().await.unwrap();
+    assert!(deleted["groups"].as_array().unwrap().is_empty());
+    assert!(deleted["friends"][0]["groupId"].is_null());
+}
+
+#[tokio::test]
+async fn friend_notes_groups_and_status_are_private_validated_and_persistent() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("friend-settings.sqlite")).await.unwrap();
+    let a = store.register("friend_setting_a", "甲", LEGACY_HASH).await.unwrap();
+    let b = store.register("friend_setting_b", "乙", LEGACY_HASH).await.unwrap();
+    store.request_friend(a.id, b.friend_id).await.unwrap();
+    store.respond_friend(b.id, a.friend_id, true).await.unwrap();
+    store.save_friend_group(a.id, None, Some("开黑队")).await.unwrap();
+    let group = store.friend_overview(a.id).await.unwrap().groups[0].id;
+    store.save_friend_preference(a.id, b.friend_id, "布鲁斯", Some(group)).await.unwrap();
+    let overview = store.friend_overview(a.id).await.unwrap();
+    assert_eq!(overview.friends[0].note, "布鲁斯");
+    assert_eq!(overview.friends[0].group_id, Some(group));
+    assert!(store.friend_overview(b.id).await.unwrap().friends[0].note.is_empty());
+    assert!(store.friend_overview(b.id).await.unwrap().groups.is_empty());
+    assert!(store.save_friend_preference(b.id, a.friend_id, "偷用分组", Some(group)).await.is_err());
+    assert!(store.save_friend_group(b.id, Some(group), None).await.is_err());
+    assert!(store.save_friend_group(a.id, None, Some("\n")).await.is_err());
+    store.save_friend_group(a.id, Some(group), Some("大乱斗")).await.unwrap();
+    assert_eq!(store.friend_overview(a.id).await.unwrap().groups[0].name, "大乱斗");
+    store.set_friend_status(b.id, "away", "吃饭去了").await.unwrap();
+    assert_eq!(store.friend_overview(a.id).await.unwrap().friends[0].status.as_deref(), Some("away"));
+    assert!(store.set_friend_status(b.id, "invented", "").await.is_err());
+    store.save_friend_group(a.id, Some(group), None).await.unwrap();
+    assert_eq!(store.friend_overview(a.id).await.unwrap().friends[0].group_id, None);
+    store.remove_friend(a.id, b.friend_id).await.unwrap();
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM friend_preferences").fetch_one(&store.0).await.unwrap();
+    assert_eq!(count, 0);
+}
 
 #[tokio::test]
 async fn only_room_owner_can_kick_a_current_teammate_without_erasing_hands() {
@@ -906,7 +1084,7 @@ async fn admin_permissions_versions_and_account_disable_are_enforced() {
         .register("owner", "管理员", LEGACY_HASH)
         .await
         .unwrap();
-    let guest = store.register("guest", "访客", LEGACY_HASH).await.unwrap();
+    let guest = store.register("guest", "kkk", LEGACY_HASH).await.unwrap();
     let mut cookies = Vec::new();
     for id in [admin.id, guest.id] {
         let secret = format!("{id:064x}");
@@ -2545,10 +2723,12 @@ async fn profile_changes_the_signed_in_users_nickname_and_serves_a_versioned_ava
 
     let appearance = "/profile/appearance";
     let chains = json!({"lowestDamageEffect":"chains"});
-    assert_eq!(state["user"]["lowestDamageEffect"], "chains");
+    assert_eq!(state["user"]["lowestDamageEffect"], "simple");
     assert_eq!(api.post(appearance, chains.clone(), "").await.status(), 401);
     assert_eq!(api.post(appearance, json!({"lowestDamageEffect":"ghostTear"}), &cookie).await.status(), 400);
     assert_eq!(api.post(appearance, json!({"lowestDamageEffect":"unsupported"}), &cookie).await.status(), 400);
+    api.post(appearance, json!({"lowestDamageEffect":"simple"}), &cookie).await.error_for_status().unwrap();
+    assert_eq!(api.state(&cookie).await["user"]["lowestDamageEffect"], "simple");
     api.post(appearance, chains, &cookie).await.error_for_status().unwrap();
     let state = api.state(&cookie).await;
     assert_eq!(state["user"]["lowestDamageEffect"], "chains");
@@ -2612,4 +2792,104 @@ async fn friends_use_public_ids_and_nickname_search_without_confusing_duplicate_
     let removed: Value = api.post("/friends/remove", json!({"friendId":"1"}), &owner_cookie).await
         .error_for_status().unwrap().json().await.unwrap();
     assert!(removed["friends"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn game_account_api_scopes_selection_and_healing_override_to_authorized_users() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("account-api.sqlite")).await.unwrap();
+    let kkk = store.register("admin", "kkk", LEGACY_HASH).await.unwrap();
+    let guest = store.register("guest", "kkk", LEGACY_HASH).await.unwrap();
+    store.bootstrap_super_admin("admin").await.unwrap();
+    let mut cookies = Vec::new();
+    for (index, id) in [kkk.id, guest.id].into_iter().enumerate() {
+        let secret = format!("{:064x}", index+31);
+        let hash = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&secret));
+        store.add_session(&hash, id, now()+600_000).await.unwrap();
+        cookies.push(format!("tongzhuo_session={secret}"));
+    }
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = Api { client: Client::new(), url: format!("http://{}", listener.local_addr().unwrap()) };
+    let router = api::router(store.clone(), false, true);
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    for user in [kkk.id, guest.id] {
+        let identity = crate::collector::Identity { puuid: "shared".into(), game_name: "同一游戏号".into(), tag_line: "CN1".into() };
+        let mut connection = store.0.acquire().await.unwrap();
+        crate::game_accounts::save(&mut connection, user, &identity).await.unwrap();
+    }
+    let account = api.state(&cookies[0]).await["user"]["gameAccounts"][0]["id"].clone();
+    let body = json!({"accountId":account});
+    assert_eq!(api.post("/profile/game-account", body.clone(), "").await.status(), 401);
+    assert_eq!(api.post("/profile/game-account", body.clone(), &cookies[1]).await.status(), 409);
+    assert_eq!(api.post("/profile/game-account", body, &cookies[0]).await.status(), 200);
+    let guest_account = api.state(&cookies[1]).await["user"]["gameAccounts"][0]["id"].clone();
+    assert_eq!(api.post("/profile/game-account", json!({"accountId":guest_account}), &cookies[1]).await.status(), 200);
+    store.create_room(kkk.id).await.unwrap();
+    let code = api.state(&cookies[0]).await["room"]["code"].clone();
+    let conflict = api.post("/rooms/join", json!({"code":code}), &cookies[1]).await;
+    assert_eq!(conflict.status(), 409);
+    let conflict: Value = conflict.json().await.unwrap();
+    assert_eq!(conflict["code"], "ROOM_GAME_ACCOUNT_CONFLICT");
+    let path = format!("/admin/users/{}/healing-card", kkk.id);
+    assert_eq!(api.post(&path, json!({"enabled":true}), &cookies[1]).await.status(), 403);
+    assert_eq!(api.post(&format!("/admin/users/{}/healing-card", guest.id), json!({"enabled":true}), &cookies[0]).await.status(), 400);
+    assert_eq!(api.post(&path, json!({"enabled":true}), &cookies[0]).await.status(), 200);
+    let detail: Value = api.call(&format!("/admin/users/{}", kkk.id), None, &cookies[0], "").await.json().await.unwrap();
+    assert_eq!(detail["forceHealingCard"], true);
+    assert_eq!(api.post(&path, json!({"enabled":false}), &cookies[0]).await.status(), 200);
+    let audit_count: i64 = sqlx::query_scalar("SELECT count(*) FROM admin_audit WHERE action='account.healing_card'")
+        .fetch_one(&store.0).await.unwrap();
+    assert_eq!(audit_count, 2);
+}
+
+#[tokio::test]
+async fn healing_override_is_guaranteed_only_for_kkk_and_publishes_additive_version_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("healing.sqlite");
+    let store = Store::open(&path).await.unwrap();
+    let kkk = store.register("admin", "kkk", LEGACY_HASH).await.unwrap().id;
+    let guest = store.register("guest", "队友", LEGACY_HASH).await.unwrap().id;
+    store.create_room(kkk).await.unwrap();
+    let (room_id, code): (i64,String) = sqlx::query_as("SELECT id,code FROM rooms WHERE owner_id=?")
+        .bind(kkk).fetch_one(&store.0).await.unwrap();
+    store.join_room(guest, &code).await.unwrap();
+    let (current_id, body): (String,String) = sqlx::query_as("SELECT id,body FROM hex_catalog WHERE family='enchanter_heal_damage' AND current=1")
+        .fetch_one(&store.0).await.unwrap();
+    let card: crate::draft::Card = serde_json::from_str(&body).unwrap();
+    assert!(matches!(&card.rule, Some(crate::hex_rules::Rule::Milestone { variant }) if variant=="enchanterHealBonus"));
+    let old: String = sqlx::query_scalar("SELECT body FROM hex_catalog WHERE id='enchanter_heal_damage'")
+        .fetch_one(&store.0).await.unwrap();
+    assert!(old.contains("enchanterHealDamage"));
+    // Even if the general draw pool disables it, this explicit override still offers it.
+    sqlx::query("UPDATE hex_catalog SET enabled=0 WHERE id=?").bind(&current_id).execute(&store.0).await.unwrap();
+    assert!(store.set_healing_card(kkk, kkk, true).await.unwrap());
+    assert!(!store.set_healing_card(kkk, guest, true).await.unwrap());
+    for _ in 0..12 {
+        let mut tx = store.room_write().await.unwrap();
+        let round = crate::draft::deal_round(&mut tx, room_id, vec![kkk, guest], None, true).await.unwrap();
+        for user in [kkk,guest] {
+            let raw: String = sqlx::query_scalar("SELECT cards FROM hex_hands WHERE round_id=? AND user_id=?")
+                .bind(round).bind(user).fetch_one(&mut *tx).await.unwrap();
+            let cards: Vec<String> = serde_json::from_str(&raw).unwrap();
+            if user==kkk {
+                assert_eq!(cards[0], current_id);
+                assert_eq!(cards.iter().filter(|id| **id==current_id).count(), 1);
+            } else { assert!(!cards.contains(&current_id)); }
+        }
+        tx.commit().await.unwrap();
+    }
+    store.set_healing_card(kkk, kkk, false).await.unwrap();
+    let mut tx = store.room_write().await.unwrap();
+    let round = crate::draft::deal_round(&mut tx, room_id, vec![kkk], None, true).await.unwrap();
+    let raw: String = sqlx::query_scalar("SELECT cards FROM hex_hands WHERE round_id=?")
+        .bind(round).fetch_one(&mut *tx).await.unwrap();
+    assert!(!raw.contains(&current_id));
+    tx.commit().await.unwrap();
+    let before: i64 = sqlx::query_scalar("SELECT count(*) FROM hex_catalog WHERE family='enchanter_heal_damage'")
+        .fetch_one(&store.0).await.unwrap();
+    drop(store);
+    let reopened = Store::open(&path).await.unwrap();
+    let after: i64 = sqlx::query_scalar("SELECT count(*) FROM hex_catalog WHERE family='enchanter_heal_damage'")
+        .fetch_one(&reopened.0).await.unwrap();
+    assert_eq!(before, after);
 }

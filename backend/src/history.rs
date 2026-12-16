@@ -146,7 +146,7 @@ async fn history_owner(
     connection: &mut SqliteConnection,
     hash: &str,
 ) -> Result<(i64, String), StoreError> {
-    sqlx::query_as("SELECT c.user_id, c.puuid FROM collectors c JOIN users u ON u.id = c.user_id AND u.puuid = c.puuid WHERE c.token_hash = ?")
+    sqlx::query_as("SELECT c.user_id, c.puuid FROM collectors c JOIN users u ON u.id = c.user_id AND u.puuid = c.puuid AND u.account_status IS NULL AND u.disabled=0 WHERE c.token_hash = ?")
         .bind(hash).fetch_optional(connection).await?.ok_or(StoreError::CollectorUnauthorized)
 }
 

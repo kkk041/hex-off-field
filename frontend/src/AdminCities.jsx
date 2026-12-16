@@ -1,3 +1,4 @@
+import ValidatedForm from './ValidatedForm.jsx'
 import { useState } from 'react'
 import { Castle } from 'lucide-react'
 import { request } from './api.js'
@@ -33,7 +34,7 @@ function CityEditor({ city, entry, close, saved }) {
   }
 
   return <AdminModal title={`编辑城邦 · ${city.name}`} close={close} busy={busy}>
-    <form className="admin-form" onSubmit={submit}>
+    <ValidatedForm className="admin-form" onSubmit={submit}>
       <div className="admin-rule-preview"><strong>结算规则</strong><p>{city.effect}</p><p>{city.detail}</p></div>
       <label>触发概率（%）<input type="number" min="0" max="100" step="1" required value={probability}
         disabled={busy} onChange={event => setProbability(event.target.value)} /></label>
@@ -45,7 +46,7 @@ function CityEditor({ city, entry, close, saved }) {
       <p className="admin-hint">每局最多触发一个城邦，启用的概率合计不超过 100%。保存后，下次抽取时生效。</p>
       {error && <p className="error" role="alert">{error}</p>}
       <button className="button primary" disabled={busy}>{busy ? '保存中…' : '保存设置'}</button>
-    </form>
+    </ValidatedForm>
   </AdminModal>
 }
 

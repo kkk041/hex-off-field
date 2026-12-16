@@ -30,7 +30,7 @@ export default function HexCardBadge({ card, automatic = false, iconOnly = false
   const category = hexCategory(card)
   function hide() { setOpen(false); setPosition(null) }
   return <>
-    <button type="button" ref={anchor} className={`hex-card-badge${iconOnly ? ' icon-only' : ''}`} aria-label={`${card.name}：查看海克斯效果`} aria-describedby={open ? id : undefined}
+    <button type="button" ref={anchor} className={`hex-card-badge${iconOnly ? ' icon-only' : ''}`} data-category={category} aria-label={`${card.name}：查看海克斯效果`} aria-describedby={open ? id : undefined}
       onMouseEnter={() => setOpen(true)} onMouseLeave={hide} onFocus={() => setOpen(true)} onBlur={hide} onClick={() => setOpen(true)} onKeyDown={event => { if (event.key === 'Escape') { hide(); event.stopPropagation() } }}>
       <HexEmblem card={card} className="hex-badge-emblem" />{!iconOnly && <span>{card.name}</span>}{automatic && !iconOnly && <small>自动</small>}
     </button>

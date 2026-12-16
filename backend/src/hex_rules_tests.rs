@@ -1070,7 +1070,7 @@ fn warm_echo_converts_total_healing_for_listed_enchanters_only() {
     let previous = catalog_card("v2_convert_02_buff_v9").unwrap();
     let mut game = report();
     game.players[0].stats.insert("totalHealsOnTeammates".into(), 500);
-    for champion_id in [16, 37, 40, 43, 117, 235, 267, 350, 888, 902] {
+    for champion_id in [16, 37, 40, 43, 117, 235, 267, 350, 427, 432, 888, 902] {
         game.players[0].champion_id = champion_id;
         assert_eq!(score(&game, card).0, 12_560);
     }
@@ -1967,4 +1967,29 @@ fn damage_prediction_checks_endpoints_and_only_penalizes_same_team_after_approva
             assert_eq!(damage, [10_000, 10_000, 10_000]);
         }
     }
+}
+
+#[test]
+fn healing_bonus_adds_total_heal_only_for_soft_support_and_keeps_missing_zero_and_extreme_values_safe() {
+    let mut card = crate::draft::catalog_card("enchanter_heal_damage").unwrap().clone();
+    card.rule = Some(Rule::Milestone { variant: "enchanterHealBonus".into() });
+    assert!(crate::hex_rules::normalize_card(&mut card));
+    assert!(card.effect.contains("加到原始伤害"));
+    let mut game = report();
+    let score = |game: &MatchReport| {
+        let own = Entrant { player: &game.players[0], nickname: "软辅".into(), hand: None, user_id: 1, previous_damage: None };
+        evaluate(&card, game, &own, std::slice::from_ref(&own)).0
+    };
+    for champion in [117,432,902,427] {
+        game.players[0].champion_id = champion;
+        assert_eq!(score(&game), 18_000);
+    }
+    game.players[0].stats.insert("totalHeal".into(), 0);
+    assert_eq!(score(&game), 10_000);
+    game.players[0].stats.remove("totalHeal");
+    assert_eq!(score(&game), 10_000);
+    game.players[0].stats.insert("totalHeal".into(), i64::MAX);
+    assert_eq!(score(&game), i64::MAX);
+    game.players[0].champion_id = 22;
+    assert_eq!(score(&game), 10_000);
 }

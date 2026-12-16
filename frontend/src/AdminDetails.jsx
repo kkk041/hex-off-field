@@ -78,6 +78,14 @@ export function AdminUserDetail({ user, close, viewGames, viewAnalytics, refresh
       refresh(); close()
     } catch (error) { setActionError(error.message); setBusy(false) }
   }
+  async function toggleHealing() {
+    setBusy(true); setActionError('')
+    try {
+      await request(`/admin/users/${user.id}/healing-card`, { enabled: !data.forceHealingCard })
+      resource.retry()
+    } catch (error) { setActionError(error.message) }
+    finally { setBusy(false) }
+  }
   return <AdminModal title={`账号 · ${user.nickname}`} close={close} busy={busy}>
     <dl className="admin-profile">{[['登录账号', user.username], ['游戏昵称与标签', user.riotId ?? '未绑定'], ['待验证游戏账号', user.pendingRiotId ?? '无'], ['绑定状态', user.bindingError ?? (user.riotId ? '已验证' : '未验证')], ['注册时间', date(user.createdAt)], ['最近登录', date(user.lastLoginAt)], ['当前房间', user.room ?? '未加入房间'], ['账号状态', user.disabled ? '已停用' : '正常']].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
     <div className="admin-tools"><button className="button primary" disabled={busy} onClick={() => viewGames(user)}>查看房间对局（{user.games ?? 0}）</button>
@@ -90,6 +98,12 @@ export function AdminUserDetail({ user, close, viewGames, viewAnalytics, refresh
     {resource.loading && <p className="admin-feedback" role="status">正在读取该账号的选牌与战绩…</p>}
     {resource.error && <AdminError error={resource.error} retry={resource.retry} />}
     {data && <>
+      {data.healingCardAvailable && <section className="admin-record">
+        <div className="admin-tools"><strong>启动奶王</strong><button type="button" className="healing-card-switch" role="switch"
+          aria-label="启动奶王" aria-checked={!!data.forceHealingCard} disabled={busy || resource.loading} onClick={toggleHealing}>
+          <span aria-hidden="true" /></button><span>{data.forceHealingCard ? '已开启' : '已关闭'}</span></div>
+        <p className="admin-hint">开启后，从下一轮发牌开始，kkk 的可选海克斯中必定出现奶王，仍需自行选择。仅软辅触发，原始伤害加上本局总治疗量。</p>
+      </section>}
       <h3>最近 30 轮选牌</h3><p className="admin-hint">这里展示当前房间记录；已结束房间的选牌可在对应对局中查看。</p>
       {data.hands?.length ? data.hands.map(h => <details className="admin-record" key={h.roundId}><summary>房间 {h.roomCode} · 第 {h.roundId} 轮 · {h.selectedCard?.name ?? (h.selectedSlot == null ? '尚未选牌' : '已选牌')}</summary><p>选择方式：{h.selectedSlot == null ? '尚未选择' : h.automatic ? '超时自动选择' : '手动选择'}</p><p>锁定时间：{date(h.lockedAt)}</p>
         {h.selectedCard ? <><HexCardBadge card={h.selectedCard} automatic={h.automatic} /><p>{h.selectedCard.effect}</p><p>{h.selectedCard.detail}</p></> : h.selectedSlot != null && <p>该轮牌面暂不可用，可在对应对局结算中查看。</p>}
@@ -104,7 +118,7 @@ export function AdminUserDetail({ user, close, viewGames, viewAnalytics, refresh
 
 export function AdminAudit({ entries = [] }) {
   if (!entries.length) return <AdminEmpty title="还没有管理操作记录">发布海克斯、调整账号或分配权限后，会在这里留下记录。</AdminEmpty>
-  return <div className="admin-audit">{entries.map(a => <details key={a.id}><summary><span>{a.actor} · {auditLabel(a.action)}</span><time>{date(a.createdAt)}</time></summary>
+  return <div className="admin-audit"><div className="admin-audit-columns" aria-hidden="true"><span>时间</span><span>操作人</span><span>操作内容</span></div>{entries.map(a => <details key={a.id}><summary><time>{date(a.createdAt)}</time><span className="admin-audit-actor">{a.actor}</span><span>{auditLabel(a.action)}</span></summary>
     <p>操作对象：{a.action === 'card.publish' ? a.details?.after?.name ?? a.details?.before?.name ?? '海克斯' : `账号 #${a.subject}`}</p>
     <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>修改内容</th><th>修改前</th><th>修改后</th></tr></thead><tbody>{auditFacts(a).map(([label, before, after]) => <tr key={label}><th scope="row">{label}</th><td>{before}</td><td>{after}</td></tr>)}</tbody></table></div>
   </details>)}</div>

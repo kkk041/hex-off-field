@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import { CircleAlert, ClipboardList, Plug, Search, Shield, Swords, UsersRound } from 'lucide-react'
 
 const disconnected = ['idle', Plug, '等待连接 LOL', '请在房主电脑上打开 LOL 客户端。']
@@ -21,6 +22,7 @@ const phases = {
 }
 
 export default function GameflowStatus({ gameflow, latestGame, syncError, partyCount, memberCount }) {
+  const tooltipId = useId()
   const phase = gameflow?.phase
   const synced = phase === 'EndOfGame' && gameflow.gameId && latestGame?.gameId === gameflow.gameId
   const [tone, Icon, title, message] = syncError
@@ -29,11 +31,11 @@ export default function GameflowStatus({ gameflow, latestGame, syncError, partyC
       ? ['results', ClipboardList, '战绩已同步', '']
       : phases[phase] ?? disconnected
 
-  return <div className="room-gameflow" data-tone={tone} role="status" aria-label="LOL 对局状态">
-    <span className="room-flow-badge"><Icon aria-hidden="true" />{title}</span>
-    {message && <span className="room-flow-detail">{message}</span>}
-    {!syncError && partyCount != null && <span className="room-flow-count">
-      <UsersRound aria-hidden="true" /><span>已进 LOL 队伍</span><strong>{partyCount} / {memberCount}</strong>
-    </span>}
+  return <div className="room-collector-indicator" data-tone={tone}>
+    <button type="button" aria-label={`对局同步状态，${title}`} aria-describedby={tooltipId}><Icon aria-hidden="true" /></button>
+    <div id={tooltipId} role="tooltip" className="room-collector-tooltip"><strong>{title}</strong>
+      <p>{message || '自动同步 LOL 队伍、选牌时机和赛后战绩。'}</p>
+      {!syncError && partyCount != null && <p>已进 LOL 队伍 {partyCount} / {memberCount} 人</p>}
+    </div>
   </div>
 }

@@ -23,11 +23,15 @@ pub const ROOM_CODE_CHARS: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 pub enum StoreError {
     UsernameTaken,
     InvalidRegistrationInvite,
+    InvalidFriendSettings,
     RiotIdTaken,
     FriendNotFound,
     FriendSelf,
     FriendRelationshipExists,
     FriendRequestMissing,
+    RoomInviteForbidden,
+    RoomInviteExpired,
+    RoomInviteAlreadyJoined,
     SessionExpired,
     AlreadyInRoom,
     RoomMissing,
@@ -51,6 +55,9 @@ pub enum StoreError {
 
 impl From<sqlx::Error> for StoreError {
     fn from(error: sqlx::Error) -> Self {
+        if matches!(&error, sqlx::Error::Database(error) if error.message().contains("room_game_account_conflict")) {
+            return Self::RiotIdTaken;
+        }
         Self::Database(error)
     }
 }
@@ -79,6 +86,8 @@ pub struct User {
     pending_name: Option<String>,
     pending_tag: Option<String>,
     binding_error: Option<String>,
+    #[sqlx(default)]
+    account_status: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -94,6 +103,8 @@ pub struct PublicUser {
     pub riot_id: Option<String>,
     pub pending_riot_id: Option<String>,
     pub binding_error: Option<String>,
+    pub account_status: Option<String>,
+    pub game_accounts: Vec<crate::game_accounts::GameAccount>,
 }
 
 impl User {
@@ -118,6 +129,8 @@ impl User {
                 .zip(self.pending_tag.as_deref())
                 .map(|(name, tag)| format!("{name}#{tag}")),
             binding_error: self.binding_error.clone(),
+            account_status: self.account_status.clone(),
+            game_accounts: vec![],
         }
     }
 }
@@ -129,6 +142,20 @@ pub struct FriendUser {
     pub friend_id: String,
     pub nickname: String,
     pub avatar_updated_at: Option<i64>,
+    #[sqlx(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub online: Option<bool>,
+    #[sqlx(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub activity: Option<String>,
+    #[sqlx(default)]
+    pub note: String,
+    #[sqlx(default)]
+    pub group_id: Option<i64>,
+    #[sqlx(default)]
+    pub status: Option<String>,
+    #[sqlx(default)]
+    pub message: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -137,6 +164,9 @@ pub struct FriendOverview {
     pub friends: Vec<FriendUser>,
     pub incoming: Vec<FriendUser>,
     pub outgoing: Vec<FriendUser>,
+    pub groups: Vec<crate::friends::FriendGroup>,
+    pub status: String,
+    pub message: String,
 }
 
 #[derive(FromRow, Serialize)]
@@ -149,6 +179,7 @@ struct Member {
     identity_verified: bool,
     #[serde(skip)]
     puuid: Option<String>,
+    account_status: Option<String>,
     #[sqlx(skip)]
     in_lol_party: Option<bool>,
     #[sqlx(skip)]
@@ -209,11 +240,11 @@ pub(crate) async fn find_viewed_room(
     ).bind(user_id).fetch_optional(connection).await
 }
 
-async fn add_member(
+pub(crate) async fn add_member(
     connection: &mut SqliteConnection,
     user_id: i64,
     room_id: i64,
-) -> Result<(), sqlx::Error> {
+) -> Result<(), StoreError> {
     sqlx::query("INSERT INTO members (user_id, room_id, joined_at) VALUES (?, ?, ?)")
         .bind(user_id)
         .bind(room_id)
@@ -330,6 +361,20 @@ impl Store {
             sqlx::query("INSERT INTO hex_catalog(id,family,version,body,enabled,current,created_at) VALUES(?,?,?,?,?,1,?)")
                 .bind(&card.id).bind(family).bind(version + 1).bind(serde_json::to_string(&card)?).bind(enabled).bind(now()).execute(&mut *tx).await?;
         }
+        let healing: Option<(String,i64,String,bool)> = sqlx::query_as("SELECT id,version,body,enabled FROM hex_catalog WHERE family='enchanter_heal_damage' AND current=1")
+            .fetch_optional(&mut *tx).await?;
+        if let Some((old_id, version, body, enabled)) = healing {
+            let mut card: crate::draft::Card = serde_json::from_str(&body)?;
+            if matches!(&card.rule, Some(crate::hex_rules::Rule::Milestone { variant }) if variant == "enchanterHealDamage") {
+                card.id = format!("{old_id}_additive");
+                card.rule = Some(crate::hex_rules::Rule::Milestone { variant: "enchanterHealBonus".into() });
+                assert!(crate::hex_rules::normalize_card(&mut card));
+                sqlx::query("UPDATE hex_catalog SET current=0 WHERE id=?")
+                    .bind(old_id).execute(&mut *tx).await?;
+                sqlx::query("INSERT INTO hex_catalog(id,family,version,body,enabled,current,created_at) VALUES(?,'enchanter_heal_damage',?,?,?,1,?)")
+                    .bind(&card.id).bind(version+1).bind(serde_json::to_string(&card)?).bind(enabled).bind(now()).execute(&mut *tx).await?;
+            }
+        }
         tx.commit().await?;
         Ok(Self(pool))
     }
@@ -411,17 +456,33 @@ impl Store {
         let Some(token_hash) = token_hash else {
             return Ok(None);
         };
-        Ok(sqlx::query_as("SELECT u.id,u.friend_id,u.nickname,u.avatar_updated_at,u.lowest_damage_effect,u.is_admin,u.is_super_admin,u.riot_id,u.tag_line,u.pending_name,u.pending_tag,u.binding_error FROM users u JOIN sessions s ON s.user_id = u.id WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled=0")
+        Ok(sqlx::query_as("SELECT u.id,u.friend_id,u.nickname,u.avatar_updated_at,u.lowest_damage_effect,u.is_admin,u.is_super_admin,u.riot_id,u.tag_line,u.pending_name,u.pending_tag,u.binding_error,u.account_status FROM users u JOIN sessions s ON s.user_id = u.id WHERE s.token_hash = ? AND s.expires_at > ? AND u.disabled=0")
             .bind(token_hash).bind(now()).fetch_optional(&self.0).await?)
+    }
+
+    pub async fn touch_presence(&self, hash: &str) -> Result<(), StoreError> {
+        sqlx::query("UPDATE sessions SET last_seen_at=? WHERE token_hash=? AND expires_at>? AND last_seen_at<?")
+            .bind(now()).bind(hash).bind(now()).bind(now() - 15_000).execute(&self.0).await?;
+        Ok(())
     }
 
     pub async fn friend_overview(&self, user_id: i64) -> Result<FriendOverview, StoreError> {
         let friends = sqlx::query_as(
-            "SELECT u.id,CAST(u.friend_id AS TEXT) AS friend_id,u.nickname,u.avatar_updated_at
-             FROM friendships f JOIN users u ON u.id=CASE WHEN f.user_low=? THEN f.user_high ELSE f.user_low END
-             WHERE (f.user_low=? OR f.user_high=?) AND f.accepted_at IS NOT NULL AND u.disabled=0
-             ORDER BY u.nickname COLLATE NOCASE,u.friend_id",
-        ).bind(user_id).bind(user_id).bind(user_id).fetch_all(&self.0).await?;
+            "SELECT u.id,CAST(u.friend_id AS TEXT) AS friend_id,u.nickname,u.avatar_updated_at,
+             COALESCE(p.note,'') AS note,p.group_id,u.friend_status AS status,u.friend_message AS message,
+             EXISTS(SELECT 1 FROM sessions s WHERE s.user_id=u.id AND s.expires_at>?2 AND s.last_seen_at>?3) AS online,
+             CASE
+               WHEN EXISTS(SELECT 1 FROM collectors c WHERE c.user_id=u.id AND c.heartbeat_at>?4 AND c.lcu_status='ready' AND json_extract(c.gameflow,'$.phase') IN ('InProgress','InGame','Reconnect')) THEN 'playing'
+               WHEN EXISTS(SELECT 1 FROM collectors c WHERE c.user_id=u.id AND c.heartbeat_at>?4 AND c.lcu_status='ready' AND json_extract(c.gameflow,'$.phase')='ChampSelect') THEN 'selecting'
+               WHEN EXISTS(SELECT 1 FROM collectors c WHERE c.user_id=u.id AND c.heartbeat_at>?4 AND c.lcu_status='ready' AND json_extract(c.gameflow,'$.phase') IN ('Matchmaking','ReadyCheck')) THEN 'queueing'
+               WHEN EXISTS(SELECT 1 FROM members m WHERE m.user_id=u.id) THEN 'inRoom'
+               WHEN EXISTS(SELECT 1 FROM room_spectators s WHERE s.user_id=u.id) THEN 'spectating'
+               ELSE 'online' END AS activity
+             FROM friendships f JOIN users u ON u.id=CASE WHEN f.user_low=?1 THEN f.user_high ELSE f.user_low END
+             LEFT JOIN friend_preferences p ON p.owner_id=?1 AND p.friend_id=u.id
+             WHERE (f.user_low=?1 OR f.user_high=?1) AND f.accepted_at IS NOT NULL AND u.disabled=0
+             ORDER BY online DESC,u.nickname COLLATE NOCASE,u.friend_id",
+        ).bind(user_id).bind(now()).bind(now() - 90_000).bind(now() - 30_000).fetch_all(&self.0).await?;
         let incoming = sqlx::query_as(
             "SELECT u.id,CAST(u.friend_id AS TEXT) AS friend_id,u.nickname,u.avatar_updated_at
              FROM friendships f JOIN users u ON u.id=f.requested_by
@@ -434,7 +495,11 @@ impl Store {
              WHERE (f.user_low=? OR f.user_high=?) AND f.accepted_at IS NULL AND f.requested_by=? AND u.disabled=0
              ORDER BY f.created_at DESC",
         ).bind(user_id).bind(user_id).bind(user_id).bind(user_id).fetch_all(&self.0).await?;
-        Ok(FriendOverview { friends, incoming, outgoing })
+        let groups = sqlx::query_as("SELECT id,name FROM friend_groups WHERE owner_id=? ORDER BY id")
+            .bind(user_id).fetch_all(&self.0).await?;
+        let (status, message): (String, String) = sqlx::query_as("SELECT friend_status,friend_message FROM users WHERE id=?")
+            .bind(user_id).fetch_one(&self.0).await?;
+        Ok(FriendOverview { friends, incoming, outgoing, groups, status, message })
     }
 
     pub async fn search_friends(&self, user_id: i64, query: &str) -> Result<Vec<FriendUser>, StoreError> {
@@ -492,6 +557,10 @@ impl Store {
         let deleted = sqlx::query("DELETE FROM friendships WHERE user_low=? AND user_high=?")
             .bind(low).bind(high).execute(&mut *tx).await?;
         if deleted.rows_affected() != 1 { return Err(StoreError::FriendRequestMissing); }
+        sqlx::query("DELETE FROM friend_preferences WHERE (owner_id=?1 AND friend_id=?2) OR (owner_id=?2 AND friend_id=?1)")
+            .bind(user_id).bind(target_id).execute(&mut *tx).await?;
+        sqlx::query("UPDATE room_invitations SET status='declined' WHERE status='pending' AND ((sender_id=?1 AND recipient_id=?2) OR (sender_id=?2 AND recipient_id=?1))")
+            .bind(user_id).bind(target_id).execute(&mut *tx).await?;
         tx.commit().await?;
         self.friend_overview(user_id).await
     }
@@ -523,7 +592,7 @@ impl Store {
             tx.commit().await?;
             return Ok(None);
         };
-        let mut members: Vec<Member> = sqlx::query_as("SELECT u.id, u.nickname, u.avatar_updated_at, m.joined_at, u.puuid IS NOT NULL AS identity_verified, u.puuid FROM members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ? ORDER BY m.id")
+        let mut members: Vec<Member> = sqlx::query_as("SELECT u.id, u.nickname, u.avatar_updated_at, m.joined_at, u.puuid IS NOT NULL AS identity_verified, u.puuid,u.account_status FROM members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ? ORDER BY m.id")
             .bind(room.id).fetch_all(&mut *tx).await?;
         let spectators: Vec<Spectator> = sqlx::query_as(
             "SELECT u.id, u.nickname, u.avatar_updated_at FROM room_spectators s
@@ -550,7 +619,7 @@ impl Store {
             });
             if source_is_present {
                 for member in &mut members {
-                    member.in_lol_party = member.puuid.as_ref().map(|puuid| party.contains(puuid));
+                    member.in_lol_party = member.puuid.as_ref().map(|puuid| member.account_status.is_none() && party.contains(puuid));
                 }
             }
         }

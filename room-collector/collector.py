@@ -305,9 +305,7 @@ def pair(args):
     return config
 
 
-def bind_once(credentials, config, results, session=None, read=None):
-    if read is None:
-        read = lambda path: lcu_request(credentials, path)
+def resolve_pending(credentials, config):
     queue = web_request(config["server"], "/collector/pending", config["token"])
     retry_message = None
     for member in queue["members"]:
@@ -324,6 +322,15 @@ def bind_once(credentials, config, results, session=None, read=None):
                 raise
             continue
         print("已校验一位房间成员。" if resolved else "有一位成员的 Riot ID 查询不到。", flush=True)
+    return queue, retry_message
+
+
+def bind_once(credentials, config, results, session=None, read=None):
+    if read is None:
+        read = lambda path: lcu_request(credentials, path)
+    queue, retry_message = resolve_pending(credentials, config)
+    if not queue["roomCode"]:
+        return retry_message or "已连接当前游戏账号。"
     # Resolve identities before posting a result: a newly joined teammate must
     # already be matched when the backend snapshots the settlement roster.
     try:
@@ -407,12 +414,14 @@ class PartyRoster:
             gameflow["partyPuuids"] = self.recent[1]
 
 
+class AccountChanged(CollectorError):
+    """The local game identity changed; discard the previous pairing and caches."""
+
+
 def monitor_once(args, config, credentials, results, history_results=None, party_roster=None):
     credentials, identity = probe_lcu(args, credentials)
     if identity is None:
         state, message = "waitingForLol", "采集器在运行，正在等待英雄联盟客户端登录。"
-    elif identity["puuid"] != config["puuid"]:
-        state, message = "accountMismatch", "当前客户端登录了另一个账号，请切回已配对账号。"
     else:
         state, message = "ready", "已连接客户端，等待此账号创建或接管房间。"
 
@@ -445,10 +454,26 @@ def monitor_once(args, config, credentials, results, history_results=None, party
         if attempt:
             gameflow["champSelectId"] = attempt
     if party_roster is not None:
-        party_roster.observe(gameflow, read, config["puuid"])
-    web_request(config["server"], "/collector/heartbeat", config["token"], {
-        "status": state, "gameflow": gameflow,
-    })
+        party_roster.observe(gameflow, read, identity["puuid"] if identity else config["puuid"])
+    heartbeat = {"status": state, "gameflow": gameflow}
+    if identity is not None:
+        heartbeat["identity"] = identity
+    try:
+        web_request(config["server"], "/collector/heartbeat", config["token"], heartbeat)
+    except CollectorError as error:
+        if error.status == 409:
+            # Keep the website pairing. The user can add/select this account while
+            # the worker continues to check the actual logged-in client.
+            resolve_pending(credentials, config)
+        raise
+    if identity is not None and identity["puuid"] != config["puuid"]:
+        config["puuid"] = identity["puuid"]
+        results.__init__()
+        if history_results is not None:
+            history_results.__init__()
+        if party_roster is not None:
+            party_roster.__init__()
+
     if state == "ready":
         try:
             message = bind_once(credentials, config, results, session, read)
@@ -541,11 +566,16 @@ def run_monitor(args, pairing, url, config):
         if config:
             pairing.publish("linked")
             try:
+                previous_puuid = config.get("puuid")
                 credentials, message, gameflow = monitor_once(args, config, credentials, room_results, history_results, party_roster)
+                if previous_puuid != config.get("puuid") and not isinstance(pairing, DesktopPairing):
+                    save_config(config)
                 if gameflow and gameflow["phase"] == "ChampSelect" and "partyPuuids" not in gameflow:
                     message = "已进入英雄选择，但客户端未返回组队名单，暂时无法发牌。"
             except CollectorError as error:
-                if error.status == 401:
+                if error.status == 401 or isinstance(error, AccountChanged):
+                    if not isinstance(pairing, DesktopPairing) and load_config() == config:
+                        CONFIG.unlink(missing_ok=True)
                     config = None
                     room_results = RoomResults()
                     history_results = HistoryResults()

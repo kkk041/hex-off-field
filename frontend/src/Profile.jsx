@@ -1,13 +1,13 @@
+import ValidatedForm from './ValidatedForm.jsx'
 import { useEffect, useRef, useState } from 'react'
-import { Camera, Check, ChevronRight, Copy, Gamepad2, PencilLine, Search, Sparkles, UserMinus, UserPlus, UsersRound, X } from 'lucide-react'
+import { BarChart3, Camera, Check, ChevronRight, Copy, Gamepad2, Palette, PencilLine, Sparkles, UserRound } from 'lucide-react'
 import Avatar from './Avatar.jsx'
-import { request } from './api.js'
 import CollectorDownload from './CollectorDownload.jsx'
 import PickAnalytics from './PickAnalytics.jsx'
 import LowestDamageSeal, { lowestDamageEffects, resolveLowestDamageEffect } from './LowestDamageSeal.jsx'
+import { backgroundOptions, themeOptions } from './site-appearance.js'
 import './profile-settings.css'
-
-const friendsEnabled = import.meta.env.VITE_FRIENDS_ENABLED === 'true'
+import './profile-ios.css'
 
 async function prepareAvatar(file) {
   if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 8 * 1024 * 1024) {
@@ -24,117 +24,8 @@ async function prepareAvatar(file) {
   return blob
 }
 
-function FriendPerson({ person, children }) {
-  return <li className="profile-friend-person">
-    <Avatar person={person} />
-    <div><strong>{person.nickname}</strong><span>ID {person.friendId}</span></div>
-    <div className="profile-friend-actions">{children}</div>
-  </li>
-}
-
-function FriendsPanel() {
-  const [overview, setOverview] = useState(null)
-  const [results, setResults] = useState([])
-  const [searched, setSearched] = useState(false)
-  const [loading, setLoading] = useState(true)
-  const [busy, setBusy] = useState('')
-  const [error, setError] = useState('')
-
-  useEffect(() => {
-    const controller = new AbortController()
-    request('/friends', undefined, controller.signal).then(data => {
-      if (!controller.signal.aborted) setOverview(data)
-    }).catch(failure => {
-      if (!controller.signal.aborted) setError(failure.message)
-    }).finally(() => {
-      if (!controller.signal.aborted) setLoading(false)
-    })
-    return () => controller.abort()
-  }, [])
-
-  async function search(event) {
-    event.preventDefault()
-    const query = new FormData(event.currentTarget).get('friendQuery').trim()
-    if (!query) return
-    setBusy('search')
-    setError('')
-    try {
-      setResults(await request(`/friends/search?q=${encodeURIComponent(query)}`))
-      setSearched(true)
-    } catch (failure) {
-      setError(failure.message)
-    } finally {
-      setBusy('')
-    }
-  }
-
-  async function change(action, path, person, body = {}) {
-    setBusy(`${action}:${person.friendId}`)
-    setError('')
-    try {
-      setOverview(await request(path, { friendId: person.friendId, ...body }))
-    } catch (failure) {
-      setError(failure.message)
-    } finally {
-      setBusy('')
-    }
-  }
-
-  const friends = new Set(overview?.friends.map(person => person.friendId))
-  const incoming = new Set(overview?.incoming.map(person => person.friendId))
-  const outgoing = new Set(overview?.outgoing.map(person => person.friendId))
-
-  return <section className="profile-friends" aria-labelledby="profile-friends-title">
-    <header>
-      <div className="profile-friends-heading"><span aria-hidden="true"><UsersRound /></span><div>
-        <h2 id="profile-friends-title">好友</h2>
-        <p>输入好友 ID 精确查找，也可以按网站昵称搜索。</p>
-      </div></div>
-      <form className="profile-friend-search" role="search" onSubmit={search}>
-        <input name="friendQuery" aria-label="搜索好友" placeholder="好友 ID 或网站昵称" maxLength={40} autoComplete="off" disabled={!!busy} />
-        <button className="button primary" disabled={!!busy}><Search aria-hidden="true" />{busy === 'search' ? '搜索中…' : '搜索'}</button>
-      </form>
-    </header>
-
-    {error && <p className="error profile-friend-error" role="alert">{error}</p>}
-
-    {searched && <div className="profile-friend-block">
-      <h3>搜索结果</h3>
-      {results.length ? <ul>{results.map(person => <FriendPerson key={person.friendId} person={person}>
-        {friends.has(person.friendId) ? <span className="profile-friend-state">已是好友</span>
-          : outgoing.has(person.friendId) ? <><span className="profile-friend-state">等待接受</span><button type="button" className="button quiet" disabled={!!busy} onClick={() => change('remove', '/friends/remove', person)}><X aria-hidden="true" />取消</button></>
-          : incoming.has(person.friendId) ? <><button type="button" className="button primary" disabled={!!busy} onClick={() => change('accept', '/friends/respond', person, { accept: true })}><Check aria-hidden="true" />接受</button><button type="button" className="button quiet" disabled={!!busy} onClick={() => change('decline', '/friends/respond', person, { accept: false })}><X aria-hidden="true" />拒绝</button></>
-          : <button type="button" className="button secondary" disabled={!!busy} onClick={() => change('request', '/friends/request', person)}><UserPlus aria-hidden="true" />添加</button>}
-      </FriendPerson>)}</ul> : <p className="profile-friend-empty">没有找到匹配的用户。</p>}
-    </div>}
-
-    {!!overview?.incoming.length && <div className="profile-friend-block">
-      <h3>好友申请 <span>{overview.incoming.length}</span></h3>
-      <ul>{overview.incoming.map(person => <FriendPerson key={person.friendId} person={person}>
-        <button type="button" className="button primary" disabled={!!busy} onClick={() => change('accept', '/friends/respond', person, { accept: true })}><Check aria-hidden="true" />接受</button>
-        <button type="button" className="button quiet" disabled={!!busy} onClick={() => change('decline', '/friends/respond', person, { accept: false })}><X aria-hidden="true" />拒绝</button>
-      </FriendPerson>)}</ul>
-    </div>}
-
-    {!!overview?.outgoing.length && <div className="profile-friend-block">
-      <h3>等待对方接受</h3>
-      <ul>{overview.outgoing.map(person => <FriendPerson key={person.friendId} person={person}>
-        <button type="button" className="button quiet" disabled={!!busy} onClick={() => change('remove', '/friends/remove', person)}><X aria-hidden="true" />取消申请</button>
-      </FriendPerson>)}</ul>
-    </div>}
-
-    <div className="profile-friend-block">
-      <h3>我的好友 <span>{overview?.friends.length ?? 0}</span></h3>
-      {loading ? <p className="profile-friend-empty" role="status">正在读取好友列表…</p>
-        : overview?.friends.length ? <ul>{overview.friends.map(person => <FriendPerson key={person.friendId} person={person}>
-          <button type="button" className="button quiet" disabled={!!busy} onClick={() => change('remove', '/friends/remove', person)}><UserMinus aria-hidden="true" />删除</button>
-        </FriendPerson>)}</ul>
-          : <p className="profile-friend-empty">还没有好友，可以先搜索他们的网站昵称。</p>}
-    </div>
-  </section>
-}
-
-export default function Profile({ user, pending, error, heading, clearError, saveProfile, saveRiot, saveAppearance }) {
+export default function Profile({ user, pending, error, heading, clearError, saveProfile, saveRiot, selectGameAccount, saveAppearance, siteAppearance, setSiteAppearance }) {
+  const [section, setSection] = useState('account')
   const [editing, setEditing] = useState(false)
   const [editingRiot, setEditingRiot] = useState(false)
   const [nickname, setNickname] = useState(user.nickname)
@@ -149,7 +40,8 @@ export default function Profile({ user, pending, error, heading, clearError, sav
   }
   const nicknameInput = useRef(null)
   const riotInput = useRef(null)
-  const status = user.bindingError ? '待确认' : user.pendingRiotId ? '待验证' : user.riotId ? '已绑定' : '未绑定'
+  const accounts = user.gameAccounts ?? []
+  const status = user.accountStatus ? '待确认' : user.bindingError ? '待确认' : user.pendingRiotId ? '待验证' : user.riotId ? '已绑定' : '未绑定'
 
   useEffect(() => {
     if (!avatar) return
@@ -222,26 +114,32 @@ export default function Profile({ user, pending, error, heading, clearError, sav
     window.setTimeout(() => setFriendIdCopied(false), 1500)
   }
 
-  return <main id="main" className="frame profile-page">
-    <section className="profile-hero" aria-label="个人资料">
-      <div className="profile-hero-content">
-        <Avatar person={user} large preview={avatar?.url} />
-        <div className="profile-identity">
-          <p className="profile-eyebrow">个人中心</p>
-          <h1 ref={heading} tabIndex={-1}>{user.nickname}</h1>
-          <p className="profile-riot-summary">{user.riotId ?? '尚未绑定 LOL 账号'}</p>
-          {friendsEnabled && <div className="profile-friend-id"><span>好友 ID</span><strong>{user.friendId}</strong>
-            <button type="button" className="button quiet icon-button" onClick={copyFriendId} aria-label="复制好友 ID" title="复制好友 ID">
-              {friendIdCopied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
-            </button>
-            <span className="visually-hidden" role="status">{friendIdCopied ? '好友 ID 已复制' : ''}</span>
-          </div>}
-        </div>
-        {!editing && <button type="button" className="button profile-edit-trigger" onClick={openEditor} aria-expanded={false}>
-          <PencilLine aria-hidden="true" />编辑资料
-        </button>}
-      </div>
-      {editing && <form className="profile-edit-form" aria-label="编辑个人资料" onSubmit={save}>
+  const sections = [
+    ['account', UserRound, '账号与游戏'],
+    ['appearance', Palette, '外观设置'],
+    ['effects', Sparkles, '结算特效'],
+    ['analytics', BarChart3, '选牌统计'],
+  ]
+  const currentSection = sections.find(([id]) => id === section)
+
+  return <main id="main" className="frame profile-page profile-ios">
+    <div className="profile-settings-app">
+      <aside className="profile-settings-sidebar">
+        <div className="profile-settings-person"><Avatar person={user} large preview={avatar?.url} /><div><strong>{user.nickname}</strong><span>个人中心</span></div></div>
+        <nav className="profile-settings-navigation" aria-label="个人设置">
+          {sections.map(([id, Icon, label]) => <button key={id} type="button" aria-current={section === id ? 'page' : undefined} onClick={() => setSection(id)}>
+            <Icon aria-hidden="true" /><span>{label}</span><ChevronRight aria-hidden="true" />
+          </button>)}
+        </nav>
+      </aside>
+      <div className="profile-settings-content">
+        <header className="profile-settings-title"><h1 ref={heading} tabIndex={-1}>{currentSection[2]}</h1></header>
+        {section === 'account' && <div className="profile-settings-section">
+          <section className="profile-settings-group" aria-label="个人资料">
+            <div className="profile-setting-row"><span className="profile-setting-icon"><UserRound aria-hidden="true" /></span><span className="profile-setting-label">网站昵称</span><strong>{user.nickname}</strong>
+              <button type="button" className="button quiet profile-edit-trigger" onClick={openEditor} aria-expanded={editing}><PencilLine aria-hidden="true" />编辑资料</button>
+            </div>
+      {editing && <ValidatedForm className="profile-edit-form" aria-label="编辑个人资料" onSubmit={save}>
         <label className="profile-field">网站昵称
           <input ref={nicknameInput} value={nickname} onChange={event => { setNickname(event.target.value); clearError() }} required maxLength={20} disabled={!!pending || preparing} />
         </label>
@@ -254,53 +152,97 @@ export default function Profile({ user, pending, error, heading, clearError, sav
           <button className="button primary" disabled={!!pending || preparing}>{pending === 'profile' ? '保存中…' : '保存资料'}</button>
         </div>
         {(avatarError || error?.action === 'profile') && <p className="error profile-form-status" role="alert">{avatarError || error.message}</p>}
-      </form>}
+      </ValidatedForm>}
       {saved && <p className="profile-saved" role="status"><Check aria-hidden="true" />资料已保存</p>}
-    </section>
-
-    <section className="profile-tools" aria-label="游戏与工具">
-      <div className="profile-tool">
-        <div className="profile-tool-row">
-          <span className="profile-tool-icon" aria-hidden="true"><Gamepad2 /></span>
-          <div className="profile-tool-label">
-            <h2>LOL 游戏账号 <span data-linked={status === '已绑定'}>{status}</span></h2>
-            <p>{user.pendingRiotId ? `待验证 ${user.pendingRiotId}` : user.riotId ?? '绑定后可同步对局战绩'}</p>
+            <div className="profile-setting-row"><span className="profile-setting-icon"><Copy aria-hidden="true" /></span><span className="profile-setting-label">好友 ID</span><strong>{user.friendId}</strong>
+              <button type="button" className="button quiet" onClick={copyFriendId} aria-label="复制好友 ID">{friendIdCopied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}{friendIdCopied ? '已复制' : '复制'}</button>
+              <span className="visually-hidden" role="status">{friendIdCopied ? '好友 ID 已复制' : ''}</span>
+            </div>
+          </section>
+          <section id="profile-account" className="profile-settings-group profile-tools" aria-label="游戏与工具">
+          <div className="profile-tool">
+            <div className="profile-tool-row">
+              <span className="profile-tool-icon" aria-hidden="true"><Gamepad2 /></span>
+              <div className="profile-tool-label">
+                <h2>LOL 游戏账号 <span data-linked={status === '已绑定'}>{status}</span></h2>
+                <p>{user.pendingRiotId ? `待验证 ${user.pendingRiotId}` : user.riotId ?? '绑定后可同步对局战绩'}</p>
+              </div>
+              <button type="button" className="button quiet profile-tool-action" aria-expanded={editingRiot} onClick={() => { clearError(); setEditingRiot(value => !value) }}>
+                {editingRiot ? '收起' : accounts.length ? '添加账号' : '绑定'}<ChevronRight aria-hidden="true" />
+              </button>
+            </div>
+            {!!accounts.length && <div className="profile-game-accounts" role="group" aria-label="选择当前使用的游戏账号">
+              {accounts.map(account => <button key={account.id} type="button" className="profile-game-account"
+                aria-pressed={account.active} disabled={!!pending} onClick={() => { if (!account.active) void selectGameAccount(account.id) }}>
+                <span className="profile-account-radio" aria-hidden="true">{account.active && <Check />}</span>
+                <strong>{account.riotId}</strong><span>{account.active ? '当前使用' : '使用此账号'}</span>
+              </button>)}
+              <p className="profile-account-help">可以绑定多个账号，每次只使用一个。登录 LOL 后，会自动核对是否与所选账号一致。</p>
+            </div>}
+            {user.accountStatus && <p className="error profile-tool-message" role="alert">{user.accountStatus === 'roomConflict'
+              ? '房间里已有队友使用这个账号，请选择其他账号。'
+              : user.accountStatus === 'awaitingClient' ? '已选择账号，正在等待客户端确认。请在 LOL 登录这个账号。'
+              : '当前登录的 LOL 账号与所选账号不同，请在下面选择正在玩的账号。'}</p>}
+            {user.pendingRiotId && <p className="profile-account-help" role="status">正在验证 {user.pendingRiotId}。请登录 LOL，或由房间里已连接客户端的队友帮助验证。</p>}
+            {error?.action === 'select-account' && <p className="error profile-tool-message" role="alert">{error.message}</p>}
+            {editingRiot && <ValidatedForm className="profile-tool-form" onSubmit={updateRiot}>
+              <label className="profile-field">游戏昵称和标签
+                <input ref={riotInput} name="riotId" defaultValue={user.pendingRiotId ?? ''} placeholder="峡谷队友#12345" required maxLength={164} autoComplete="off" disabled={!!pending} onChange={clearError} />
+              </label>
+              <div className="profile-binding-actions"><button type="button" className="button quiet" disabled={!!pending} onClick={() => { setEditingRiot(false); clearError() }}>取消</button><button className="button primary" disabled={!!pending}><Check aria-hidden="true" />{pending === 'bind' ? '保存中…' : '添加绑定'}</button></div>
+              {error?.action === 'bind' && <p className="error profile-form-status" role="alert">{error.message}</p>}
+            </ValidatedForm>}
+            {user.bindingError && <p className="error profile-tool-message" role="alert">{user.bindingError === 'notFound' ? '没有找到账号，请检查游戏昵称和标签。' : '这个账号暂时没验证成功，请重试。'}</p>}
           </div>
-          <button type="button" className="button quiet profile-tool-action" aria-expanded={editingRiot} onClick={() => { clearError(); setEditingRiot(value => !value) }}>
-            {editingRiot ? '收起' : user.riotId ? '修改' : '绑定'}<ChevronRight aria-hidden="true" />
-          </button>
-        </div>
-        {editingRiot && <form className="profile-tool-form" onSubmit={updateRiot}>
-          <label className="profile-field">游戏昵称和标签
-            <input ref={riotInput} name="riotId" defaultValue={user.pendingRiotId ?? user.riotId ?? ''} placeholder="峡谷队友#12345" required maxLength={164} autoComplete="off" disabled={!!pending} onChange={clearError} />
-          </label>
-          <button className="button primary" disabled={!!pending}>{pending === 'bind' ? '保存中…' : '保存游戏账号'}</button>
-          {error?.action === 'bind' && <p className="error profile-form-status" role="alert">{error.message}</p>}
-        </form>}
-        {user.bindingError && <p className="error profile-tool-message" role="alert">{user.bindingError === 'notFound' ? '没有找到账号，请检查游戏昵称和标签。' : '这个 LOL 账号已被其他人绑定。'}</p>}
+            <CollectorDownload />
+          </section>
+        </div>}
+        {section === 'appearance' && <section className="profile-settings-section" aria-label="外观设置">
+          <div className="profile-wallpaper-preview"><img src={backgroundOptions.find(option => option.id === siteAppearance.background)?.image} alt="当前主题背景" /></div>
+          <section className="profile-settings-group profile-visuals" aria-label="背景与主题色">
+          <div className="profile-background-picker" role="group" aria-label="选择背景">
+            {backgroundOptions.map(option => <button key={option.id} type="button"
+              className="profile-background-option" aria-label={option.label}
+              aria-pressed={siteAppearance.background === option.id}
+              onClick={() => setSiteAppearance({ background: option.id })}>
+              <img src={option.image} alt="" /><span>{option.label}</span><i aria-hidden="true"><Check /></i>
+            </button>)}
+          </div>
+          <div className="profile-theme-picker">
+            <span>主题色</span>
+            <div role="group" aria-label="选择主题色">
+              {themeOptions.map(option => <button key={option.id} type="button" title={option.label}
+                aria-label={option.label} aria-pressed={siteAppearance.theme === option.id}
+                style={{ '--swatch': option.accent }} onClick={() => setSiteAppearance({ theme: option.id })}>
+                <span aria-hidden="true" />
+              </button>)}
+            </div>
+          </div>
+          </section>
+        </section>}
+        {section === 'effects' && <div className="profile-settings-section">
+        <section className="profile-effect" aria-labelledby="profile-effect-title">
+          <div className="profile-effect-controls">
+            <div><span className="profile-effect-icon" aria-hidden="true"><Sparkles /></span><div>
+              <h2 id="profile-effect-title">伤害最低特效</h2><p>用于房间和历史战绩的海克斯结算。</p>
+            </div></div>
+            <div className="profile-effect-options" role="group" aria-label="选择伤害最低特效">
+              {lowestDamageEffects.map(({ id, label }) => <button key={id} type="button"
+                aria-pressed={lowestEffect === id} disabled={!!pending} onClick={() => chooseEffect(id)}>{label}</button>)}
+            </div>
+            {error?.action === 'appearance' && <p className="error" role="alert">{error.message}</p>}
+          </div>
+          <div className="profile-effect-example" aria-label="特效预览">
+            <p className="profile-effect-example-top">效果预览</p>
+            <div className="settlement-seal-group">
+              <LowestDamageSeal count={1} effect={lowestEffect} />
+              <div className="profile-effect-score"><span>{user.nickname}</span><strong>24,726</strong></div>
+            </div>
+          </div>
+        </section>
+        </div>}
+        {section === 'analytics' && <section className="profile-settings-section" aria-label="选牌统计"><PickAnalytics /></section>}
       </div>
-      <CollectorDownload />
-    </section>
-    {friendsEnabled && <FriendsPanel />}
-    <section className="profile-effect" aria-labelledby="profile-effect-title">
-      <div className="profile-effect-controls">
-        <div><span className="profile-effect-icon" aria-hidden="true"><Sparkles /></span><div>
-          <h2 id="profile-effect-title">伤害最低特效</h2><p>用于房间和历史战绩的海克斯结算。</p>
-        </div></div>
-        <div className="profile-effect-options" role="group" aria-label="选择伤害最低特效">
-          {lowestDamageEffects.map(({ id, label }) => <button key={id} type="button"
-            aria-pressed={lowestEffect === id} disabled={!!pending} onClick={() => chooseEffect(id)}>{label}</button>)}
-        </div>
-        {error?.action === 'appearance' && <p className="error" role="alert">{error.message}</p>}
-      </div>
-      <div className="profile-effect-example" aria-label="特效预览">
-        <p className="profile-effect-example-top">效果预览</p>
-        <div className="settlement-seal-group">
-          <LowestDamageSeal count={1} effect={lowestEffect} />
-          <div className="profile-effect-score"><span>{user.nickname}</span><strong>24,726</strong></div>
-        </div>
-      </div>
-    </section>
-    <PickAnalytics />
+    </div>
   </main>
 }

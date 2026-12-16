@@ -620,7 +620,7 @@ async fn draft_members(
     sqlx::query_scalar(
         "SELECT u.id FROM members m JOIN users u ON u.id=m.user_id
          WHERE m.room_id=? AND u.disabled=0
-         AND (? IS NULL OR u.puuid IN (SELECT value FROM json_each(?))) ORDER BY u.id",
+         AND (? IS NULL OR (u.account_status IS NULL AND u.puuid IN (SELECT value FROM json_each(?)))) ORDER BY u.id",
     )
         .bind(room_id)
         .bind(&party)
@@ -770,12 +770,13 @@ pub(crate) async fn deal_round(
     }
     let mut reserved = std::collections::HashSet::new();
     if let Some(previous_round) = replace_round {
-        let previous_hands: Vec<(i64, String, Option<i64>, Option<String>)> = sqlx::query_as(
-            "SELECT user_id,cards,target_user_id,binding_card_id FROM hex_hands WHERE round_id=?",
+        let previous_hands: Vec<(i64, String, Option<i64>, Option<String>, bool)> = sqlx::query_as(
+            "SELECT h.user_id,h.cards,h.target_user_id,h.binding_card_id,h.puuid_at_deal IS NOT u.puuid
+             FROM hex_hands h JOIN users u ON u.id=h.user_id WHERE h.round_id=?",
         ).bind(previous_round).fetch_all(&mut *connection).await?;
         let mut retained = Vec::new();
-        for (member, cards, target, bound) in previous_hands {
-            if !members.contains(&member) || target.is_some_and(|target| !members.contains(&target)) {
+        for (member, cards, target, bound, identity_changed) in previous_hands {
+            if identity_changed || !members.contains(&member) || target.is_some_and(|target| !members.contains(&target)) {
                 continue;
             }
             // Keep existing offers and locks, including reserved replacements.
@@ -832,16 +833,26 @@ pub(crate) async fn deal_round(
             .bind(previous_round).execute(&mut *connection).await?;
     }
     members.shuffle(&mut rand::rng());
+    let healing_card: Option<String> = sqlx::query_scalar(
+        "SELECT id FROM hex_catalog WHERE family='enchanter_heal_damage' AND current=1",
+    ).fetch_optional(&mut *connection).await?;
     for member in members {
         // Keep unique effects reserved across every offer and replacement in the round.
         let earned_card = earned_cards.get(&member);
+        let force_healing: bool = sqlx::query_scalar("SELECT username='admin' AND force_healing_card=1 FROM users WHERE id=?")
+            .bind(member).fetch_one(&mut *connection).await?;
+        let healing = healing_card.as_deref().filter(|_| force_healing);
         let mut available_damage = damage_pool.clone();
+        available_damage.retain(|card| Some(card.id.as_str()) != healing);
         available_damage.shuffle(&mut rand::rng());
         let mut dealt: Vec<_> = available_damage.into_iter()
             .filter(|card| reserve_card(card, multiplayer, &mut reserved))
-            .take(FUN_INDEX - usize::from(earned_card.is_some()))
+            .take(FUN_INDEX - usize::from(earned_card.is_some()) - usize::from(healing.is_some()))
             .map(|card| card.id.as_str())
             .collect();
+        if let Some(card) = healing {
+            dealt.insert(0, card);
+        }
         if let Some(card) = earned_card {
             dealt.insert(0, card.id.as_str());
         }
@@ -976,7 +987,9 @@ pub(crate) async fn sync_party_draft(
         let test_draw_pending = selecting && sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS(SELECT 1 FROM city_test_draws WHERE room_id=? AND (city_id='heartsteel' OR ?))",
         ).bind(room_id).bind(members.len() >= 4).fetch_one(&mut *connection).await?;
-        if members == dealt && !test_draw_pending {
+        let identity_changed: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM hex_hands h JOIN users u ON u.id=h.user_id WHERE h.round_id=? AND h.puuid_at_deal IS NOT u.puuid)")
+            .bind(old_round_id).fetch_one(&mut *connection).await?;
+        if members == dealt && !identity_changed && !test_draw_pending {
             old_round_id
         } else {
             deal_round(connection, room_id, members, Some(old_round_id), false).await?

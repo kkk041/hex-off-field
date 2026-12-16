@@ -1,3 +1,4 @@
+import Select from './Select.jsx'
 import { useState } from 'react'
 import useSecondsRemaining from './useSecondsRemaining.js'
 import { Castle, Check, Clock3, RefreshCw, Sparkles } from 'lucide-react'
@@ -55,11 +56,11 @@ function DraftCard({ option, slot, refreshing, picking, disabled, teammates, tar
           <CardFace card={card} previousHalfDamage={option.previousHalfDamage} />
         </div>
       </div>
-      {needsTarget && !!teammates.length && <select className="hex-target" aria-label={`${card.name}的${targetLabel(card)}`}
+      {needsTarget && !!teammates.length && <Select className="hex-target" aria-label={`${card.name}的${targetLabel(card)}`}
         value={targetUserId ? target : ''} disabled={disabled || strictTarget && targetLocked} onChange={event => setTarget(event.target.value)}>
         <option value="">选择{targetLabel(card)}</option>
         {teammates.map(member => <option value={member.id} key={member.id}>{member.nickname}</option>)}
-      </select>}
+      </Select>}
       {strictTarget && <p className="hex-target-note">{targetLocked ? '对局已开始，请选择其他牌。'
         : !teammates.length ? '本轮没有可选的队友。'
         : consent ? '队友同意后才会锁定这张牌。' : '锁定后无法更换指定的人。'}</p>}

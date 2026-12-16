@@ -1,4 +1,4 @@
-import { cityAdjustmentText } from './city-events.js'
+import SettlementCalculation from './SettlementCalculation.jsx'
 import { useState } from 'react'
 import { ChevronDown, ChevronUp } from 'lucide-react'
 import ChangeDirection from './ChangeDirection.jsx'
@@ -10,7 +10,7 @@ import { appliesImperialBrand } from './card-constraints.js'
 import { compareSettlementResults, lowestSettlementIds, settlementDisplayOrder } from './scoreboard.js'
 import './settlement.css'
 
-import { calculationFacts, scarsReplacementRate } from './settlement-math.js'
+import { scarsReplacementRate } from './settlement-math.js'
 const numbers = new Intl.NumberFormat('zh-CN')
 const fmt = value => Number.isFinite(value) ? numbers.format(value) : '未提供'
 
@@ -21,36 +21,7 @@ const reviewLabels = {
   ineligible: '挑战条件未满足',
 }
 
-function DamageDelta({ label, value }) {
-  const direction = value > 0 ? 'up' : value < 0 ? 'down' : 'same'
-  const sign = value > 0 ? '+' : value < 0 ? '−' : ''
-  return <div className="settlement-delta" data-direction={direction}>
-    <dt>{label}</dt>
-    <dd><ChangeDirection direction={direction} /> {sign}{fmt(Math.abs(value))}</dd>
-  </div>
-}
-
-function SettlementChanges({ result }) {
-  if (result.cityAdjustment?.kind === 'perfectFarewell') {
-    return <dl className="settlement-deltas" aria-label="伤害变动">
-      <DamageDelta label="历史平均调整" value={result.adjustedDamage - result.originalDamage} />
-    </dl>
-  }
-  const hexDelta = (result.preCityDamage ?? result.adjustedDamage) - result.originalDamage
-  const cityDelta = result.preCityDamage == null ? 0 : result.adjustedDamage - result.preCityDamage
-  // Interactions in stored settlements expose these totals in the calculation note.
-  const interaction = result.reason?.match(/互动：赠出(\d+)，收到(\d+)，扣除(\d+)/)
-  const [, donated = 0, received = 0, deducted = 0] = interaction ?? []
-  return <dl className="settlement-deltas" aria-label="伤害变动">
-    <DamageDelta label="海克斯净变化" value={hexDelta} />
-    {cityDelta !== 0 && <DamageDelta label="城邦净变化" value={cityDelta} />}
-    {Number(donated) > 0 && <DamageDelta label="互动赠出" value={-Number(donated)} />}
-    {Number(received) > 0 && <DamageDelta label="互动收到" value={Number(received)} />}
-    {Number(deducted) > 0 && <DamageDelta label="互动扣除" value={-Number(deducted)} />}
-  </dl>
-}
-
-function SettlementRow({ player, rank, game, renderIcon, onReview, pendingReview }) {
+function SettlementRow({ player, rank, game, renderIcon, onReview, pendingReview, onShowCityDetails }) {
   const [expanded, setExpanded] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
@@ -63,7 +34,6 @@ function SettlementRow({ player, rank, game, renderIcon, onReview, pendingReview
   const cityRole = isSolo ? '孤立者' : '团队'
   const cardBadge = <HexCardBadge card={result.card} automatic={result.automatic} />
   const deltaLabel = perfectFarewell ? '房间历史平均调整' : cityApplied ? '海克斯与城邦净变化' : delta < 0 ? '海克斯净扣分' : '海克斯加成'
-  const facts = calculationFacts(result, game)
   const taken = game.players.find(player => player.participantId === result.participantId)?.stats?.totalDamageTaken
   const scarsRate = scarsReplacementRate(result, game)
   const healingReplacement = result.healingReplacement
@@ -126,19 +96,12 @@ function SettlementRow({ player, rank, game, renderIcon, onReview, pendingReview
       {error && <p className="error" role="alert">{error}</p>}
     </div>}
     {expanded && <section id={`calculation-${player.participantId}`} className="settlement-calculation" aria-label={`${result.nickname}的计算详情`}>
-      <SettlementChanges result={result} />
-      {result.cityAdjustment && <p>{cityAdjustmentText(result.cityAdjustment)}</p>}
-      <p>{perfectFarewell ? `本局原始伤害 ${fmt(result.originalDamage)}，计入该玩家在本房间的历史原始伤害后，平均为 ${fmt(result.adjustedDamage)}。` : cityApplied ? `海克斯结算后 ${fmt(result.preCityDamage)}，计入${cityComparison ? `「${cityRole}」的` : ''}城邦规则后为 ${fmt(result.adjustedDamage)}。` : replacement != null ? `${replacementLabel} = ${fmt(replacement)}，替代原始伤害。` : delta === 0 ? '本局海克斯净变化为0，具体过程见下方。' : '海克斯净变化包含个人牌效与好友互动。'}</p>
-      <p className="calculation-rule"><strong>{result.card?.name ?? '未选牌'}</strong>{result.card?.effect}</p>{result.card?.detail && <p>{result.card.detail}</p>}
-      {!!facts.length && <dl>{facts.map(([label, value], i) => <div key={i}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>}
-      {result.appliedCard && <p>本局实际抽中：{result.appliedCard.name} · {result.appliedCard.effect}</p>}
-      <h4>个人牌效与最终结算</h4><p>{result.reason ?? '本局没有额外的个人计算说明。'}</p>
-      {result.teamEffects?.length > 0 && <><h4>好友互动明细</h4><ul>{result.teamEffects.map((note, i) => <li key={i}>{note}</li>)}</ul></>}
+      <SettlementCalculation result={result} game={game} pendingReview={pendingReview} onShowCityDetails={onShowCityDetails} />
     </section>}
   </li>
 }
 
-export default function SettlementBoard({ game, players, renderIcon, onReview, pendingReview, lowestDamageEffect }) {
+export default function SettlementBoard({ game, players, renderIcon, onReview, pendingReview, lowestDamageEffect, onShowCityDetails }) {
   const ordered = settlementDisplayOrder(players)
   const lowest = pendingReview || isCityTie(game.settlement)
     ? new Set() : lowestSettlementIds(players.map(p => p.result))
@@ -149,7 +112,7 @@ export default function SettlementBoard({ game, players, renderIcon, onReview, p
     const ahead = ranked.filter(other => compareSettlementResults(other.result, player.result) < 0)
     const rank = game.settlement.cityComparison && ahead.length > 0 ? 2 : 1 + ahead.length
     return <SettlementRow key={player.participantId} player={player} rank={rank}
-      game={game} renderIcon={renderIcon} onReview={onReview} pendingReview={pendingReview} />
+      game={game} renderIcon={renderIcon} onReview={onReview} pendingReview={pendingReview} onShowCityDetails={onShowCityDetails} />
   }
 
   return <ol className="settlement-ranking" aria-label={pendingReview ? '房间成员暂算伤害' : '房间成员结算伤害'}>

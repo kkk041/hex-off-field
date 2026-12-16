@@ -3,14 +3,17 @@ mod analytics;
 mod api;
 mod city;
 mod collector;
+mod game_accounts;
 mod draft;
 mod hex_interactions;
 mod hex_rules;
 #[cfg(test)]
 mod hex_rules_tests;
 mod history;
+mod friends;
 mod matches;
 mod round_effects;
+mod room_invites;
 mod match_review;
 mod new_hex;
 mod post_game;

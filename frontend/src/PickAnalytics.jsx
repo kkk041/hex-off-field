@@ -1,3 +1,4 @@
+import Select from './Select.jsx'
 import { hexCategories, hexCategory } from './hex-categories.js'
 import { useMemo, useState } from 'react'
 import { BarChart3, RefreshCw } from 'lucide-react'
@@ -72,7 +73,7 @@ export function PickCharts({ data }) {
         <header><h2>完整选牌档案</h2><span className="pick-note">{filtered.length} 张海克斯</span></header>
         <div className="pick-table-tools">
           <label>搜索海克斯<input value={search} placeholder="输入海克斯名称" onChange={e => { setSearch(e.target.value); setPage(0) }} /></label>
-          <label>类别<select value={category} onChange={e => { setCategory(e.target.value); setPage(0) }}>{['全部', ...hexCategories].map(c => <option key={c}>{c}</option>)}</select></label>
+          <label>类别<Select value={category} onChange={e => { setCategory(e.target.value); setPage(0) }}>{['全部', ...hexCategories].map(c => <option key={c}>{c}</option>)}</Select></label>
           <CardStatusFilter value={status} onChange={value => { setStatus(value); setPage(0) }} />
         </div>
         <div className="pick-table-scroll"><table className="pick-table">
@@ -85,7 +86,7 @@ export function PickCharts({ data }) {
           </tr>)}</tbody>
         </table></div>
         {!filtered.length && <p className="pick-note">没有匹配的海克斯。</p>}
-        <div className="pick-pagination"><label>每页<select value={pageSize} onChange={e => { setPageSize(Number(e.target.value)); setPage(0) }}>{[10, 20, 50].map(n => <option key={n} value={n}>{n} 条</option>)}</select></label><span>第 {current + 1} / {pages} 页</span><button className="button secondary" disabled={!current} onClick={() => setPage(current - 1)}>上一页</button><button className="button secondary" disabled={current + 1 >= pages} onClick={() => setPage(current + 1)}>下一页</button></div>
+        <div className="pick-pagination"><label>每页<Select value={pageSize} onChange={e => { setPageSize(Number(e.target.value)); setPage(0) }}>{[10, 20, 50].map(n => <option key={n} value={n}>{n} 条</option>)}</Select></label><span>第 {current + 1} / {pages} 页</span><button className="button secondary" disabled={!current} onClick={() => setPage(current - 1)}>上一页</button><button className="button secondary" disabled={current + 1 >= pages} onClick={() => setPage(current + 1)}>下一页</button></div>
       </section>
     </>}
     <p className="pick-note pick-footnote">同一张海克斯规则调整前后的选择次数会一起统计。</p>
@@ -103,8 +104,8 @@ export default function PickAnalytics({ admin = false, initialUser = '', revisio
   if (admin && roomKey) params.set('roomKey', roomKey)
   const resource = useAdminResource(`${admin ? '/admin' : '/profile'}/analytics?${params}`, revision + refresh)
   return <div className="pick-analytics">
-    <div className="pick-filters">{admin && <><label>房间<select value={roomKey} onChange={e => setRoomKey(e.target.value)} disabled={!options.data}><option value="">所有房间</option>{options.data?.rooms.map(r => <option key={r.key} value={r.key}>{r.code} · {new Date(r.lastAt).toLocaleString('zh-CN')} · {r.picks} 次</option>)}</select></label><label>玩家<select value={userId} onChange={e => setUserId(e.target.value)} disabled={!options.data}><option value="">所有玩家</option>{options.data?.users.map(u => <option key={u.id} value={u.id}>{u.nickname} · #{u.id}</option>)}</select></label></>}
-      <label>统计时间<select value={days} onChange={e => setDays(Number(e.target.value))}><option value="0">全部时间</option><option value="7">最近 7 天</option><option value="30">最近 30 天</option></select></label><button className="button secondary" onClick={() => setRefresh(n => n + 1)}><RefreshCw size={16} />刷新统计</button>
+    <div className="pick-filters">{admin && <><label>房间<Select value={roomKey} onChange={e => setRoomKey(e.target.value)} disabled={!options.data}><option value="">所有房间</option>{options.data?.rooms.map(r => <option key={r.key} value={r.key}>{r.code} · {new Date(r.lastAt).toLocaleString('zh-CN')} · {r.picks} 次</option>)}</Select></label><label>玩家<Select value={userId} onChange={e => setUserId(e.target.value)} disabled={!options.data}><option value="">所有玩家</option>{options.data?.users.map(u => <option key={u.id} value={u.id}>{u.nickname} · #{u.id}</option>)}</Select></label></>}
+      <label>统计时间<Select value={days} onChange={e => setDays(Number(e.target.value))}><option value="0">全部时间</option><option value="7">最近 7 天</option><option value="30">最近 30 天</option></Select></label><button className="button secondary" onClick={() => setRefresh(n => n + 1)}><RefreshCw size={16} />刷新统计</button>
     </div>
     {(resource.error || options.error) && <div className="pick-error" role="alert"><p>{resource.error || options.error}</p><button className="button secondary" onClick={() => { resource.retry(); options.retry() }}>重试</button></div>}
     {resource.loading && <div className="pick-loading" role="status">正在整理选牌档案…</div>}

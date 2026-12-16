@@ -222,6 +222,20 @@ impl Store {
         Ok(json!({"counts":decode(counts)?,"cards":cards,
             "audit":logs.into_iter().map(decode).collect::<Result<Vec<_>,_>>()?,"ruleOptions":options}))
     }
+    pub(crate) async fn set_healing_card(&self, actor: i64, user: i64, enabled: bool) -> Result<bool, sqlx::Error> {
+        let mut tx = self.room_write().await?;
+        let before: Option<bool> = sqlx::query_scalar("SELECT force_healing_card FROM users WHERE id=? AND username='admin'")
+            .bind(user).fetch_optional(&mut *tx).await?;
+        let Some(before) = before else { return Ok(false); };
+        if before != enabled {
+            sqlx::query("UPDATE users SET force_healing_card=? WHERE id=?")
+                .bind(enabled).bind(user).execute(&mut *tx).await?;
+            audit(&mut tx, actor, "account.healing_card", &user.to_string(), json!({"before":before,"enabled":enabled})).await?;
+        }
+        tx.commit().await?;
+        Ok(true)
+    }
+
     pub(crate) async fn admin_users(&self, page: &Page) -> Result<Value, sqlx::Error> {
         let pattern = page.pattern();
         let count: i64 = sqlx::query_scalar(
@@ -292,9 +306,9 @@ impl Store {
                 .unwrap_or(Value::Null);
             hand["options"] = json!(options);
         }
-        Ok(
-            json!({"history":history.into_iter().map(decode).collect::<Result<Vec<_>,_>>()?,"hands":hands}),
-        )
+        let (force_healing_card, healing_card_available): (bool, bool) = sqlx::query_as("SELECT force_healing_card,username='admin' FROM users WHERE id=?")
+            .bind(user).fetch_one(&mut *connection).await?;
+        Ok(json!({"history":history.into_iter().map(decode).collect::<Result<Vec<_>,_>>()?,"hands":hands,"forceHealingCard":force_healing_card,"healingCardAvailable":healing_card_available}))
     }
     pub(crate) async fn admin_save_card(
         &self,

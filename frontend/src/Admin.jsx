@@ -1,4 +1,6 @@
+import ValidatedForm from './ValidatedForm.jsx'
 import { hexCategories } from './hex-categories.js'
+import { ArrowRight, Castle, ChartNoAxesCombined, ClipboardList, Home, Layers3, Shield, Swords, UsersRound } from 'lucide-react'
 import { Component, useEffect, useState } from 'react'
 import CardEditor from './AdminCardEditor.jsx'
 import AdminCities from './AdminCities.jsx'
@@ -80,7 +82,7 @@ function RegistrationInvite() {
 }
 
 function AdminPage({ currentUser, registrationRequiresInvite }) {
-  const [tab, setTab] = useState('cards')
+  const [tab, setTab] = useState('overview')
   const [category, setCategory] = useState('全部')
   const [cardStatus, setCardStatus] = useState('all')
   const [search, setSearch] = useState('')
@@ -125,13 +127,19 @@ function AdminPage({ currentUser, registrationRequiresInvite }) {
     setTab(value); setPage(0); setQuery(''); setSearch(''); setCategory('全部'); setCardStatus('all'); setFilterUser(null); setNotice(''); setEnableError(''); setGame(null); setAccount(null); setEditor(null); setAnalyticsUser('')
   }
   return <main id="main" className="frame admin-page">
-    <header className="admin-heading"><div><span className="admin-eyebrow">HexOffField / 管理中心 · {currentUser?.isSuperAdmin ? '超级管理员' : '授权管理员'}</span><h1>后台管理</h1><p>管理海克斯、好友账号与对局结算。{currentUser?.isSuperAdmin && '账号详情中可授予或撤销后台权限。'}</p></div><button className="button secondary" onClick={refresh}>刷新数据</button></header>
-    {counts && <div className="admin-metrics">{[['注册账号', counts.users], ['房间对局', counts.games], ['个人战绩', counts.history], ['启用海克斯', counts.cards], ['趣味占比', `${counts.cards ? Math.round(counts.fun / counts.cards * 100) : 0}%`]].map(([label, value]) => <div key={label}><span>{label}</span><strong>{typeof value === 'number' ? num(value) : value}</strong></div>)}</div>}
-    <nav className="admin-tabs" aria-label="后台模块">{[['cards', '海克斯库'], ['cities', '城邦管理'], ['analytics', '选牌分析'], ['users', '账号管理'], ['games', '对局记录'], ['audit', '操作日志']].map(([value, label]) => <button type="button" className="button quiet" key={value} aria-pressed={tab === value} onClick={() => navigate(value)}>{label}</button>)}</nav>
-    {notice && <p className="admin-notice" role="status">{notice}</p>}
-    {overviewResource.error && <AdminError error={overviewResource.error} retry={overviewResource.retry} />}
-    {overviewResource.loading && <p className="admin-feedback" role="status">正在读取管理概览与牌库…</p>}
-    <section className="admin-module" aria-label={{ cards: '海克斯库内容', cities: '城邦管理内容', analytics: '海克斯选牌分析', users: '账号管理内容', games: '对局记录内容', audit: '操作日志内容' }[tab]} aria-busy={tab === 'cities' ? undefined : ['users', 'games'].includes(tab) ? listResource.loading : overviewResource.loading}>
+    <header className="admin-heading"><div><h1>管理后台</h1><p>海克斯、城邦、账号与对局管理</p></div><button className="button secondary" onClick={refresh}>刷新数据</button></header>
+    <div className="admin-workbench">
+      <nav className="admin-tabs" aria-label="后台模块">{[['overview', '总览', Home], ['cards', '海克斯库', Layers3], ['cities', '城邦管理', Castle], ['analytics', '选牌分析', ChartNoAxesCombined], ['users', '账号管理', UsersRound], ['games', '对局记录', Swords], ['audit', '操作日志', ClipboardList]].map(([value, label, Icon]) => <button type="button" className="button quiet" key={value} aria-pressed={tab === value} onClick={() => navigate(value)}><Icon aria-hidden="true" />{label}</button>)}</nav>
+      <div className="admin-content">
+        {notice && <p className="admin-notice" role="status">{notice}</p>}
+        {overviewResource.error && <AdminError error={overviewResource.error} retry={overviewResource.retry} />}
+        {overviewResource.loading && <p className="admin-feedback" role="status">正在读取管理概览与牌库…</p>}
+        <section className="admin-module" data-module={tab} aria-label={{ overview: '管理总览', cards: '海克斯库内容', cities: '城邦管理内容', analytics: '海克斯选牌分析', users: '账号管理内容', games: '对局记录内容', audit: '操作日志内容' }[tab]} aria-busy={tab === 'cities' ? undefined : ['users', 'games'].includes(tab) ? listResource.loading : overviewResource.loading}>
+      {tab === 'overview' && overview && <>
+        {counts && <div className="admin-metrics">{[['注册账号', counts.users], ['房间对局', counts.games], ['个人战绩', counts.history], ['启用海克斯', counts.cards]].map(([label, value]) => <div key={label}><span>{label}</span><strong>{num(value)}</strong></div>)}</div>}
+        <div className="admin-shortcuts">{[['cards', '海克斯管理', '新增、编辑与启停海克斯', Layers3], ['cities', '城邦管理', '调整出现概率与城邦规则', Castle], ['users', '账号管理', '查看账号与管理权限', Shield], ['games', '对局管理', '查询房间对局与结算', Swords]].map(([value, label, description, Icon]) => <button type="button" key={value} onClick={() => navigate(value)}><Icon aria-hidden="true" /><span><strong>{label}</strong><small>{description}</small></span><ArrowRight aria-hidden="true" /></button>)}</div>
+        <section className="admin-recent-audit"><header><h2>最近操作日志</h2><button type="button" className="button quiet" onClick={() => navigate('audit')}>查看全部<ArrowRight aria-hidden="true" /></button></header><AdminAudit entries={(overview.audit ?? []).slice(0, 5)} /></section>
+      </>}
       {tab === 'cities' && <AdminCities revision={revision} onSaved={() => { refresh(); setNotice('城邦设置已保存，下次抽取时生效。') }} />}
       {tab === 'analytics' && <PickAnalytics key={analyticsUser} admin initialUser={analyticsUser} revision={revision} />}
       {tab === 'cards' && overview && <>
@@ -154,7 +162,7 @@ function AdminPage({ currentUser, registrationRequiresInvite }) {
       </>}
       {tab === 'users' && <>
         {currentUser?.isSuperAdmin && registrationRequiresInvite && <RegistrationInvite />}
-        <form className="admin-tools" onSubmit={e => { e.preventDefault(); setPage(0); setQuery(search) }}><label className="admin-search"><span className="visually-hidden">搜索账号</span><input placeholder="账号、昵称或游戏名" value={search} onChange={e => setSearch(e.target.value)} /></label><button className="button secondary">搜索</button>{query && <button type="button" className="button quiet" onClick={() => { setSearch(''); setQuery(''); setPage(0) }}>清除筛选</button>}</form>
+        <ValidatedForm className="admin-tools" onSubmit={e => { e.preventDefault(); setPage(0); setQuery(search) }}><label className="admin-search"><span className="visually-hidden">搜索账号</span><input placeholder="账号、昵称或游戏名" value={search} onChange={e => setSearch(e.target.value)} /></label><button className="button secondary">搜索</button>{query && <button type="button" className="button quiet" onClick={() => { setSearch(''); setQuery(''); setPage(0) }}>清除筛选</button>}</ValidatedForm>
         {listing?.items?.length > 0 && <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>账号 / 昵称</th><th>游戏昵称与标签</th><th>状态</th><th>房间对局</th><th>最近登录</th><th>操作</th></tr></thead><tbody>{listing.items.map(u => <tr key={u.id}><td><strong>{u.nickname}</strong><small>{u.username}</small></td><td>{u.riotId ?? u.pendingRiotId ?? '未绑定'}</td><td>{u.isSuperAdmin ? '超级管理员' : u.isAdmin ? '授权管理员' : u.disabled ? '已停用' : '正常'}</td><td>{num(u.games)}</td><td>{date(u.lastLoginAt)}</td><td><button className="button quiet" onClick={() => setAccount(u)}>查看详情</button></td></tr>)}</tbody></table></div>}
         {listing && !listing.items?.length && <AdminEmpty title={query ? '没有找到匹配的账号' : page ? '这一页暂无账号' : '还没有注册账号'}>{query ? '换个关键词，或清除筛选后查看全部账号。' : '账号注册后会显示在这里。'}</AdminEmpty>}
       </>}
@@ -169,7 +177,9 @@ function AdminPage({ currentUser, registrationRequiresInvite }) {
         {listing && (listing.total > 0 || page > 0) && <div className="admin-pagination"><span>共 {num(listing.total)} 条 · 第 {page + 1} / {Math.max(1, Math.ceil(listing.total / 30))} 页</span><button className="button secondary" disabled={!page} onClick={() => setPage(n => n - 1)}>上一页</button><button className="button secondary" disabled={(page + 1) * 30 >= listing.total} onClick={() => setPage(n => n + 1)}>下一页</button></div>}
       </>}
       {tab === 'audit' && overview && <><p className="admin-hint">最近 50 次管理操作，展开可查看修改前后的内容。</p><AdminAudit entries={overview.audit ?? []} /></>}
-    </section>
+        </section>
+      </div>
+    </div>
     {editor && overview && <CardEditor entry={editor} options={overview.ruleOptions ?? []} close={() => setEditor(null)} saved={() => { setEditor(null); refresh(); setNotice('已发布新版本，后续发牌生效。') }} />}
     {account && <AdminUserDetail key={account.id} user={account} canGrant={currentUser?.isSuperAdmin} close={() => setAccount(null)} refresh={refresh} viewGames={u => { navigate('games'); setFilterUser(u) }} viewAnalytics={u => { navigate('analytics'); setAnalyticsUser(u.id) }} />}
     {game && <AdminGameDetail key={`${game.roomKey}/${game.platformId}/${game.gameId}`} record={game} close={() => setGame(null)} />}

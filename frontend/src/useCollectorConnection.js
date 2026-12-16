@@ -4,9 +4,9 @@ import { desktop, request } from './api.js'
 
 const localCollector = 'http://127.0.0.1:38717'
 
-export function useCollectorConnection(roomCode, serverStatus, history = false) {
+export function useCollectorConnection(roomCode, serverStatus, history = false, userId) {
   const [localStatus, setLocalStatus] = useState(null)
-  const needsConnection = !desktop && !!roomCode && (serverStatus === 'unpaired' || serverStatus === 'offline')
+  const needsConnection = !desktop && !!roomCode && (serverStatus === 'unpaired' || serverStatus === 'offline' || serverStatus === 'accountMismatch')
 
   useEffect(() => {
     if (!needsConnection) return
@@ -32,23 +32,23 @@ export function useCollectorConnection(roomCode, serverStatus, history = false) 
         // The helper or network may be temporarily unavailable. Check again on the next poll.
       } finally {
         if (!lifetime.signal.aborted) {
-          setLocalStatus({ roomCode, status: observed })
+          setLocalStatus({ roomCode, userId, status: observed })
           nextCheck = window.setTimeout(check, 3500)
         }
       }
     }
     void check()
     return () => { lifetime.abort(); window.clearTimeout(nextCheck) }
-  }, [needsConnection, roomCode, history])
+  }, [needsConnection, roomCode, history, userId])
 
   if (!needsConnection) return serverStatus
-  const observed = localStatus?.roomCode === roomCode ? localStatus.status : 'checking'
+  const observed = localStatus?.roomCode === roomCode && localStatus?.userId === userId ? localStatus.status : 'checking'
   return observed || serverStatus
 }
 
 export function useDesktopCollector(user, serverStatus) {
   const [localStatus, setLocalStatus] = useState(null)
-  const userId = desktop && (user?.riotId || user?.pendingRiotId) ? user.id : null
+  const userId = desktop && (user?.riotId || user?.pendingRiotId || user?.gameAccounts?.length) ? user.id : null
 
   useEffect(() => {
     if (!userId) return

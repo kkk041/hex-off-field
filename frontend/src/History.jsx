@@ -1,3 +1,4 @@
+import Select from './Select.jsx'
 import { useEffect, useId, useRef, useState } from 'react'
 import { ArrowLeft, Castle, ChevronDown, ChevronUp, Clock3, Swords, TrendingDown } from 'lucide-react'
 import { request } from './api.js'
@@ -213,8 +214,7 @@ function MatchDetail({ game, heading, chart: sharedChart, visible = true }) {
 }
 
 
-function CityMatchNotice({ settlement, pendingReview }) {
-  const [expanded, setExpanded] = useState(false)
+function CityMatchNotice({ settlement, pendingReview, expanded, setExpanded, detailsRef }) {
   const detailsId = useId()
   if (settlement.city === 'dormVsSolo') {
     const comparison = settlement.cityComparison
@@ -226,7 +226,7 @@ function CityMatchNotice({ settlement, pendingReview }) {
     const teamAmounts = team.map(player => player.preCityDamage)
     const teamTotal = teamAmounts.length && teamAmounts.every(Number.isFinite)
       ? teamAmounts.reduce((total, damage) => total + damage, 0) : null
-    return <section className="history-city-result history-city-comparison" aria-label="城邦结算">
+    return <section ref={detailsRef} className="history-city-result history-city-comparison" aria-label="城邦结算">
       <div className="history-city-heading">
         <strong><Castle aria-hidden="true" />城邦 · {cityEvents.dormVsSolo.name}</strong>
         <button type="button" className="button quiet settlement-detail-button" aria-label="孤立无援的计算详情"
@@ -234,28 +234,25 @@ function CityMatchNotice({ settlement, pendingReview }) {
           {expanded ? '收起' : '详情'}{expanded ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
         </button>
       </div>
-      <div id={detailsId} className="history-city-detail" hidden={!expanded}>
+      <div id={detailsId} className="history-city-detail city-calculation" hidden={!expanded}>
         {comparison ? <>
-          <p className="history-city-outcome">{pendingReview ? '暂算 · ' : ''}{winner}</p>
-          <div className="history-city-sides">
-            <section className="history-city-side" aria-label="团队伤害">
-              <header><h3>团队平均伤害</h3><strong>{display(comparison.dormDamage)}</strong></header>
-              <dl>{team.map(player => <div key={player.participantId}>
-                <dt>{player.nickname}</dt><dd>{display(player.preCityDamage)}</dd>
-              </div>)}</dl>
-              {teamTotal != null && <p className="history-city-formula">
-                合计 {display(teamTotal)} ÷ {team.length} 人
-              </p>}
+          <div className="city-calculation-heading"><strong>{pendingReview ? '暂算 · ' : ''}{winner}</strong><span>按海克斯结算后的伤害比较</span></div>
+          <div className="city-comparison-summary">
+            <section aria-label="团队伤害">
+              <header><span>团队平均伤害</span><strong>{display(comparison.dormDamage)}</strong></header>
+              {teamTotal != null && <p>{display(teamTotal)} ÷ {team.length} 人</p>}
             </section>
-            <section className="history-city-side history-city-side-solo" aria-label="孤立者伤害">
-              <header><h3>孤立者加成后伤害</h3><strong>{display(comparison.soloDamage)}</strong></header>
-              {solo && <dl><div><dt>{solo.nickname}</dt><dd>{display(solo.preCityDamage)}</dd></div></dl>}
-              {Number.isFinite(solo?.preCityDamage) && Number.isFinite(comparison.soloBonusPercent) && <p className="history-city-formula">
+            <section aria-label="孤立者伤害">
+              <header><span>孤立者{solo && ` · ${solo.nickname}`}</span><strong>{display(comparison.soloDamage)}</strong></header>
+              {Number.isFinite(solo?.preCityDamage) && Number.isFinite(comparison.soloBonusPercent) && <p>
                 {display(solo.preCityDamage)} × (1 + {comparison.soloBonusPercent}%)
               </p>}
             </section>
           </div>
-          <p className="history-city-footnote">上方名单里的伤害已算过海克斯，城邦结果四舍五入到整数。</p>
+          <details className="city-members-detail"><summary>查看成员伤害<ChevronDown aria-hidden="true" /></summary>
+            <dl>{team.map(player => <div key={player.participantId}><dt>{player.nickname}</dt><dd>{display(player.preCityDamage)}</dd></div>)}</dl>
+            <p className="history-city-footnote">名单中的伤害已计入海克斯，城邦结果四舍五入到整数。</p>
+          </details>
         </> : <p>本局城邦未生效，大家按各自的伤害结算。</p>}
       </div>
     </section>
@@ -263,7 +260,7 @@ function CityMatchNotice({ settlement, pendingReview }) {
   if (['heartsteel', 'chaos', 'quickRefine', 'perfectFarewell', 'totalMadness'].includes(settlement.city)) {
     const city = cityEvents[settlement.city]
     const adjusted = settlement.players.filter(player => player.cityAdjustment)
-    return <section className="history-city-result history-city-comparison" aria-label="城邦结算">
+    return <section ref={detailsRef} className="history-city-result history-city-comparison" aria-label="城邦结算">
       <div className="history-city-heading">
         <strong><Castle aria-hidden="true" />城邦 · {city.name}</strong>
         <button type="button" className="button quiet settlement-detail-button" aria-label={`${city.name}的计算详情`}
@@ -271,13 +268,14 @@ function CityMatchNotice({ settlement, pendingReview }) {
           {expanded ? '收起' : '详情'}{expanded ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
         </button>
       </div>
-      <div id={detailsId} className="history-city-detail" hidden={!expanded}>
-        {adjusted.length ? <section className="history-city-side" aria-label="队友伤害变化">
-          <dl>{adjusted.map(player => <div key={player.participantId}>
-            <dt>{player.nickname} <small>{cityAdjustmentText(player.cityAdjustment)}</small></dt>
-            <dd>{display(player.preCityDamage)} → {display(player.adjustedDamage)}</dd>
-          </div>)}</dl>
-        </section> : <p>本局城邦未生效，大家按各自的伤害结算。</p>}
+      <div id={detailsId} className="history-city-detail city-calculation" hidden={!expanded}>
+        {adjusted.length ? <ul className="city-player-changes" aria-label="队友伤害变化">
+          {adjusted.map(player => <li key={player.participantId}><details>
+            <summary><strong>{player.nickname}</strong><span>{cityAdjustmentText(player.cityAdjustment)}</span>
+              <b>{display(player.preCityDamage)} → {display(player.adjustedDamage)}</b><ChevronDown aria-hidden="true" /></summary>
+            <p>{cityAdjustmentText(player.cityAdjustment)}</p>
+          </details></li>)}
+        </ul> : <p>本局城邦未生效，大家按各自的伤害结算。</p>}
       </div>
     </section>
   }
@@ -292,32 +290,73 @@ function CityMatchNotice({ settlement, pendingReview }) {
   } else if (award?.tiedKills) {
     tieBreak = ' · 并列时比较结算伤害，同伤害按对局席位顺序'
   }
-  return <p className="history-city-result"><Castle aria-hidden="true" />
+  return <p ref={detailsRef} className="history-city-result"><Castle aria-hidden="true" />
     <strong>城邦 · 小K子</strong>
     <span>{award ? `${winner.nickname} · ${award.kills} 次击杀 · ${pendingReview ? '暂列' : '本局'}第 1 名${tieBreak}` : '本局无有效击杀排名，按结算伤害排名。'}</span>
   </p>
 }
 
 function AdjustedMatch({ game, assets, chart, onReview, onVote, lowestDamageEffect }) {
+  const [cityExpanded, setCityExpanded] = useState(false)
+  const cityDetails = useRef(null)
+  function showCityDetails() {
+    setCityExpanded(true)
+    requestAnimationFrame(() => {
+      cityDetails.current?.scrollIntoView({ block: 'nearest' })
+      cityDetails.current?.querySelector('button')?.focus({ preventScroll: true })
+    })
+  }
   const pendingReview = hasPendingReview(game)
   const players = game.settlement.players.toSorted(compareSettlementResults)
     .map(result => ({ ...game.players.find(player => player.participantId === result.participantId), result }))
   return <>
-    <CityMatchNotice settlement={game.settlement} pendingReview={pendingReview} />
+    <CityMatchNotice settlement={game.settlement} pendingReview={pendingReview} expanded={cityExpanded} setExpanded={setCityExpanded} detailsRef={cityDetails} />
     {players.filter(player => player.result.claimVote).map(({ result }) =>
       <ClaimVote key={result.participantId} vote={result.claimVote} nickname={result.nickname} onVote={onVote} />)}
     {pendingReview && <p className="history-reading-note" role="status">赛后投票或挑战尚未完成，当前为暂算伤害。</p>}
     {chart ? <MatchChart players={pendingReview ? players : players.filter(p => !p.result.excludedFromRanking)} assets={assets} adjusted ourTeam={ourTeamId(game)}
       lowest={pendingReview || isCityTie(game.settlement) ? new Set() : lowestSettlementIds(game.settlement.players)} />
-      : <SettlementBoard game={game} players={players} onReview={onReview} pendingReview={pendingReview} lowestDamageEffect={lowestDamageEffect}
+      : <SettlementBoard game={game} players={players} onReview={onReview} pendingReview={pendingReview} lowestDamageEffect={lowestDamageEffect} onShowCityDetails={showCityDetails}
         renderIcon={player => <AssetIcon kind="champion" id={player.championId} assets={assets} />} />}
     {chart && !pendingReview && players.some(p => p.result.postGame) && <section className="post-game-chart-summary" aria-label="本局赛后互动"><h3>赛后互动</h3>{players.filter(p => p.result.postGame).map(p => <article key={p.participantId}><strong>{p.result.nickname}</strong><PostGameOutcome outcome={p.result.postGame} excluded={p.result.excludedFromRanking} /></article>)}</section>}
   </>
 }
 
-function RoomMatchContent({ game, assets, reload, lowestDamageEffect }) {
+function MatchRanking({ game, assets, adjusted }) {
+  const pending = hasPendingReview(game)
+  const rows = adjusted
+    ? game.settlement.players.toSorted(compareSettlementResults).map(result => ({ ...game.players.find(player => player.participantId === result.participantId), result, participantId: result.participantId }))
+    : game.players.toSorted((a, b) => (b.stats.totalDamageDealtToChampions ?? -1) - (a.stats.totalDamageDealtToChampions ?? -1))
+  const damage = player => adjusted ? player.result.adjustedDamage : player.stats.totalDamageDealtToChampions
+  const eligible = rows.filter(player => !player.result?.excludedFromRanking)
+  const total = rows.reduce((sum, player) => sum + Math.max(0, damage(player) ?? 0), 0)
+  const max = Math.max(1, ...rows.map(player => Math.max(0, damage(player) ?? 0)))
+  const ownTeam = ourTeamId(game)
+  const lowest = adjusted
+    ? pending || isCityTie(game.settlement) ? new Set() : lowestSettlementIds(game.settlement.players)
+    : lowestDamageIds(game.players.filter(player => String(player.teamId) === ownTeam))
+  return <section className="match-ranking" aria-label={adjusted ? '海克斯结算伤害排行' : '十人原始伤害排行'}>
+    {adjusted && <CityMatchNotice settlement={game.settlement} pendingReview={pending} />}
+    <header><h3>{adjusted ? pending ? '暂算伤害排行' : '海克斯伤害排行' : '10 人伤害排行'}</h3><span>伤害 / {adjusted ? '房间' : '全场'}占比</span></header>
+    <ol>{rows.map(player => {
+      const value = damage(player)
+      const rank = player.result?.excludedFromRanking ? '—' : adjusted
+        ? eligible.findIndex(entry => compareSettlementResults(entry.result, player.result) === 0) + 1
+        : rows.findIndex(entry => damage(entry) === value) + 1
+      return <li key={player.participantId} data-lowest={lowest.has(player.participantId) || undefined} data-self={player.own || undefined}>
+        <span className="match-ranking-place">{rank}</span><AssetIcon kind="champion" id={player.championId} assets={assets} />
+        <span className="match-ranking-name" title={player.result?.nickname ?? player.riotId}>{player.result?.nickname ?? player.riotId ?? assets.champion[player.championId]?.name ?? '玩家'}{player.own && <small>我</small>}{player.result?.excludedFromRanking && <small>免排名</small>}</span>
+        <span className="match-ranking-track"><i style={{ width: `${Math.max(0, value ?? 0) / max * 100}%` }} /></span>
+        <strong>{Number.isFinite(value) ? numbers.format(value) : '未提供'}</strong><span className="match-ranking-percent">{Number.isFinite(value) && total > 0 ? `${(Math.max(0, value) / total * 100).toFixed(1)}%` : '—'}</span>
+      </li>
+    })}</ol>
+  </section>
+}
+
+function RoomMatchContent({ game, assets, reload, lowestDamageEffect, compact = false }) {
   const [view, setView] = useState('adjusted')
-  const [chart, setChart] = useState(false)
+  const [display, setDisplay] = useState(compact && !hasPendingReview(game) ? 'ranking' : 'table')
+  const chart = display === 'chart'
   async function review(participantId, approved) {
     try {
       await request(`/rooms/matches/${roomGameKey(game)}`, { participantId, approved })
@@ -339,15 +378,19 @@ function RoomMatchContent({ game, assets, reload, lowestDamageEffect }) {
         <button type="button" aria-pressed={view === 'original' || !game.settlement} onClick={() => setView('original')}>原始战绩</button>
       </div>
       <div className="match-display-segment" role="group" aria-label="战绩展示方式">
-        <button type="button" aria-pressed={!chart} onClick={() => setChart(false)}>数据表</button>
-        <button type="button" aria-pressed={chart} onClick={() => setChart(true)}>图表</button>
+        {compact && <button type="button" aria-pressed={display === 'ranking'} onClick={() => setDisplay('ranking')}>伤害排行</button>}
+        <button type="button" aria-pressed={display === 'table'} onClick={() => setDisplay('table')}>数据表</button>
+        <button type="button" aria-pressed={chart} onClick={() => setDisplay('chart')}>图表</button>
       </div>
     </div>
-    {!game.settlement && <p className="history-reading-note">这局没有可用的赛前选牌记录。</p>}
-    <div className="match-view-panels">
+    {!game.settlement && game.roomCode && <p className="history-reading-note">这局没有可用的赛前选牌记录。</p>}
+    {display === 'ranking' ? <>
+      {hasPendingReview(game) && <p className="history-reading-note">本局还有待确认的挑战或投票。<button type="button" className="button quiet" onClick={() => setDisplay('table')}>前往确认</button></p>}
+      <MatchRanking game={game} assets={assets} adjusted={view === 'adjusted' && !!game.settlement} />
+    </> : <div className="match-view-panels">
       {game.settlement && <div className={`match-view-panel${view === 'adjusted' ? ' is-active' : ''}`} inert={view !== 'adjusted'} aria-hidden={view !== 'adjusted'}><AdjustedMatch game={game} assets={assets} chart={chart} onReview={review} onVote={vote} lowestDamageEffect={lowestDamageEffect} /></div>}
       <div className={`match-view-panel${view === 'original' || !game.settlement ? ' is-active' : ''}`} inert={view !== 'original' && !!game.settlement} aria-hidden={view !== 'original' && !!game.settlement}><MatchDetail game={game} chart={chart} visible={view === 'original' || !game.settlement} /></div>
-    </div>
+    </div>}
   </>
 }
 
@@ -390,16 +433,16 @@ export default function History({ selection, user, collectorStatus, openSettings
 
   return <main id="main" className="frame workspace room-history">
     <header className="room-history-heading">
-      <h1 tabIndex={-1} ref={heading}>对局战绩</h1>
+      <div><h1 tabIndex={-1} ref={heading}>对局战绩</h1><p>对局记录 · 伤害分析 · 队伍复盘</p></div>
       <a className="button quiet history-back" href="#"><ArrowLeft aria-hidden="true" />{hasRoom ? '返回房间' : '返回大厅'}</a>
     </header>
     <div className="room-history-layout">
       <div className="room-history-index">
-        {!!filters.length && <select className="room-history-filter" aria-label="筛选对局模式" value={queue}
+        {!!filters.length && <Select className="room-history-filter" aria-label="筛选对局模式" value={queue}
           onChange={event => { setQueue(event.target.value); changePage(1) }}>
           <option value="">全部模式</option>
           {filters.map(filter => <option key={filter.queueId} value={filter.queueId}>{mode(filter)}</option>)}
-        </select>}
+        </Select>}
         {listError && <div className="room-history-feedback">
           <p className="error" role="alert">{listError}</p>
           <button type="button" className="button secondary" onClick={retryList}>重试</button>
@@ -407,6 +450,7 @@ export default function History({ selection, user, collectorStatus, openSettings
         {!games && !listError && <p className="room-history-feedback" role="status">正在打开对局列表…</p>}
         {!!games?.length && <>
           <nav className="room-history-games" aria-label="我的对局">
+            <div className="room-history-list-heading" aria-hidden="true"><span>结果 / 英雄</span><span>对局 / 房间</span><span>时长</span></div>
             <ul>
               {games.map(item => {
                 const key = roomGameKey(item)
@@ -414,7 +458,7 @@ export default function History({ selection, user, collectorStatus, openSettings
                   <a className="room-history-game" href={`#history/${key}`}
                     aria-current={selectedKey === key ? 'true' : undefined}
                     data-outcome={item.win === true ? 'win' : item.win === false ? 'loss' : undefined}>
-                    <AssetIcon kind="champion" id={item.championId} assets={assets} />
+                    <span className="room-history-result"><span className="room-history-game-outcome">{outcome(item.win)}</span><AssetIcon kind="champion" id={item.championId} assets={assets} /></span>
                     <span className="room-history-game-meta">
                       <strong>{roomGameMode(item)}</strong>
                       <span className="room-history-game-source">
@@ -422,7 +466,7 @@ export default function History({ selection, user, collectorStatus, openSettings
                         <span>{item.roomCode ? `房间 ${item.roomCode}` : '个人战绩'}</span>
                       </span>
                     </span>
-                    <span className="room-history-game-outcome">{outcome(item.win)}</span>
+                    <span className="room-history-duration">{Math.floor(item.duration / 60)}:{String(item.duration % 60).padStart(2, '0')}</span>
                   </a>
                 </li>
               })}
@@ -430,13 +474,13 @@ export default function History({ selection, user, collectorStatus, openSettings
           </nav>
           <div className="room-history-picker">
             <label htmlFor="room-match-picker">切换对局</label>
-            <select id="room-match-picker" value={selectedKey ?? ''}
+            <Select id="room-match-picker" value={selectedKey ?? ''}
               onChange={event => { window.location.hash = `history/${event.target.value}` }}>
               {!entry && <option value={selectedKey}>当前对局</option>}
               {games.map(item => <option key={roomGameKey(item)} value={roomGameKey(item)}>
                 {time.format(item.startedAt)} · {assets.champion[item.championId]?.name ?? roomGameMode(item)} · {outcome(item.win)} · {item.roomCode ? `房间 ${item.roomCode}` : '个人战绩'}
               </option>)}
-            </select>
+            </Select>
           </div>
           <Pagination page={listing.page} total={listing.total} changePage={changePage} />
         </>}
@@ -459,16 +503,14 @@ export default function History({ selection, user, collectorStatus, openSettings
         {games?.length === 0 && !selectedKey && (queue
           ? <p className="history-empty">这个模式还没有战绩。</p>
           : <EmptyHistory user={user} status={collectorStatus} openSettings={openSettings} />)}
-        {!!game?.roomMembers?.length && <section className="room-match-members" aria-labelledby="room-match-members-title">
-          <h3 id="room-match-members-title">本局房间队友</h3>
+        {!!game?.roomMembers?.length && <details className="room-match-members">
+          <summary>本局房间队友 <span>{game.roomMembers.length} 人<ChevronDown aria-hidden="true" /></span></summary>
           <ul>{game.roomMembers.map((member, index) => <li key={index}>
             <strong>{member.nickname}{member.own && <span className="match-self-tag">我</span>}</strong>
             {member.riotId && <span>{member.riotId}</span>}
           </li>)}</ul>
-        </section>}
-        {game && (game.roomCode
-          ? <RoomMatchContent key={selectedKey} game={game} assets={assets} reload={retryGame} lowestDamageEffect={user.lowestDamageEffect} />
-          : <MatchDetail key={selectedKey} game={game} />)}
+        </details>}
+        {game && <RoomMatchContent key={selectedKey} game={game} assets={assets} reload={retryGame} lowestDamageEffect={user.lowestDamageEffect} compact />}
       </section>
     </div>
   </main>
@@ -482,7 +524,7 @@ function EmptyHistory({ user, status, openSettings }) {
     : ({
       ready: ['这里还没有战绩', '有战绩后会自动显示在这里。'],
       waitingForLol: ['还没检测到 LOL', '请在玩游戏的电脑上打开并登录国服 LOL，才能查到新战绩。'],
-      accountMismatch: ['登录了另一个 LOL 账号', '请切回你绑定的账号，或修改这里的游戏昵称。'],
+      accountMismatch: ['登录了另一个 LOL 账号', '请到个人中心添加或选择当前正在玩的游戏账号。'],
       identityConflict: ['连不上这个 LOL 账号', '检查一下你填的游戏昵称和标签。'],
       checking: ['正在找你的战绩', '稍等一下。'],
       connecting: ['正在找你的战绩', '稍等一下。'],
@@ -494,7 +536,7 @@ function EmptyHistory({ user, status, openSettings }) {
       <p>{message}</p>
     </div>
     {(needsName || accountMismatch) && <button type="button" className="button secondary" onClick={openSettings}>
-      {needsName ? '填写游戏昵称' : '修改游戏昵称'}
+      {needsName ? '绑定游戏账号' : '选择游戏账号'}
     </button>}
   </div>
 }

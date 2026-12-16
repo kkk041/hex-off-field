@@ -1,0 +1,73 @@
+:root[data-site-theme] {
+  .settlement-calculation { margin-top: 8px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--site-inset); font-size: 12px; }
+  .settlement-step + .settlement-step { border-top: 1px solid var(--line); }
+  .settlement-step > summary { display: grid; grid-template-columns: 25px minmax(100px, 160px) minmax(0, 1fr) max-content 14px; align-items: center; gap: 10px; min-height: 44px; padding: 5px 0; list-style: none; cursor: pointer; }
+  .settlement-step > summary::-webkit-details-marker { display: none; }
+  .settlement-step > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+  .settlement-step summary > strong { color: var(--ink); font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
+  .settlement-step-icon { display: grid; place-items: center; color: var(--gold, #f5d38b); }
+  .settlement-step-icon > .hex-emblem { width: 23px; height: 23px; margin: 0; }
+  .settlement-step-icon > svg { width: 16px; height: 16px; }
+  .settlement-step-description { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .settlement-step-amount { text-align: right; font-size: 15px; font-variant-numeric: tabular-nums; color: var(--muted); }
+  .settlement-step-amount[data-direction='up'] { color: #a5e6c4; }
+  .settlement-step-amount[data-direction='down'] { color: #ffadb0; }
+  .settlement-step-chevron { width: 12px; height: 12px; color: var(--muted); transition: transform 160ms ease; }
+  .settlement-step[open] > summary .settlement-step-chevron { transform: rotate(180deg); }
+  .settlement-step-evidence { margin: 0 0 10px 35px; padding: 10px 12px; border-radius: 5px; background: rgb(7 19 31 / 38%); overflow-wrap: anywhere; }
+  .settlement-step-context { margin: 0 0 8px; color: var(--muted); font-size: 12px; }
+  .settlement-step-result { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; }
+  .settlement-step-result > p { margin: 0; color: var(--ink); font-size: 13px; font-variant-numeric: tabular-nums; }
+  .settlement-step-result small { display: block; margin-top: 3px; color: var(--muted); font-size: 11px; }
+  .settlement-step-result > span { display: flex; gap: 14px; align-items: baseline; color: var(--muted); font-size: 11px; }
+  .settlement-step-result strong { color: var(--ink); font-size: 16px; font-variant-numeric: tabular-nums; }
+  .settlement-calculation .settlement-step-notes { display: grid; gap: 5px; margin: 8px 0 0; padding: 0; list-style: none; color: var(--muted); line-height: 1.7; }
+  .settlement-calculation .settlement-step-facts { margin: 10px 0 0; padding: 10px 0 0; border-top: 1px solid var(--line); border-radius: 0; background: transparent; font-size: 12px; }
+  .settlement-applied-card { display: flex; gap: 8px; align-items: center; margin-top: 8px; color: var(--muted); }
+  .settlement-city-link { margin-top: 8px; min-height: 32px; font-size: 12px; }
+  .settlement-seal-group:has(.settlement-calculation) .settlement-seal-chains { opacity: .12; }
+  .history-city-detail.city-calculation { margin-top: 4px; padding: 12px 14px 6px; border-radius: 6px; background: var(--site-inset); }
+  .city-calculation-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; margin-bottom: 10px; }
+  .city-calculation-heading strong { color: var(--gold, #f5d38b); font-size: 13px; }
+  .city-calculation-heading span { color: var(--muted); font-size: 11px; }
+  .city-comparison-summary { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  .city-comparison-summary > section + section { padding-left: 24px; border-left: 1px solid var(--line); }
+  .city-comparison-summary header { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
+  .city-comparison-summary header > span { color: var(--ink); font-size: 12px; }
+  .city-comparison-summary strong { color: var(--ink); font-size: 22px; font-variant-numeric: tabular-nums; }
+  .city-comparison-summary p { margin: 3px 0 0; color: var(--muted); font-size: 12px; }
+  .city-members-detail { margin-top: 10px; border-top: 1px solid var(--line); }
+  .city-members-detail > summary { display: flex; align-items: center; gap: 8px; padding: 7px 0; width: fit-content; list-style: none; color: var(--muted); font-size: 12px; cursor: pointer; }
+  .city-members-detail > summary::-webkit-details-marker { display: none; }
+  .city-members-detail > summary svg { width: 12px; height: 12px; }
+  .city-members-detail[open] > summary svg { transform: rotate(180deg); }
+  .city-members-detail dl { display: grid; grid-template-columns: 1fr 1fr; gap: 7px 24px; margin: 0 0 10px; }
+  .city-members-detail dl > div { display: flex; justify-content: space-between; gap: 10px; color: var(--ink); font-size: 12px; }
+  .city-members-detail dd { margin: 0; font-variant-numeric: tabular-nums; }
+  .city-player-changes { margin: 0; padding: 0; list-style: none; }
+  .city-player-changes > li + li { border-top: 1px solid var(--line); }
+  .city-player-changes summary { display: grid; grid-template-columns: minmax(80px, 130px) minmax(0, 1fr) max-content 12px; align-items: center; gap: 12px; min-height: 44px; padding: 6px 0; list-style: none; cursor: pointer; }
+  .city-player-changes summary::-webkit-details-marker { display: none; }
+  .city-player-changes summary > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }
+  .city-player-changes summary > b { font-size: 14px; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .city-player-changes summary > svg { width: 12px; height: 12px; }
+  .city-player-changes details[open] summary > svg { transform: rotate(180deg); }
+  .city-player-changes details > p { margin: 0 0 12px; font-size: 12px; line-height: 1.7; color: var(--muted); }
+  @media (max-width: 720px) {
+    .settlement-step > summary { grid-template-columns: 22px minmax(0, 1fr) max-content 12px; gap: 4px 8px; }
+    .settlement-step-description { grid-column: 2 / -1; grid-row: 2; font-size: 11px; white-space: normal; }
+    .settlement-step-amount { grid-column: 3; grid-row: 1; font-size: 13px; }
+    .settlement-step-chevron { grid-column: 4; grid-row: 1; }
+    .settlement-step-evidence { margin-left: 0; padding: 9px; }
+    .settlement-calculation .settlement-step-facts { grid-template-columns: 1fr; }
+    .city-comparison-summary { gap: 12px; }
+    .city-comparison-summary > section + section { padding-left: 12px; }
+    .city-comparison-summary strong { font-size: 19px; }
+    .city-members-detail dl { grid-template-columns: 1fr; }
+    .city-player-changes summary { grid-template-columns: minmax(0, 1fr) max-content 12px; gap: 4px 8px; }
+    .city-player-changes summary > span { grid-column: 1 / -1; grid-row: 2; white-space: normal; }
+    .city-player-changes summary > b { grid-column: 2; grid-row: 1; }
+    .city-player-changes summary > svg { grid-column: 3; grid-row: 1; }
+  }
+  @media (prefers-reduced-motion: reduce) { .settlement-step-chevron { transition: none; } }
+}

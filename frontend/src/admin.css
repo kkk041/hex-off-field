@@ -121,3 +121,30 @@
 .admin-invite-actions { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
 .admin-invite-actions code { color:var(--accent); font-size:24px; letter-spacing:.12em; font-variant-numeric:tabular-nums; user-select:all; }
 .admin-invite-actions span { font-variant-numeric:tabular-nums; }
+.healing-card-switch {
+  display: inline-flex;
+  align-items: center;
+  width: 46px;
+  height: 28px;
+  padding: 3px;
+  border: 0;
+  border-radius: 999px;
+  background: #667080;
+  cursor: pointer;
+  transition: background-color 160ms ease;
+}
+.healing-card-switch > span {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 1px 4px #0004;
+  transition: transform 160ms ease;
+}
+.healing-card-switch[aria-checked='true'] { background: #34a968; }
+.healing-card-switch[aria-checked='true'] > span { transform: translateX(18px); }
+.healing-card-switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+.healing-card-switch:disabled { opacity: .5; cursor: wait; }
+@media (prefers-reduced-motion: reduce) {
+  .healing-card-switch,.healing-card-switch > span { transition: none; }
+}

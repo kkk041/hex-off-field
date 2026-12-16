@@ -87,20 +87,17 @@ class GameflowTests(unittest.TestCase):
             collector.monitor_once(None, config, None, results)
         read.assert_called_once_with((1, "test"), "/lol-gameflow/v1/session")
         self.assertEqual(web.call_args_list[0].args[3], {
-            "status": "ready", "gameflow": {"phase": "InProgress", "gameId": "12345"},
+            "status": "ready", "gameflow": {"phase": "InProgress", "gameId": "12345"}, "identity": {"puuid": "host"},
         })
         self.assertEqual(results.active, "12345")
 
-    def test_unavailable_session_and_account_mismatch_clear_state(self):
+    def test_unavailable_session_still_reports_actual_account(self):
         config = {"puuid": "host", "server": "http://127.0.0.1:5173", "token": "test-token"}
-        for puuid, status in [("host", "ready"), ("other", "accountMismatch")]:
-            with self.subTest(status=status), \
-                    patch("collector.probe_lcu", return_value=((1, "test"), {"puuid": puuid})), \
-                    patch("collector.lcu_request", side_effect=collector.CollectorError("unavailable")), \
-                    patch("collector.bind_once", return_value="connected"), \
-                    patch("collector.web_request") as web:
-                collector.monitor_once(None, config, None, Mock())
-                self.assertEqual(web.call_args.args[3], {"status": status, "gameflow": None})
+        with patch("collector.probe_lcu", return_value=((1, "test"), {"puuid": "host"})), \
+                patch("collector.lcu_request", side_effect=collector.CollectorError("unavailable")), \
+                patch("collector.bind_once", return_value="connected"), patch("collector.web_request") as web:
+            collector.monitor_once(None, config, None, Mock())
+            self.assertEqual(web.call_args.args[3], {"status": "ready", "gameflow": None, "identity": {"puuid": "host"}})
 
 
 if __name__ == "__main__":

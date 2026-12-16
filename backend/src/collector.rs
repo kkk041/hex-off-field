@@ -81,7 +81,7 @@ impl Gameflow {
         let row: Option<(String, i64, i64)> = sqlx::query_as(
             "SELECT c.gameflow, c.heartbeat_at, c.user_id FROM rooms r
              JOIN members m ON m.room_id = r.id JOIN collectors c ON c.user_id = m.user_id
-             JOIN users u ON u.id = c.user_id AND u.puuid = c.puuid AND u.disabled = 0
+             JOIN users u ON u.id = c.user_id AND u.puuid = c.puuid AND u.disabled = 0 AND u.account_status IS NULL
              WHERE r.id = ? AND c.lcu_status = 'ready' AND c.heartbeat_at > ?
                AND c.gameflow IS NOT NULL AND (c.user_id = r.owner_id OR (c.desktop = 1 AND c.active_room_key = r.room_key))
              ORDER BY (json_extract(c.gameflow, '$.phase') = 'None'),
@@ -192,7 +192,6 @@ pub fn valid_riot_id(name: &str, tag: &str) -> bool {
 
 #[derive(FromRow)]
 pub struct RoomCollector {
-    pub user_id: i64,
     pub puuid: String,
     pub room_id: i64,
     pub room_key: String,
@@ -207,7 +206,7 @@ pub async fn room_collector(
 ) -> Result<RoomCollector, StoreError> {
     let user: Option<(i64, String, bool)> = sqlx::query_as(
         "SELECT c.user_id, c.puuid, c.desktop FROM collectors c
-         JOIN users u ON u.id = c.user_id AND u.puuid = c.puuid AND u.disabled = 0
+         JOIN users u ON u.id = c.user_id AND u.puuid = c.puuid AND u.disabled = 0 AND u.account_status IS NULL
          WHERE c.token_hash = ?",
     ).bind(hash).fetch_optional(&mut *connection).await?;
     let (user_id, puuid, desktop) = user.ok_or(StoreError::CollectorUnauthorized)?;
@@ -254,15 +253,12 @@ async fn update_identity(
     user_id: i64,
     identity: &Identity,
 ) -> Result<(), StoreError> {
-    let update = sqlx::query("UPDATE users SET puuid = ?, riot_id = ?, tag_line = ?, pending_name = NULL, pending_tag = NULL, pending_request = NULL, binding_error = NULL WHERE id = ?")
-        .bind(&identity.puuid).bind(&identity.game_name).bind(&identity.tag_line).bind(user_id).execute(connection).await;
-    match update {
-        Ok(_) => Ok(()),
-        Err(sqlx::Error::Database(error)) if error.is_unique_violation() => {
-            Err(StoreError::RiotIdTaken)
-        }
-        Err(error) => Err(error.into()),
-    }
+    crate::game_accounts::save(connection, user_id, identity).await?;
+    crate::game_accounts::activate(connection, user_id, identity).await?;
+    sqlx::query("UPDATE users SET pending_name=NULL,pending_tag=NULL,pending_request=NULL,binding_error=NULL
+        WHERE id=? AND lower(pending_name)=lower(?) AND lower(pending_tag)=lower(?)")
+        .bind(user_id).bind(&identity.game_name).bind(&identity.tag_line).execute(connection).await?;
+    Ok(())
 }
 
 impl Store {
@@ -288,7 +284,7 @@ impl Store {
         let history_scope = matches!(scope, PairScope::History);
         let desktop = matches!(scope, PairScope::Desktop);
         if history_scope || desktop {
-            let identified: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE id = ? AND (puuid IS NOT NULL OR (pending_name IS NOT NULL AND pending_tag IS NOT NULL)))")
+            let identified: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM users WHERE id = ? AND (puuid IS NOT NULL OR (pending_name IS NOT NULL AND pending_tag IS NOT NULL) OR EXISTS(SELECT 1 FROM user_game_accounts a WHERE a.user_id=users.id)))")
                 .bind(user_id).fetch_one(&mut *tx).await?;
             if !identified {
                 return Err(StoreError::IdentityChanged);
@@ -337,24 +333,39 @@ impl Store {
                 return Err(StoreError::CollectorForbidden);
             }
         }
-        if (history_scope || desktop) && current_puuid.is_none() && (name.is_none() || tag.is_none()) {
+        let known = crate::game_accounts::known(&mut tx, user_id, &identity.puuid).await?;
+        if (history_scope || desktop) && !known && current_puuid.is_none() && (name.is_none() || tag.is_none()) {
             return Err(StoreError::IdentityChanged);
         }
         if room_key.is_some() || history_scope {
-            let has_active_collector: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM collectors WHERE user_id = ? AND puuid = ? AND heartbeat_at > ?)")
+            let has_active_collector: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM collectors WHERE user_id = ? AND puuid = ? AND heartbeat_at > ? AND lcu_status != 'accountMismatch')")
                 .bind(user_id).bind(&current_puuid).bind(now() - HEARTBEAT_TIMEOUT_MS).fetch_one(&mut *tx).await?;
             if has_active_collector {
                 return Err(StoreError::CollectorForbidden);
             }
         }
-        if let Some((name, tag)) = name.zip(tag) {
-            if !same_riot_id(&name, &tag, identity) {
-                return Err(StoreError::IdentityChanged);
-            }
-        } else if current_puuid.is_some_and(|puuid| puuid != identity.puuid) {
+        let pending_matches = name.as_deref().zip(tag.as_deref())
+            .is_some_and(|(name,tag)| same_riot_id(name, tag, identity));
+        if !known && !pending_matches && (current_puuid.is_some() || name.is_some() || tag.is_some()) {
+            sqlx::query("UPDATE users SET account_status='unknownCurrent' WHERE id=?")
+                .bind(user_id).execute(&mut *tx).await?;
+            tx.commit().await?;
             return Err(StoreError::IdentityChanged);
         }
-        update_identity(&mut tx, user_id, identity).await?;
+        let selected_matches = current_puuid.as_deref().is_none_or(|puuid| puuid == identity.puuid);
+        let room_conflict = crate::game_accounts::conflicts(&mut tx, user_id, &identity.puuid).await?;
+        if selected_matches && !room_conflict {
+            update_identity(&mut tx, user_id, identity).await?;
+        } else {
+            crate::game_accounts::save(&mut tx, user_id, identity).await?;
+            sqlx::query("UPDATE users SET account_status=?3,
+                pending_name=CASE WHEN ?2 THEN NULL ELSE pending_name END,
+                pending_tag=CASE WHEN ?2 THEN NULL ELSE pending_tag END,
+                pending_request=CASE WHEN ?2 THEN NULL ELSE pending_request END,
+                binding_error=CASE WHEN ?2 THEN NULL ELSE binding_error END WHERE id=?1")
+                .bind(user_id).bind(pending_matches).bind(if room_conflict { "roomConflict" } else { "unknownCurrent" })
+                .execute(&mut *tx).await?;
+        }
         sqlx::query("DELETE FROM collector_pairings WHERE code_hash = ?")
             .bind(code_hash)
             .execute(&mut *tx)
@@ -363,15 +374,30 @@ impl Store {
             ON CONFLICT(user_id) DO UPDATE SET token_hash = excluded.token_hash, puuid = excluded.puuid,
             heartbeat_at = excluded.heartbeat_at, lcu_status = excluded.lcu_status, desktop = excluded.desktop, gameflow = NULL, active_room_key = NULL")
             .bind(user_id).bind(token_hash).bind(&identity.puuid).bind(now()).bind(desktop).execute(&mut *tx).await?;
+        if !selected_matches || room_conflict {
+            sqlx::query("UPDATE collectors SET lcu_status='accountMismatch' WHERE user_id=?")
+                .bind(user_id).execute(&mut *tx).await?;
+        }
         tx.commit().await?;
         Ok(())
     }
 
+    #[cfg(test)]
     pub async fn collector_heartbeat(
         &self,
         hash: &str,
         status: LcuStatus,
         gameflow: Option<Gameflow>,
+    ) -> Result<(), StoreError> {
+        self.collector_heartbeat_with_identity(hash, status, gameflow, None).await
+    }
+
+    pub async fn collector_heartbeat_with_identity(
+        &self,
+        hash: &str,
+        status: LcuStatus,
+        gameflow: Option<Gameflow>,
+        identity: Option<Identity>,
     ) -> Result<(), StoreError> {
         let gameflow = if matches!(status, LcuStatus::Ready) {
             gameflow
@@ -384,6 +410,43 @@ impl Store {
             .transpose()
             .map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
         let mut tx = self.room_write().await?;
+        if matches!(status, LcuStatus::Ready) {
+            if let Some(identity) = &identity {
+                let user_id: i64 = sqlx::query_scalar("SELECT c.user_id FROM collectors c JOIN users u ON u.id=c.user_id AND u.disabled=0 WHERE c.token_hash=?")
+                    .bind(hash).fetch_optional(&mut *tx).await?.ok_or(StoreError::CollectorUnauthorized)?;
+                let pending: bool = sqlx::query_scalar("SELECT pending_name IS NOT NULL AND lower(pending_name)=lower(?) AND lower(pending_tag)=lower(?) FROM users WHERE id=?")
+                    .bind(&identity.game_name).bind(&identity.tag_line).bind(user_id).fetch_one(&mut *tx).await?;
+                let known = crate::game_accounts::known(&mut tx, user_id, &identity.puuid).await?;
+                if pending {
+                    crate::game_accounts::save(&mut tx, user_id, identity).await?;
+                    sqlx::query("UPDATE users SET pending_name=NULL,pending_tag=NULL,pending_request=NULL,binding_error=NULL WHERE id=?")
+                        .bind(user_id).execute(&mut *tx).await?;
+                }
+                let selected: Option<String> = sqlx::query_scalar("SELECT puuid FROM users WHERE id=?")
+                    .bind(user_id).fetch_one(&mut *tx).await?;
+                let matches_selected = selected.as_deref()==Some(&identity.puuid) || (selected.is_none() && pending);
+                let conflict = crate::game_accounts::conflicts(&mut tx, user_id, &identity.puuid).await?;
+                let result = if conflict {
+                    Err(StoreError::RiotIdTaken)
+                } else if (pending || known) && matches_selected {
+                    update_identity(&mut tx, user_id, identity).await
+                } else {
+                    Err(StoreError::IdentityChanged)
+                };
+                if let Err(error @ (StoreError::RiotIdTaken | StoreError::IdentityChanged)) = result {
+                    let reason = if matches!(error, StoreError::RiotIdTaken) { "roomConflict" } else { "unknownCurrent" };
+                    sqlx::query("UPDATE collectors SET heartbeat_at=?,lcu_status='accountMismatch',gameflow=NULL,active_room_key=NULL WHERE token_hash=?")
+                        .bind(now()).bind(hash).execute(&mut *tx).await?;
+                    sqlx::query("UPDATE users SET account_status=? WHERE id=?")
+                        .bind(reason).bind(user_id).execute(&mut *tx).await?;
+                    tx.commit().await?;
+                    return Err(error);
+                }
+                result?;
+                sqlx::query("UPDATE collectors SET puuid=?,active_room_key=CASE WHEN puuid=? THEN active_room_key ELSE NULL END WHERE token_hash=?")
+                    .bind(&identity.puuid).bind(&identity.puuid).bind(hash).execute(&mut *tx).await?;
+            }
+        }
         let observer: Option<(i64, String, bool)> = sqlx::query_as("UPDATE collectors SET heartbeat_at = ?, lcu_status = ?, gameflow = ?
             WHERE token_hash = ? AND EXISTS (SELECT 1 FROM users u WHERE u.id = collectors.user_id AND u.puuid = collectors.puuid AND u.disabled=0)
             RETURNING user_id, puuid, desktop")
@@ -432,7 +495,7 @@ impl Store {
     pub async fn collector_status(&self, user_id: i64) -> Result<CollectorStatus, StoreError> {
         let row = sqlx::query_as::<_, (Option<i64>, Option<String>)>(
             "SELECT c.heartbeat_at, c.lcu_status FROM collectors c
-            JOIN users u ON u.id = c.user_id AND u.puuid = c.puuid WHERE c.user_id = ?",
+            JOIN users u ON u.id = c.user_id WHERE c.user_id = ?",
         )
         .bind(user_id)
         .fetch_optional(&self.0)
@@ -453,14 +516,19 @@ impl Store {
 
     pub async fn pending_identities(&self, hash: &str) -> Result<PendingRoom, StoreError> {
         let mut tx = self.0.begin().await?;
-        let owner = room_collector(&mut tx, hash).await?;
-        let members = sqlx::query_as("SELECT u.id AS user_id, u.pending_request AS request_id, u.pending_name AS game_name, u.pending_tag AS tag_line
-            FROM members m JOIN users u ON u.id = m.user_id
-            WHERE m.room_id = ? AND u.id <> ? AND u.pending_request IS NOT NULL AND u.binding_error IS NULL ORDER BY m.id")
-            .bind(owner.room_id).bind(owner.user_id).fetch_all(&mut *tx).await?;
+        let user_id = collector_user(&mut tx, hash).await?;
+        let owner = match room_collector(&mut tx, hash).await {
+            Ok(owner) => Some(owner),
+            Err(StoreError::CollectorForbidden | StoreError::CollectorUnauthorized) => None,
+            Err(error) => return Err(error),
+        };
+        let members = sqlx::query_as("SELECT u.id AS user_id,u.pending_request AS request_id,u.pending_name AS game_name,u.pending_tag AS tag_line
+            FROM users u WHERE (u.id=? OR u.id IN (SELECT user_id FROM members WHERE room_id=?))
+            AND u.pending_request IS NOT NULL AND u.binding_error IS NULL ORDER BY u.id")
+            .bind(user_id).bind(owner.as_ref().map(|owner| owner.room_id)).fetch_all(&mut *tx).await?;
         tx.commit().await?;
         Ok(PendingRoom {
-            room_code: owner.room_code,
+            room_code: owner.map(|owner| owner.room_code).unwrap_or_default(),
             members,
         })
     }
@@ -471,31 +539,30 @@ impl Store {
         result: IdentityResult,
     ) -> Result<(), StoreError> {
         let mut tx = self.room_write().await?;
-        let owner = room_collector(&mut tx, hash).await?;
+        let user_id = collector_user(&mut tx, hash).await?;
+        if user_id != result.user_id {
+            let owner = room_collector(&mut tx, hash).await?;
+            let same_room: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM members WHERE user_id=? AND room_id=?)")
+                .bind(result.user_id).bind(owner.room_id).fetch_one(&mut *tx).await?;
+            if !same_room { return Err(StoreError::IdentityChanged); }
+            if !owner.is_owner {
+                let party: Vec<String> = owner.party.as_deref().map(serde_json::from_str).transpose()
+                    .map_err(|error| sqlx::Error::Decode(Box::new(error)))?.unwrap_or_default();
+                if !result.identity.as_ref().is_some_and(|identity| party.contains(&owner.puuid) && party.contains(&identity.puuid)) {
+                    return Err(StoreError::IdentityChanged);
+                }
+            }
+        }
         let Some((name, tag)) = sqlx::query_as::<_, (String, String)>(
-            "SELECT u.pending_name, u.pending_tag FROM members m JOIN users u ON u.id = m.user_id
-            WHERE m.room_id = ? AND u.id = ? AND u.id <> ? AND u.pending_request = ? AND u.binding_error IS NULL"
-        ).bind(owner.room_id).bind(result.user_id).bind(owner.user_id).bind(result.request_id).fetch_optional(&mut *tx).await? else {
+            "SELECT pending_name,pending_tag FROM users WHERE id=? AND pending_request=? AND binding_error IS NULL"
+        ).bind(result.user_id).bind(result.request_id).fetch_optional(&mut *tx).await? else {
             return Err(StoreError::IdentityChanged);
         };
 
-        if !owner.is_owner {
-            let party: Option<Vec<String>> = owner.party.as_deref()
-                .map(serde_json::from_str).transpose().map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
-            if !result.identity.as_ref().is_some_and(|identity| {
-                party.as_ref().is_some_and(|party| party.contains(&owner.puuid) && party.contains(&identity.puuid))
-            }) {
-                return Err(StoreError::IdentityChanged);
-            }
-        }
         let issue = match result.identity {
             Some(identity) => {
-                match update_verified_candidate(&mut tx, result.user_id, &name, &tag, &identity)
-                    .await?
-                {
-                    true => None,
-                    false => Some("duplicate"),
-                }
+                update_verified_candidate(&mut tx, result.user_id, &name, &tag, &identity).await?;
+                None
             }
             None => Some("notFound"),
         };
@@ -517,13 +584,28 @@ async fn update_verified_candidate(
     name: &str,
     tag: &str,
     identity: &Identity,
-) -> Result<bool, StoreError> {
+) -> Result<(), StoreError> {
     if !same_riot_id(name, tag, identity) {
         return Err(StoreError::IdentityChanged);
     }
-    match update_identity(connection, user_id, identity).await {
-        Ok(()) => Ok(true),
-        Err(StoreError::RiotIdTaken) => Ok(false),
-        Err(error) => Err(error),
+    crate::game_accounts::save(connection, user_id, identity).await?;
+    sqlx::query("UPDATE users SET pending_name=NULL,pending_tag=NULL,pending_request=NULL,binding_error=NULL WHERE id=?")
+        .bind(user_id).execute(&mut *connection).await?;
+    let has_active: bool = sqlx::query_scalar("SELECT puuid IS NOT NULL FROM users WHERE id=?")
+        .bind(user_id).fetch_one(&mut *connection).await?;
+    if !has_active {
+        match crate::game_accounts::activate(connection, user_id, identity).await {
+            Err(StoreError::RiotIdTaken) => {
+                sqlx::query("UPDATE users SET account_status='roomConflict' WHERE id=?")
+                    .bind(user_id).execute(connection).await?;
+            }
+            other => other?,
+        }
     }
+    Ok(())
+}
+
+async fn collector_user(connection: &mut SqliteConnection, hash: &str) -> Result<i64, StoreError> {
+    sqlx::query_scalar("SELECT c.user_id FROM collectors c JOIN users u ON u.id=c.user_id AND u.disabled=0 WHERE c.token_hash=?")
+        .bind(hash).fetch_optional(connection).await?.ok_or(StoreError::CollectorUnauthorized)
 }

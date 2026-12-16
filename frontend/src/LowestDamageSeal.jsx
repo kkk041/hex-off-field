@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react'
+import { ArrowDown } from 'lucide-react'
 import './settlement.css'
 
 const LINK_WIDTH = 42
@@ -86,7 +87,7 @@ function paintChains(context, width, height, scale) {
   drawChain(context, width - inset, inset, inset, height - inset)
 }
 
-export const lowestDamageEffects = [{ id: 'chains', label: '锁链封印', paint: paintChains }]
+export const lowestDamageEffects = [{ id: 'simple', label: '简洁标记' }, { id: 'chains', label: '鬼链', paint: paintChains }]
 
 export function resolveLowestDamageEffect(id) {
   return lowestDamageEffects.find(effect => effect.id === id) ?? lowestDamageEffects[0]
@@ -98,7 +99,7 @@ export default function LowestDamageSeal({ count, effect }) {
 
   useEffect(() => {
     const canvas = canvasRef.current
-    if (!canvas) return
+    if (!canvas || !paint) return
     const context = canvas.getContext('2d')
     if (!context) return
 
@@ -116,9 +117,9 @@ export default function LowestDamageSeal({ count, effect }) {
   }, [paint])
 
   return <>
-    <canvas className="settlement-seal-chains" ref={canvasRef} aria-hidden="true" />
-    <div className="settlement-seal-heading">
-      <span className="settlement-seal-strip">伤害最低</span>
+    {paint && <canvas className="settlement-seal-chains" ref={canvasRef} aria-hidden="true" />}
+    <div className="settlement-seal-heading" data-effect={paint ? 'chains' : 'simple'}>
+      <span className="settlement-seal-strip">{!paint && <ArrowDown aria-hidden="true" />}伤害最低</span>
       {count > 1 && <span className="settlement-seal-tie">{count} 人并列</span>}
     </div>
   </>

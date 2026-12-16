@@ -12,47 +12,34 @@
   isolation: isolate;
   min-width: 0;
   padding: 12px;
-  border: 1px solid #ad535a;
-  border-radius: 12px;
-  background: radial-gradient(ellipse at top, color-mix(in srgb, #3b1b26 var(--site-tint), transparent), var(--site-inset) 68%);
-}
-.settlement-seal-chains {
-  position: absolute;
-  inset: 3px;
-  width: calc(100% - 6px);
-  height: calc(100% - 6px);
-  z-index: 3;
-  opacity: .42;
-  filter: drop-shadow(0 3px 2px #0a040ba6) drop-shadow(0 8px 6px #10060b66);
-  pointer-events: none;
+  border: 1px solid rgb(255 121 131 / 38%);
+  border-radius: 14px;
+  background: var(--site-inset);
 }
 .settlement-seal-heading {
-  position: relative;
-  z-index: 4;
   display: flex;
   align-items: center;
-  justify-content: center;
   gap: 10px;
-  margin: 0 0 12px;
+  margin: 0 0 10px;
 }
 .settlement-seal-strip {
-  display: inline-block;
-  padding: 6px 20px;
-  color: #ffebe2;
-  font-size: 14px;
-  font-weight: 800;
-  letter-spacing: .12em;
-  text-align: center;
-  background:
-    linear-gradient(180deg, #ffb4a87a 0 1px, transparent 1px calc(100% - 1px), #571b25 0),
-    linear-gradient(110deg, #6d2631, #a83d46 48%, #712630);
-  clip-path: polygon(0 0, 100% 0, calc(100% - 7px) 50%, 100% 100%, 0 100%, 7px 50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  border-radius: 7px;
+  color: #ffb3b8;
+  background: rgb(114 45 57 / 60%);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.4;
 }
-.settlement-seal-tie { color: #f0b9b6; font-size: 12px; font-weight: 650; }
+.settlement-seal-strip svg { width: 13px; height: 13px; }
+.settlement-seal-tie { color: #bdc9d5; font-size: 12px; }
 .settlement-seal-members { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .settlement-seal-members > .settlement-entry {
-  border-color: #84434e;
-  background: linear-gradient(105deg, color-mix(in srgb, #311b27 var(--site-tint), transparent), var(--site-inset) 65%);
+  border-color: rgb(255 121 131 / 18%);
+  background: var(--site-glass);
 }
 .settlement-seal-members .match-self-tag { position: relative; z-index: 4; }
 .settlement-seal-members .settlement-equation .settlement-final strong { color: #ffb4ae; }
@@ -144,3 +131,25 @@
 .settlement-prediction { display: flex; flex-wrap: wrap; gap: 8px 18px; margin: 6px 0; }
 .settlement-prediction dt { color: var(--muted); font-size: 12px; }
 .settlement-prediction dd { margin: 3px 0 0; color: var(--ink); font-size: 15px; font-variant-numeric: tabular-nums; }
+
+.settlement-seal-chains {
+  position: absolute;
+  inset: 3px;
+  width: calc(100% - 6px);
+  height: calc(100% - 6px);
+  z-index: 3;
+  opacity: .42;
+  filter: drop-shadow(0 3px 2px #0a040ba6) drop-shadow(0 8px 6px #10060b66);
+  pointer-events: none;
+}
+.settlement-seal-heading[data-effect='chains'] { position: relative; z-index: 4; justify-content: center; }
+.settlement-seal-heading[data-effect='chains'] .settlement-seal-strip {
+  padding: 6px 20px;
+  border-radius: 0;
+  color: #ffebe2;
+  font-size: 14px;
+  font-weight: 800;
+  letter-spacing: .12em;
+  background: linear-gradient(180deg, #ffb4a87a 0 1px, transparent 1px calc(100% - 1px), #571b25 0), linear-gradient(110deg, #6d2631, #a83d46 48%, #712630);
+  clip-path: polygon(0 0, 100% 0, calc(100% - 7px) 50%, 100% 100%, 0 100%, 7px 50%);
+}

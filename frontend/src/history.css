@@ -198,7 +198,7 @@
 .match-view-toolbar { display:flex; justify-content:space-between; align-items:center; gap:20px; padding:10px 0 16px; margin-bottom:8px; border-bottom:1px solid #2c4050; }
 .match-view-panels { display:grid; grid-template-columns:minmax(0,1fr); align-items:start; overflow-anchor:none; }
 .match-view-panel { grid-area:1 / 1; min-width:0; }
-.match-view-panel:not(.is-active) { visibility:hidden; pointer-events:none; }
+.match-view-panel:not(.is-active) { display:none; }
 .match-mode-segment,.match-display-segment { display:inline-flex; align-items:center; gap:4px; padding:4px; border:1px solid #3a5061; border-radius:9px; background:#0d1925; }
 .match-view-toolbar button { display:inline-flex; align-items:center; justify-content:center; min-height:38px; padding:0 16px; border:0; border-radius:6px; background:transparent; color:#a9bdcf; font-size:13px; font-weight:700; white-space:nowrap; cursor:pointer; }
 .match-mode-segment button[aria-pressed=true] { background:#ddbd7c; color:#231c10; }

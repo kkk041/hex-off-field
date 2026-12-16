@@ -53,6 +53,8 @@ struct App {
 struct Snapshot {
     user: Option<PublicUser>,
     room: Option<Room>,
+    #[serde(rename = "roomInvitations")]
+    room_invitations: Vec<crate::room_invites::RoomInvitation>,
     #[serde(rename = "collectorStatus")]
     collector_status: Option<CollectorStatus>,
     #[serde(rename = "simulationEnabled")]
@@ -105,8 +107,12 @@ impl From<StoreError> for ApiError {
                 StatusCode::FORBIDDEN, "邀请码无效、已用过或已过期，请向超级管理员索取新码。",
             ),
             StoreError::RiotIdTaken => {
-                Self::new(StatusCode::CONFLICT, "该 Riot ID 已被其他网站账号绑定。")
+                Self { status: StatusCode::CONFLICT, message: "房间里已有队友使用这个游戏账号，请到个人中心选择其他账号。", code: Some("ROOM_GAME_ACCOUNT_CONFLICT") }
             }
+            StoreError::RoomInviteForbidden => Self::new(StatusCode::FORBIDDEN, "先加为好友，再邀请一起开黑。"),
+            StoreError::RoomInviteExpired => Self::new(StatusCode::CONFLICT, "邀请已失效，请让好友重新邀请。"),
+            StoreError::RoomInviteAlreadyJoined => Self::new(StatusCode::CONFLICT, "这位好友已经在房间里了。"),
+            StoreError::InvalidFriendSettings => Self::new(StatusCode::BAD_REQUEST, "请检查状态、备注或分组名称，分组最多 20 个且名称不能重复。"),
             StoreError::FriendNotFound => Self::new(StatusCode::NOT_FOUND, "没有找到这个用户。"),
             StoreError::FriendSelf => Self::new(StatusCode::BAD_REQUEST, "不能添加自己为好友。"),
             StoreError::FriendRelationshipExists => Self::new(
@@ -140,7 +146,7 @@ impl From<StoreError> for ApiError {
             ),
             StoreError::IdentityChanged => Self::new(
                 StatusCode::CONFLICT,
-                "当前游戏账号或校验请求已变更，请核对 Riot ID 后重试。",
+                "当前登录的游戏账号与个人中心选择的账号不同，请添加并选择正在使用的账号。",
             ),
             StoreError::InvalidMatch => Self::new(
                 StatusCode::UNPROCESSABLE_ENTITY,
@@ -247,16 +253,21 @@ pub(crate) fn configured_router(
         .route("/profile/details", post(save_profile).layer(DefaultBodyLimit::max(325 * 1024)))
         .route("/profile/avatar/{id}/{version}", get(profile_avatar))
         .route("/friends", get(friends))
+        .route("/presence", post(presence))
         .route("/friends/search", get(search_friends))
         .route("/friends/request", post(request_friend))
         .route("/friends/respond", post(respond_friend))
         .route("/friends/remove", post(remove_friend))
+        .route("/friends/status", post(save_friend_status))
+        .route("/friends/groups", post(save_friend_group))
+        .route("/friends/preferences", post(save_friend_preference))
         .route("/admin/analytics", get(admin_analytics))
         .route("/admin/analytics/options", get(analytics_options))
         .route("/admin", get(admin_overview))
         .route("/admin/users", get(admin_users))
         .route("/admin/registration-invites", post(create_registration_invite))
         .route("/admin/users/{id}/permission", post(admin_permission))
+        .route("/admin/users/{id}/healing-card", post(admin_healing_card))
         .route(
             "/admin/users/{id}",
             get(admin_account_detail).post(admin_account),
@@ -270,6 +281,7 @@ pub(crate) fn configured_router(
         .route("/auth/login", post(login))
         .route("/auth/logout", post(logout))
         .route("/profile/riot-id", post(bind_riot))
+        .route("/profile/game-account", post(select_game_account))
         .route("/collector/pair-code", post(create_pairing))
         .route("/collector/auto-pair-code", post(create_auto_pairing))
         .route("/collector/revoke", post(revoke_collector))
@@ -286,6 +298,8 @@ pub(crate) fn configured_router(
         .route("/rooms", post(create_room))
         .route("/rooms/join", post(join_room))
         .route("/rooms/seat", post(take_room_seat))
+        .route("/rooms/invite", post(invite_to_room))
+        .route("/rooms/invitations/respond", post(respond_room_invitation))
         .route("/rooms/leave", post(leave_room))
         .route("/rooms/kick", post(kick_member))
         .route("/rooms/matches", get(room_games))
@@ -380,6 +394,10 @@ fn session_cookie(app: &App, name: &str, value: &str, max_age: i64) -> String {
 }
 
 async fn snapshot(app: &App, user: Option<User>) -> ApiResult<Json<Snapshot>> {
+    let mut public_user = user.as_ref().map(User::public);
+    if let Some(user) = &mut public_user {
+        user.game_accounts = app.store.game_accounts(user.id).await?;
+    }
     let (room, collector_status) = match &user {
         Some(user) => (
             app.store.room_for(user.id).await?,
@@ -387,8 +405,13 @@ async fn snapshot(app: &App, user: Option<User>) -> ApiResult<Json<Snapshot>> {
         ),
         _ => (None, None),
     };
+    let room_invitations = match &user {
+        Some(user) => app.store.room_invitations(user.id).await?,
+        None => vec![],
+    };
     Ok(Json(Snapshot {
-        user: user.as_ref().map(User::public),
+        room_invitations,
+        user: public_user,
         room,
         collector_status,
         simulation_enabled: app.simulation_enabled,
@@ -637,6 +660,7 @@ async fn save_profile(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 enum LowestDamageEffect {
+    Simple,
     Chains,
 }
 
@@ -653,6 +677,7 @@ async fn save_appearance(
 ) -> ApiResult<Json<Snapshot>> {
     let user = require_user(&app, &headers).await?;
     let effect = match json_body(body)?.lowest_damage_effect {
+        LowestDamageEffect::Simple => "simple",
         LowestDamageEffect::Chains => "chains",
     };
     let user = sqlx::query_as("UPDATE users SET lowest_damage_effect=? WHERE id=? AND disabled=0 RETURNING *")
@@ -768,6 +793,19 @@ async fn bind_riot(
 
     let user = app.store.request_identity(&token_hash, name, tag).await?;
     snapshot(&app, Some(user)).await
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all="camelCase", deny_unknown_fields)]
+struct SelectGameAccount { account_id: i64 }
+
+async fn select_game_account(
+    State(app): State<App>, headers: HeaderMap,
+    body: Result<Json<SelectGameAccount>, JsonRejection>,
+) -> ApiResult<Json<Snapshot>> {
+    let user = require_user(&app, &headers).await?;
+    app.store.select_game_account(user.id, json_body(body)?.account_id).await?;
+    state(State(app), headers).await
 }
 
 async fn create_room(
@@ -1012,6 +1050,7 @@ fn collector_hash(headers: &HeaderMap) -> ApiResult<String> {
 struct Heartbeat {
     status: LcuStatus,
     gameflow: Option<Gameflow>,
+    identity: Option<Identity>,
 }
 
 async fn collector_heartbeat(
@@ -1021,6 +1060,9 @@ async fn collector_heartbeat(
 ) -> ApiResult<StatusCode> {
     let hash = collector_hash(&headers)?;
     let body = json_body(body)?;
+    if body.identity.as_ref().is_some_and(|identity| !identity.valid()) {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "客户端游戏账号信息不完整。"));
+    }
     if body
         .gameflow
         .as_ref()
@@ -1032,7 +1074,7 @@ async fn collector_heartbeat(
         ));
     }
     app.store
-        .collector_heartbeat(&hash, body.status, body.gameflow)
+        .collector_heartbeat_with_identity(&hash, body.status, body.gameflow, body.identity)
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -1407,6 +1449,20 @@ async fn admin_users(
             .map_err(StoreError::from)?,
     ))
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HealingCardSetting { enabled: bool }
+
+async fn admin_healing_card(State(app): State<App>, headers: HeaderMap, Path(id): Path<i64>,
+    body: Result<Json<HealingCardSetting>, JsonRejection>) -> ApiResult<Json<serde_json::Value>> {
+    let actor = require_admin(&app, &headers).await?;
+    let enabled = json_body(body)?.enabled;
+    if !app.store.set_healing_card(actor.id, id, enabled).await.map_err(StoreError::from)? {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "这个设置仅适用于 kkk 账号。"));
+    }
+    Ok(Json(serde_json::json!({"enabled":enabled})))
+}
+
 async fn admin_account_detail(
     State(app): State<App>,
     headers: HeaderMap,
@@ -1588,4 +1644,59 @@ async fn review_room_game(
     }
     app.store.review_match(user.id, &platform, &game_id, json_body(body)?).await?;
     Ok(Json(serde_json::json!({"saved": true})))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RoomInviteResponse {
+    invitation_id: i64,
+    accept: bool,
+}
+
+async fn invite_to_room(State(app): State<App>, headers: HeaderMap, body: Result<Json<FriendTarget>, JsonRejection>) -> ApiResult<Json<serde_json::Value>> {
+    let user = require_user(&app, &headers).await?;
+    app.store.invite_to_room(user.id, friend_id(&json_body(body)?.friend_id)?).await?;
+    Ok(Json(serde_json::json!({"sent": true})))
+}
+
+async fn respond_room_invitation(State(app): State<App>, headers: HeaderMap, body: Result<Json<RoomInviteResponse>, JsonRejection>) -> ApiResult<Json<Snapshot>> {
+    let user = require_user(&app, &headers).await?;
+    let response = json_body(body)?;
+    app.store.respond_room_invitation(user.id, response.invitation_id, response.accept).await?;
+    snapshot(&app, Some(user)).await
+}
+
+async fn presence(State(app): State<App>, headers: HeaderMap, body: Result<Json<serde::de::IgnoredAny>, JsonRejection>) -> ApiResult<Json<serde_json::Value>> {
+    json_body(body)?;
+    require_user(&app, &headers).await?;
+    let hash = session_hash(&headers).ok_or_else(ApiError::unauthorized)?;
+    app.store.touch_presence(&hash).await?;
+    Ok(Json(serde_json::json!({"online": true})))
+}
+
+#[derive(Deserialize)]
+struct FriendStatusRequest { status: String, message: String }
+#[derive(Deserialize)]
+struct FriendGroupRequest { id: Option<i64>, name: Option<String> }
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FriendPreferenceRequest { friend_id: String, note: String, group_id: Option<i64> }
+
+async fn save_friend_status(State(app): State<App>, headers: HeaderMap, body: Result<Json<FriendStatusRequest>, JsonRejection>) -> ApiResult<Json<FriendOverview>> {
+    let user = require_user(&app, &headers).await?;
+    let body = json_body(body)?;
+    app.store.set_friend_status(user.id, &body.status, &body.message).await?;
+    Ok(Json(app.store.friend_overview(user.id).await?))
+}
+async fn save_friend_group(State(app): State<App>, headers: HeaderMap, body: Result<Json<FriendGroupRequest>, JsonRejection>) -> ApiResult<Json<FriendOverview>> {
+    let user = require_user(&app, &headers).await?;
+    let body = json_body(body)?;
+    app.store.save_friend_group(user.id, body.id, body.name.as_deref()).await?;
+    Ok(Json(app.store.friend_overview(user.id).await?))
+}
+async fn save_friend_preference(State(app): State<App>, headers: HeaderMap, body: Result<Json<FriendPreferenceRequest>, JsonRejection>) -> ApiResult<Json<FriendOverview>> {
+    let user = require_user(&app, &headers).await?;
+    let body = json_body(body)?;
+    app.store.save_friend_preference(user.id, friend_id(&body.friend_id)?, &body.note, body.group_id).await?;
+    Ok(Json(app.store.friend_overview(user.id).await?))
 }

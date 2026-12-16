@@ -68,6 +68,7 @@ export function calculationFacts(result, game) {
       case 'roomAverageFlexible': return [['触发条件', '至少 3 名房间成员同队参赛'], ['换算方式', '其余同队房间成员的原始伤害平均值，向下取整后替代原伤']]
       case 'slowCook': return [['打满分钟数', fmt(minutes)], ['加成比例', percent(minutes * .008)]]
       case 'quickDraw': return [['打满分钟数', fmt(minutes)], ['伤害变化', percent((250 - minutes * 8) / 1000)]]
+      case 'enchanterHealBonus': return [['总治疗量', fmt(stat(player, 'totalHeal'))], ['治疗转化比例', '100%']]
       case 'enchanterHealDamage': return [['总治疗量', fmt(stat(player, 'totalHeal'))], ['等额替代原伤', fmt(result.healingReplacement)]]
       case 'scars':
       case 'scars60': {

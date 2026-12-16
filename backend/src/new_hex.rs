@@ -56,6 +56,10 @@ pub(crate) fn description(rule: &Rule) -> Option<(&'static str, &'static str)> {
                 "仅限软辅。用本局总治疗量等额替代原始伤害。",
                 "适用英雄和暖流回响相同。总治疗包含自疗和对队友治疗，缺数据时沿用原始伤害。好友互动和城邦照常结算。",
             ),
+            "enchanterHealBonus" => (
+                "仅限软辅。本局总治疗量等额加到原始伤害上。",
+                "适用英雄和暖流回响相同。总治疗包含自疗和对队友治疗。结算伤害＝原始伤害＋总治疗量，缺少治疗数据时不加分。好友互动和城邦照常结算。",
+            ),
             "scars60" => (
                 "用本局总承伤的60%替代你的原始伤害。",
                 "结果向下取整。缺少承伤数据时沿用原始伤害，好友互动仍可影响结算。",
@@ -235,6 +239,10 @@ pub(crate) fn personal(
         "enchanterHealDamage" => match rule.healing_replacement(own.player) {
             Some(healing) => (healing, format!("总治疗量 {healing} 等额替代原始伤害 {raw}。")),
             None => (raw, "本局未读到总治疗量，继续使用原始伤害。".into()),
+        },
+        "enchanterHealBonus" => match own.player.stats.get("totalHeal").copied().filter(|amount| *amount >= 0) {
+            Some(healing) => (raw.saturating_add(healing), format!("原始伤害 {raw} ＋ 总治疗量 {healing}。")),
+            None => (raw, "本局未读到总治疗量，治疗加成暂不计入。".into()),
         },
         "scars" | "scars60" => {
             let mut rate = if variant == "scars60" { 60 } else { 80 };

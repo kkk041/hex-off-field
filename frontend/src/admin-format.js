@@ -43,7 +43,7 @@ export function adminStatGroups(stats = {}) {
 }
 
 export function auditLabel(action) {
-  return { 'card.publish': '发布海克斯版本', 'city.settings': '修改城邦设置', 'card.enable': '重新启用海克斯', 'card.batch_disable': '按选取率停用海克斯', 'account.status': '修改账号状态', 'account.permission': '修改后台权限', 'account.bootstrap_super': '初始化超级管理员' }[action] ?? '管理操作'
+  return { 'card.publish': '发布海克斯版本', 'city.settings': '修改城邦设置', 'card.enable': '重新启用海克斯', 'card.batch_disable': '按选取率停用海克斯', 'account.healing_card': '调整奶王必出', 'account.status': '修改账号状态', 'account.permission': '修改后台权限', 'account.bootstrap_super': '初始化超级管理员' }[action] ?? '管理操作'
 }
 
 export function auditFacts(audit) {
@@ -61,6 +61,7 @@ export function auditFacts(audit) {
     const fields = [['海克斯名称', 'name'], ['分类', 'category'], ['效果', 'effect'], ['限制与说明', 'detail']]
     return [...fields.map(([label, key]) => [label, d.before?.[key] ?? '新增海克斯', d.after?.[key] ?? '未记录']), ['抽牌池状态', '—', d.enabled ? '已启用' : '已停用']]
   }
+  if (audit.action === 'account.healing_card') return [['奶王必出', d.before ? '已开启' : '已关闭', d.enabled ? '已开启' : '已关闭']]
   if (audit.action === 'account.permission') return [['后台访问权限', d.before ? '允许访问' : '无权限', d.isAdmin ? '允许访问' : '无权限']]
   if (audit.action === 'account.status') return [['账号状态', '—', d.disabled ? '已停用，退出登录并解除采集器配对' : '正常，可以登录']]
   if (audit.action === 'account.bootstrap_super') return [['设置结果', '—', '设为唯一超级管理员，可分配后台权限']]

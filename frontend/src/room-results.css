@@ -1,0 +1,32 @@
+/* Fit the five-player summary below the existing room header on desktop-sized screens. */
+@media (min-width: 1101px) {
+  :root[data-site-theme] .desktop-app {
+    .frame.room-studio { padding-bottom: 16px; }
+    .room-session-layout .room-latest-result { padding-top: 8px; }
+    .room-latest-result .room-detail-heading { margin-bottom: 6px; }
+    .room-latest-result .match-view-toolbar { margin-bottom: 6px; }
+    .room-latest-result .history-city-result { margin: 6px 0; padding: 3px 12px; }
+    .room-latest-result .history-city-heading { min-height: 32px; padding: 0; }
+    .room-latest-result .history-city-heading .settlement-detail-button { min-height: 32px; padding-block: 4px; }
+    .room-latest-result .settlement-ranking { gap: 6px; margin-top: 6px; }
+    .room-latest-result .settlement-seal-group { padding: 6px; }
+    .room-latest-result .settlement-seal-heading { margin-bottom: 6px; }
+    .room-latest-result .settlement-seal-strip { padding: 3px 12px; font-size: 12px; }
+    .room-latest-result .settlement-seal-members { gap: 6px; }
+    .room-latest-result .settlement-entry { padding: 6px 12px; }
+    .room-latest-result .settlement-entry-summary {
+      grid-template-columns: minmax(260px, 1fr) minmax(320px, 1.35fr) 54px;
+      gap: 12px;
+    }
+    .room-latest-result .settlement-entry-heading { gap: 8px; }
+    .room-latest-result .history-icon-champion { width: 36px; height: 36px; }
+    .room-latest-result .settlement-person { gap: 2px; }
+    .room-latest-result .settlement-person > strong { font-size: 13px; line-height: 18px; }
+    .room-latest-result .hex-card-badge,
+    .room-latest-result .hex-city-role { min-height: 26px; height: 26px; font-size: 11px; }
+    .room-latest-result .hex-card-badge .hex-badge-emblem { width: 22px; height: 22px; }
+    .room-latest-result .settlement-equation { --settlement-value-size: 20px; row-gap: 3px; padding: 2px 8px; }
+    .room-latest-result .settlement-equation strong { font-size: var(--settlement-value-size); }
+    .room-latest-result .settlement-detail-button { min-height: 32px; }
+  }
+}
