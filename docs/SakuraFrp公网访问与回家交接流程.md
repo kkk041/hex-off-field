@@ -113,7 +113,7 @@ $env:ROOM_WEB_DB = (Resolve-Path backend/data/rooms.sqlite).Path
 $env:ROOM_WEB_HOST = '127.0.0.1'
 $env:ROOM_WEB_PORT = '8787'
 $env:ROOM_WEB_PUBLIC_ORIGIN = 'https://www.h547670b3.nyat.app:19747'
-$env:ROOM_WEB_SECURE_COOKIE = '1'
+$env:ROOM_WEB_SECURE_COOKIE = '0'
 $env:ROOM_WEB_TRUST_PROXY = '0'
 Set-Location backend
 cargo run --locked
@@ -121,11 +121,11 @@ cargo run --locked
 
 等待后端开始监听 `127.0.0.1:8787`。第一次编译时间可能较长。请求到达这里后，Rust 处理登录、房间权限和结算，再读写明确指定的 SQLite。
 
-**按用户最新要求，本流程启用邀请码注册。** `ROOM_WEB_SECURE_COOKIE=1` 在现有后端中会同时启用安全 Cookie、注册邀请码校验并关闭模拟入口。配置中指定了本次公网 Origin，浏览器登录和写入操作请统一通过公网地址。
+**按用户最新决定，暂缓启用邀请码，当前开放直接注册。** 本流程使用 `ROOM_WEB_SECURE_COOKIE=0`，与当前测试环境一致，模拟入口开启。配置中指定了本次公网 Origin，浏览器登录和写入操作请统一通过公网地址。
 
-已有最新后端编译产物时，也可从根目录执行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\启动公网后端.ps1`。该脚本检查原数据库，核对并关闭本项目占用 8787 的旧后端，然后使用邀请码模式启动。保持该窗口运行。地址变化时追加 `-PublicOrigin '新的完整HTTPS地址'`，前端和采集器仍需同步更新。
+已有最新后端编译产物时，也可从根目录执行 `powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\启动公网后端.ps1`。该脚本检查原数据库，核对并关闭本项目占用 8787 的旧后端，然后使用直接注册的测试模式启动。保持该窗口运行。地址变化时追加 `-PublicOrigin '新的完整HTTPS地址'`，前端和采集器仍需同步更新。
 
-办公电脑本次自动重启被工具审批拒绝，因此编写本文时仍运行旧的无邀请码模式。需由用户执行上述脚本后，以 `/api/state` 返回 `registrationRequiresInvite: true`、`simulationEnabled: false` 为生效依据。
+办公电脑已确认 `/api/state` 返回 `registrationRequiresInvite: false`、`simulationEnabled: true`，符合当前决定，无需为此次暂缓操作重启后端。
 
 ## 6. 启动前端
 
@@ -195,10 +195,10 @@ curl.exe -fSs --max-time 20 -o NUL -w '公网首页 HTTP %{http_code}\n' https:/
 curl.exe -fSs --max-time 20 https://www.h547670b3.nyat.app:19747/api/state
 ```
 
-首页应返回 200，API 应返回 JSON，且 `registrationRequiresInvite` 为 `true`、`simulationEnabled` 为 `false`。接着在浏览器完成以下检查。
+首页应返回 200，API 应返回 JSON，且 `registrationRequiresInvite` 为 `false`、`simulationEnabled` 为 `true`。接着在浏览器完成以下检查。
 
 - 用原来的管理员账号登录，并打开后台管理，确认连接的是预期数据库。
-- 注册页应出现邀请码输入框，不填或填无效码不能注册。后台普通生成的邀请码默认只有 5 分钟有效期，本次额外生成的三个长期码另见文末说明。
+- 注册页可直接注册账号，当前不要求填写邀请码。
 - 查看原有账号和战绩是否符合家里的数据。
 - 建房，让一名朋友凭房间码加入，确认双方能看到成员变化。
 - 在个人中心实际下载采集器，在玩 LOL 的电脑上运行。
@@ -245,4 +245,4 @@ curl.exe -fSs --max-time 20 https://www.h547670b3.nyat.app:19747/api/state
 
 按用户要求，另在办公电脑原数据库生成了三个六位一次性邀请码，有效期设至 9999-12-31。已验证单个码首次核销成功、第二次不能核销，测试事务已回滚，三个码仍未使用。明文通过聊天交付，未写入 Git 文档。
 
-用户随后要求强制邀请码注册，本文启动步骤已改为启用该限制。办公电脑自动重启被工具审批拒绝，当前仍需用户执行启动脚本才能启用校验。邀请码属于数据库数据，拉取代码不会带回家。若家里继续使用自己的原数据库，这三个码也不会自动存在于家里，不要误以为已迁移。需要在目标数据库另行生成，或经确认迁移对应邀请码记录。
+用户最终决定暂缓启用邀请码，本文及启动脚本已同步为直接注册模式。上述三个码保留在办公电脑数据库中，暂不参与注册校验。邀请码属于数据库数据，拉取代码不会带回家。后续决定启用时，再处理目标数据库中的邀请码。

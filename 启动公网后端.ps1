@@ -35,10 +35,10 @@ $env:ROOM_WEB_DB = $databasePath
 $env:ROOM_WEB_HOST = '127.0.0.1'
 $env:ROOM_WEB_PORT = '8787'
 $env:ROOM_WEB_PUBLIC_ORIGIN = $PublicOrigin.TrimEnd('/')
-$env:ROOM_WEB_SECURE_COOKIE = '1'
+$env:ROOM_WEB_SECURE_COOKIE = '0'
 $env:ROOM_WEB_TRUST_PROXY = '0'
 
-Write-Host '正在启动公网后端，注册必须填写邀请码。请保持此窗口打开。'
+Write-Host '正在启动公网测试后端，当前开放直接注册。请保持此窗口打开。'
 Write-Host "数据库 $databasePath"
 Push-Location $backendDirectory
 try {
