@@ -619,8 +619,8 @@ async fn draft_members(
     let party = party.map(|party| serde_json::to_string(party).expect("serializable roster"));
     sqlx::query_scalar(
         "SELECT u.id FROM members m JOIN users u ON u.id=m.user_id
-         WHERE m.room_id=? AND u.disabled=0
-         AND (? IS NULL OR (u.account_status IS NULL AND u.puuid IN (SELECT value FROM json_each(?)))) ORDER BY u.id",
+         WHERE m.room_id=? AND u.disabled=0 AND u.account_status IS NULL AND u.binding_error IS NULL
+         AND (? IS NULL OR u.puuid IN (SELECT value FROM json_each(?))) ORDER BY u.id",
     )
         .bind(room_id)
         .bind(&party)
@@ -1105,7 +1105,12 @@ impl Store {
             }
             party
         };
-        let members = draft_members(&mut tx, room.id, party).await?;
+        let mut members = draft_members(&mut tx, room.id, party).await?;
+        if !request.simulation && party.is_none() {
+            let verified: Vec<i64> = sqlx::query_scalar("SELECT id FROM users WHERE puuid IS NOT NULL AND account_status IS NULL AND binding_error IS NULL")
+                .fetch_all(&mut *tx).await?;
+            members.retain(|id| verified.contains(id));
+        }
         if !members.contains(&user_id) {
             return Err(DraftError::PartyUnavailable.into());
         }

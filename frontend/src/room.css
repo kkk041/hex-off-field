@@ -326,3 +326,15 @@
 }
 
 .room-member-prediction { color: #d7bae9; font-size: 12px; font-variant-numeric: tabular-nums; }
+.room-account-notice {
+  padding: 14px 18px;
+  border: 1px solid var(--ui-border);
+  border-radius: 16px;
+  background: var(--ui-panel, var(--ui-input));
+}
+.room-account-notice-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.room-account-notice ul { display: grid; gap: 8px; padding: 0; margin: 8px 0 0; list-style: none; }
+.room-account-notice li { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 13px; line-height: 1.6; }
+.room-account-notice li > strong { color: var(--accent); }
+.room-account-notice li > span { overflow-wrap: anywhere; }
+.room-account-notice li[data-pending] > span { color: var(--muted); }

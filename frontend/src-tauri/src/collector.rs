@@ -38,6 +38,7 @@ impl Worker {
         let mut child = command
             .args(["desktop", "--server", origin])
             .env("PYTHONIOENCODING", "utf-8")
+            .env("HEXOFFFIELD_DESKTOP_VERSION", env!("CARGO_PKG_VERSION"))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -76,8 +77,13 @@ impl Drop for Worker {
 pub fn collector_status(
     collector: tauri::State<'_, Collector>,
     api: tauri::State<'_, Api>,
+    updates: tauri::State<'_, crate::updates::Updates>,
     user_id: i64,
 ) -> String {
+    if updates.required.load(std::sync::atomic::Ordering::Acquire) {
+        collector.stop();
+        return "updateRequired".into();
+    }
     let mut worker = collector.0.lock().unwrap();
     let needs_start = match worker.as_mut() {
         Some(current) => {

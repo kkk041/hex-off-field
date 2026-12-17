@@ -41,6 +41,9 @@ TOKEN_ARGUMENT = re.compile(r'''--remoting-auth-token(?:=|\s+)["']?([A-Za-z0-9_.
 
 def fetch(opener, url, authorization=None, body=None):
     headers = {"Accept": "application/json"}
+    if opener is WEB_OPENER and os.environ.get("HEXOFFFIELD_DESKTOP_VERSION"):
+        headers["X-HexOffField-Client"] = "desktop"
+        headers["X-HexOffField-Version"] = os.environ["HEXOFFFIELD_DESKTOP_VERSION"]
     if authorization:
         headers["Authorization"] = authorization
     data = None
@@ -298,15 +301,16 @@ def pair(args):
             time.sleep(5)
     url = website_url(args.server or "http://127.0.0.1:5173")
     code = getpass.getpass("输入网页生成的采集器配对码：").strip().lower()
-    result = web_request(url, "/collector/pair", body={"code": code, "identity": identity})
+    result = web_request(url, "/collector/pair", body={"code": code, "identity": identity, "coordinated": True})
     config = {"server": url, "token": result["token"], "puuid": identity["puuid"]}
     save_config(config)
     print("已完成房主身份校验和采集器配对。", flush=True)
     return config
 
 
-def resolve_pending(credentials, config):
-    queue = web_request(config["server"], "/collector/pending", config["token"])
+def resolve_pending(credentials, config, queue=None):
+    if queue is None:
+        queue = web_request(config["server"], "/collector/pending", config["token"])
     retry_message = None
     for member in queue["members"]:
         try:
@@ -325,10 +329,12 @@ def resolve_pending(credentials, config):
     return queue, retry_message
 
 
-def bind_once(credentials, config, results, session=None, read=None):
+def bind_once(credentials, config, results, session=None, read=None, queue=None, allow_upload=True, resolve=True):
     if read is None:
         read = lambda path: lcu_request(credentials, path)
-    queue, retry_message = resolve_pending(credentials, config)
+    retry_message = None
+    if resolve:
+        queue, retry_message = resolve_pending(credentials, config, queue)
     if not queue["roomCode"]:
         return retry_message or "已连接当前游戏账号。"
     # Resolve identities before posting a result: a newly joined teammate must
@@ -339,6 +345,7 @@ def bind_once(credentials, config, results, session=None, read=None):
             lambda report: web_request(config["server"], "/match/report", config["token"], report),
             queue["roomCode"], config["puuid"], CollectorError,
             session=session,
+            allow_upload=allow_upload, retry_interval=15 if "role" in queue else 0,
         )
     except CollectorError as error:
         if error.status == 401:
@@ -418,7 +425,7 @@ class AccountChanged(CollectorError):
     """The local game identity changed; discard the previous pairing and caches."""
 
 
-def monitor_once(args, config, credentials, results, history_results=None, party_roster=None):
+def monitor_once(args, config, credentials, results, history_results=None, party_roster=None, coordination=None):
     credentials, identity = probe_lcu(args, credentials)
     if identity is None:
         state, message = "waitingForLol", "采集器在运行，正在等待英雄联盟客户端登录。"
@@ -458,15 +465,27 @@ def monitor_once(args, config, credentials, results, history_results=None, party
     heartbeat = {"status": state, "gameflow": gameflow}
     if identity is not None:
         heartbeat["identity"] = identity
+    queue = None
+    sync_error = None
     try:
-        web_request(config["server"], "/collector/heartbeat", config["token"], heartbeat)
+        if coordination is None:
+            web_request(config["server"], "/collector/heartbeat", config["token"], heartbeat)
+        else:
+            queue = coordination.sync(heartbeat, lambda payload: web_request(
+                config["server"], "/collector/sync", config["token"], payload))
     except CollectorError as error:
-        if error.status == 409:
+        if error.status == 409 and (coordination is None or coordination.did_sync):
             # Keep the website pairing. The user can add/select this account while
             # the worker continues to check the actual logged-in client.
-            resolve_pending(credentials, config)
-        raise
-    if identity is not None and identity["puuid"] != config["puuid"]:
+            try:
+                resolve_pending(credentials, config)
+            except CollectorError:
+                pass
+        if coordination is None or error.status in (401, 409):
+            raise
+        sync_error = error
+        queue = coordination.queue
+    if sync_error is None and identity is not None and identity["puuid"] != config["puuid"]:
         config["puuid"] = identity["puuid"]
         results.__init__()
         if history_results is not None:
@@ -474,7 +493,31 @@ def monitor_once(args, config, credentials, results, history_results=None, party
         if party_roster is not None:
             party_roster.__init__()
 
-    if state == "ready":
+    if coordination is not None:
+        # Never associate a changed, unconfirmed local account with the old account.
+        can_observe = identity is None or identity["puuid"] == config["puuid"]
+        if can_observe:
+            queue = queue or {"roomCode": results.room_code or "", "members": []}
+            healthy = sync_error is None
+            if state == "ready" and healthy and coordination.did_sync:
+                try:
+                    queue, retry_message = resolve_pending(credentials, config, queue)
+                    message = retry_message or message
+                except CollectorError as error:
+                    if error.status == 401:
+                        raise
+                    message = str(error)
+            if queue["roomCode"]:
+                message = bind_once(credentials, config, results, session or {}, read,
+                                    queue, healthy and queue.get("uploadRoom", queue.get("role") == "primary"), False)
+            if history_results is not None:
+                history_results.poll(read,
+                    lambda record: web_request(config["server"], "/collector/history", config["token"], record),
+                    session or {}, config["puuid"], CollectorError,
+                    allow_upload=healthy and queue.get("syncHistory", False), retry_interval=15)
+        if sync_error is not None:
+            raise sync_error
+    elif state == "ready":
         try:
             message = bind_once(credentials, config, results, session, read)
         except CollectorError as error:
@@ -556,18 +599,20 @@ def manual_console_code(args):
 
 
 def run_monitor(args, pairing, url, config):
+    from coordination import Coordination
     previous_message = None
     credentials = None
     room_results = RoomResults()
     history_results = HistoryResults()
     party_roster = PartyRoster()
+    coordination = Coordination()
     while True:
         gameflow = None
         if config:
             pairing.publish("linked")
             try:
                 previous_puuid = config.get("puuid")
-                credentials, message, gameflow = monitor_once(args, config, credentials, room_results, history_results, party_roster)
+                credentials, message, gameflow = monitor_once(args, config, credentials, room_results, history_results, party_roster, coordination)
                 if previous_puuid != config.get("puuid") and not isinstance(pairing, DesktopPairing):
                     save_config(config)
                 if gameflow and gameflow["phase"] == "ChampSelect" and "partyPuuids" not in gameflow:
@@ -580,6 +625,7 @@ def run_monitor(args, pairing, url, config):
                     room_results = RoomResults()
                     history_results = HistoryResults()
                     party_roster = PartyRoster()
+                    coordination = Coordination()
                     pairing.publish("checking")
                 message = str(error)
         else:
@@ -592,7 +638,7 @@ def run_monitor(args, pairing, url, config):
                 message = "采集器正在等待英雄联盟客户端登录。"
             elif code:
                 try:
-                    result = web_request(url, "/collector/pair", body={"code": code, "identity": identity})
+                    result = web_request(url, "/collector/pair", body={"code": code, "identity": identity, "coordinated": True})
                     config = {"server": url, "token": result["token"], "puuid": identity["puuid"]}
                     if not isinstance(pairing, DesktopPairing):
                         save_config(config)

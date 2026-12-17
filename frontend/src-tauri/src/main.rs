@@ -2,6 +2,7 @@
 
 mod api;
 mod collector;
+mod updates;
 
 use tauri::Manager;
 
@@ -9,11 +10,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     tauri::Builder::default()
         .manage(api::Api::new()?)
         .manage(collector::Collector::default())
+        .manage(updates::Updates::default())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             api::api_request,
             collector::collector_status,
             collector::collector_pair,
-            collector::collector_stop
+            collector::collector_stop,
+            updates::desktop_check_update,
+            updates::desktop_install_update,
+            updates::desktop_exit
         ])
         .build(tauri::generate_context!())?
         .run(|app, event| {

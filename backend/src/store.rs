@@ -41,6 +41,7 @@ pub enum StoreError {
     InvalidKickTarget,
     CollectorUnauthorized,
     CollectorForbidden,
+    CollectorStandby,
     IdentityChanged,
     InvalidMatch,
     SimulationForbidden,
@@ -180,6 +181,11 @@ struct Member {
     #[serde(skip)]
     puuid: Option<String>,
     account_status: Option<String>,
+    riot_id: Option<String>,
+    #[serde(skip)]
+    binding_error: Option<String>,
+    #[sqlx(skip)]
+    identity_issue: Option<String>,
     #[sqlx(skip)]
     in_lol_party: Option<bool>,
     #[sqlx(skip)]
@@ -581,9 +587,40 @@ impl Store {
         name: &str,
         tag: &str,
     ) -> Result<User, StoreError> {
-        sqlx::query_as("UPDATE users SET pending_name = ?, pending_tag = ?, pending_request = lower(hex(randomblob(16))), binding_error = NULL WHERE id = (SELECT user_id FROM sessions WHERE token_hash = ? AND expires_at > ?) RETURNING *")
-            .bind(name).bind(tag).bind(token_hash).bind(now()).fetch_optional(&self.0).await?
-            .ok_or(StoreError::SessionExpired)
+        let mut tx = self.room_write().await?;
+        let user_id: i64 = sqlx::query_scalar("SELECT user_id FROM sessions WHERE token_hash=? AND expires_at>?")
+            .bind(token_hash).bind(now()).fetch_optional(&mut *tx).await?.ok_or(StoreError::SessionExpired)?;
+        let existing: Option<i64> = sqlx::query_scalar("SELECT id FROM user_game_accounts WHERE user_id=? AND lower(riot_id)=lower(?) AND lower(tag_line)=lower(?) ORDER BY id LIMIT 1")
+            .bind(user_id).bind(name).bind(tag).fetch_optional(&mut *tx).await?;
+        let id = match existing {
+            Some(id) => {
+                sqlx::query("UPDATE user_game_accounts SET lookup_error=NULL,request_id=CASE WHEN puuid IS NULL THEN lower(hex(randomblob(16))) ELSE NULL END WHERE id=?")
+                    .bind(id).execute(&mut *tx).await?;
+                id
+            }
+            None => sqlx::query_scalar("INSERT INTO user_game_accounts(user_id,riot_id,tag_line,request_id) VALUES(?,?,?,lower(hex(randomblob(16)))) RETURNING id")
+                .bind(user_id).bind(name).bind(tag).fetch_one(&mut *tx).await?,
+        };
+        let needs_selection: bool = sqlx::query_scalar("SELECT riot_id IS NULL AND puuid IS NULL FROM users WHERE id=?")
+            .bind(user_id).fetch_one(&mut *tx).await?;
+        if needs_selection {
+            let puuid: Option<String> = sqlx::query_scalar("SELECT puuid FROM user_game_accounts WHERE id=?")
+                .bind(id).fetch_one(&mut *tx).await?;
+            match crate::game_accounts::select_saved(&mut tx, user_id, id, puuid.as_deref(), name, tag).await {
+                Err(StoreError::RiotIdTaken) => {
+                    sqlx::query("UPDATE users SET account_status='roomConflict' WHERE id=?")
+                        .bind(user_id).execute(&mut *tx).await?;
+                }
+                other => other?,
+            }
+        } else {
+            sqlx::query("UPDATE users SET binding_error=NULL,pending_request=(SELECT request_id FROM user_game_accounts WHERE id=?)
+                WHERE id=? AND puuid IS NULL AND lower(riot_id)=lower(?) AND lower(tag_line)=lower(?)")
+                .bind(id).bind(user_id).bind(name).bind(tag).execute(&mut *tx).await?;
+        }
+        let user = sqlx::query_as("SELECT * FROM users WHERE id=?").bind(user_id).fetch_one(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(user)
     }
 
     pub async fn room_for(&self, user_id: i64) -> Result<Option<Room>, StoreError> {
@@ -592,7 +629,7 @@ impl Store {
             tx.commit().await?;
             return Ok(None);
         };
-        let mut members: Vec<Member> = sqlx::query_as("SELECT u.id, u.nickname, u.avatar_updated_at, m.joined_at, u.puuid IS NOT NULL AS identity_verified, u.puuid,u.account_status FROM members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ? ORDER BY m.id")
+        let mut members: Vec<Member> = sqlx::query_as("SELECT u.id, u.nickname, u.avatar_updated_at, m.joined_at, u.puuid IS NOT NULL AS identity_verified, u.puuid,u.account_status,u.riot_id||'#'||u.tag_line AS riot_id,u.binding_error FROM members m JOIN users u ON u.id = m.user_id WHERE m.room_id = ? ORDER BY m.id")
             .bind(room.id).fetch_all(&mut *tx).await?;
         let spectators: Vec<Spectator> = sqlx::query_as(
             "SELECT u.id, u.nickname, u.avatar_updated_at FROM room_spectators s
@@ -623,10 +660,26 @@ impl Store {
                 }
             }
         }
+        let duplicates: Vec<i64> = members.iter().filter(|member| members.iter().any(|other| {
+            member.id != other.id && (member.puuid.is_some() && member.puuid == other.puuid
+                || member.riot_id.as_ref().zip(other.riot_id.as_ref()).is_some_and(|(a, b)| a.to_lowercase() == b.to_lowercase()))
+        })).map(|member| member.id).collect();
+        for member in &mut members {
+            member.identity_issue = match member.account_status.as_deref() {
+                _ if duplicates.contains(&member.id) => Some("duplicate"),
+                Some("roomConflict") => Some("duplicate"),
+                Some("unknownCurrent" | "awaitingClient") => Some("clientMismatch"),
+                _ if member.riot_id.is_none() => Some("missing"),
+                _ if member.binding_error.as_deref() == Some("notFound") => Some("notFound"),
+                _ if !member.identity_verified => Some("unconfirmed"),
+                _ if member.in_lol_party == Some(false) => Some("notInParty"),
+                _ => None,
+            }.map(str::to_owned);
+        }
         if gameflow.as_ref().is_some_and(|flow| matches!(flow.phase, GamePhase::InProgress | GamePhase::InGame)) {
             for member in &mut members {
-                member.in_match = member.id == room.owner_id || (member.identity_verified
-                    && draft.as_ref().is_some_and(|draft| draft.has_active_player(member.id)));
+                member.in_match = member.identity_verified && member.account_status.is_none()
+                    && draft.as_ref().is_some_and(|draft| draft.has_active_player(member.id));
             }
         }
         tx.commit().await?;

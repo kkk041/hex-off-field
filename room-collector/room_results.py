@@ -43,15 +43,17 @@ class RoomResults:
         self.active = None
         self.pending = {}
         self.finished = set()
+        self.cached = {}
+        self.retry_at = {}
 
-    def poll(self, read, send, room_code, puuid, request_error, session=None):
+    def poll(self, read, send, room_code, puuid, request_error, session=None, allow_upload=True, retry_interval=0):
         if room_code != self.room_code:
             self.__init__()
             self.room_code = room_code
         if session is None:
             session = read("/lol-gameflow/v1/session")
         if not isinstance(session, dict):
-            return
+            session = {}
         phase = session.get("phase")
         game_data = session.get("gameData") or {}
         game_id = game_id_text(game_data.get("gameId"))
@@ -66,21 +68,29 @@ class RoomResults:
         for ended, expires in list(self.pending.items()):
             if time.monotonic() > expires:
                 del self.pending[ended]
+                self.cached.pop(ended, None)
+                self.retry_at.pop(ended, None)
                 continue
             try:
-                detail = read("/lol-match-history/v1/games/" + ended)
-                report = pack_room_game(detail, ended, room_code)
-                if report is None or not any(player["puuid"] == puuid for player in report["players"]):
+                report = self.cached.get(ended)
+                if report is None:
+                    detail = read("/lol-match-history/v1/games/" + ended)
+                    report = pack_room_game(detail, ended, room_code)
+                    if report is None or not any(player["puuid"] == puuid for player in report["players"]):
+                        continue
+                    evidence = []
+                    for path in ("/lol-match-history/v1/game-timelines/" + ended,
+                                 "/lol-end-of-game/v1/eog-stats-block"):
+                        try:
+                            evidence.append(read(path))
+                        except request_error:
+                            evidence.append(None)
+                    enrich_report(report, *evidence)
+                    self.cached[ended] = report
+                    self.pending[ended] = time.monotonic() + 86400
+                if not allow_upload or time.monotonic() < self.retry_at.get(ended, 0):
                     continue
-                evidence = []
-                for path in ("/lol-match-history/v1/game-timelines/" + ended,
-                             "/lol-end-of-game/v1/eog-stats-block"):
-                    try:
-                        evidence.append(read(path))
-                    except request_error:
-                        # Optional evidence must not prevent the damage result from arriving.
-                        evidence.append(None)
-                enrich_report(report, *evidence)
+                self.retry_at[ended] = time.monotonic() + retry_interval
                 send(report)
             except (ValueError, TypeError, KeyError, AttributeError):
                 continue
@@ -90,4 +100,6 @@ class RoomResults:
                 continue
             self.finished.add(ended)
             del self.pending[ended]
+            self.cached.pop(ended, None)
+            self.retry_at.pop(ended, None)
             print("本局战绩已分享到房间。", flush=True)

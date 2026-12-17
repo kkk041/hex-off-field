@@ -6,7 +6,7 @@ const localCollector = 'http://127.0.0.1:38717'
 
 export function useCollectorConnection(roomCode, serverStatus, history = false, userId) {
   const [localStatus, setLocalStatus] = useState(null)
-  const needsConnection = !desktop && !!roomCode && (serverStatus === 'unpaired' || serverStatus === 'offline' || serverStatus === 'accountMismatch')
+  const needsConnection = !desktop && !!roomCode
 
   useEffect(() => {
     if (!needsConnection) return
@@ -43,7 +43,7 @@ export function useCollectorConnection(roomCode, serverStatus, history = false, 
 
   if (!needsConnection) return serverStatus
   const observed = localStatus?.roomCode === roomCode && localStatus?.userId === userId ? localStatus.status : 'checking'
-  return observed || serverStatus
+  return observed === 'linked' ? serverStatus : observed || serverStatus
 }
 
 export function useDesktopCollector(user, serverStatus) {

@@ -9,18 +9,31 @@ pub struct GameAccount {
     id: i64,
     riot_id: String,
     active: bool,
+    lookup_error: Option<String>,
 }
 
 impl Store {
     pub async fn select_game_account(&self, user_id: i64, account_id: i64) -> Result<(), StoreError> {
         let mut tx = self.room_write().await?;
-        let account: Option<(String, String, String)> = sqlx::query_as("SELECT puuid,riot_id,tag_line FROM user_game_accounts WHERE id=? AND user_id=?")
+        let account: Option<(Option<String>, String, String)> = sqlx::query_as("SELECT puuid,riot_id,tag_line FROM user_game_accounts WHERE id=? AND user_id=?")
             .bind(account_id).bind(user_id).fetch_optional(&mut *tx).await?;
         let (puuid, game_name, tag_line) = account.ok_or(StoreError::IdentityChanged)?;
-        activate(&mut tx, user_id, &Identity { puuid: puuid.clone(), game_name, tag_line }).await?;
-        sqlx::query("UPDATE users SET account_status='awaitingClient' WHERE id=? AND EXISTS(SELECT 1 FROM collectors WHERE user_id=? AND puuid<>?)")
-            .bind(user_id).bind(user_id).bind(&puuid).execute(&mut *tx).await?;
-        sqlx::query("UPDATE collectors SET lcu_status='accountMismatch',gameflow=NULL,active_room_key=NULL WHERE user_id=? AND puuid<>?")
+        match select_saved(&mut tx, user_id, account_id, puuid.as_deref(), &game_name, &tag_line).await {
+            Err(StoreError::RiotIdTaken) => {
+                sqlx::query("UPDATE users SET account_status='roomConflict' WHERE id=?")
+                    .bind(user_id).execute(&mut *tx).await?;
+                tx.commit().await?;
+                return Err(StoreError::RiotIdTaken);
+            }
+            other => other?,
+        }
+        sqlx::query("UPDATE users SET account_status='awaitingClient' WHERE id=? AND ? IS NOT NULL
+            AND EXISTS(SELECT 1 FROM collectors WHERE user_id=? AND puuid<>? AND heartbeat_at>? AND lcu_status IN ('ready','accountMismatch'))
+            AND NOT EXISTS(SELECT 1 FROM collectors WHERE user_id=users.id AND puuid=users.puuid AND heartbeat_at>? AND lcu_status='ready')")
+            .bind(user_id).bind(&puuid).bind(user_id).bind(&puuid).bind(crate::store::now() - 30_000)
+            .bind(crate::store::now() - 30_000)
+            .execute(&mut *tx).await?;
+        sqlx::query("UPDATE collectors SET lcu_status='accountMismatch',gameflow=NULL,active_room_key=NULL WHERE user_id=? AND puuid IS NOT ?")
             .bind(user_id).bind(&puuid).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(())
@@ -29,7 +42,8 @@ impl Store {
     pub async fn game_accounts(&self, user_id: i64) -> Result<Vec<GameAccount>, StoreError> {
         Ok(sqlx::query_as(
             "SELECT a.id,a.riot_id||'#'||a.tag_line AS riot_id,
-                    COALESCE(a.puuid=u.puuid,0) AS active
+                    COALESCE(a.puuid=u.puuid OR (u.puuid IS NULL AND lower(a.riot_id)=lower(u.riot_id) AND lower(a.tag_line)=lower(u.tag_line)),0) AS active,
+                    a.lookup_error
              FROM user_game_accounts a JOIN users u ON u.id=a.user_id
              WHERE a.user_id=? ORDER BY active DESC,a.id",
         ).bind(user_id).fetch_all(&self.0).await?)
@@ -37,11 +51,48 @@ impl Store {
 }
 
 pub async fn save(connection: &mut SqliteConnection, user_id: i64, identity: &Identity) -> Result<(), StoreError> {
-    sqlx::query("INSERT INTO user_game_accounts(user_id,puuid,riot_id,tag_line) VALUES(?,?,?,?)
-        ON CONFLICT(user_id,puuid) DO UPDATE SET riot_id=excluded.riot_id,tag_line=excluded.tag_line")
+    // Resolve the saved name in place so selection and account IDs survive lookup.
+    let existing: Option<i64> = sqlx::query_scalar("SELECT id FROM user_game_accounts WHERE user_id=?
+        AND (puuid=? OR (lower(riot_id)=lower(?) AND lower(tag_line)=lower(?)))
+        ORDER BY (puuid IS ?) DESC,id LIMIT 1")
+        .bind(user_id).bind(&identity.puuid).bind(&identity.game_name).bind(&identity.tag_line)
+        .bind(&identity.puuid).fetch_optional(&mut *connection).await?;
+    if let Some(id) = existing {
+        sqlx::query("DELETE FROM user_game_accounts WHERE user_id=? AND id<>? AND lower(riot_id)=lower(?) AND lower(tag_line)=lower(?)")
+            .bind(user_id).bind(id).bind(&identity.game_name).bind(&identity.tag_line).execute(&mut *connection).await?;
+        sqlx::query("UPDATE user_game_accounts SET puuid=?,riot_id=?,tag_line=?,request_id=NULL,lookup_error=NULL WHERE id=?")
+            .bind(&identity.puuid).bind(&identity.game_name).bind(&identity.tag_line).bind(id)
+            .execute(&mut *connection).await?;
+        return Ok(());
+    }
+    sqlx::query("INSERT INTO user_game_accounts(user_id,puuid,riot_id,tag_line) VALUES(?,?,?,?)")
         .bind(user_id).bind(&identity.puuid).bind(&identity.game_name).bind(&identity.tag_line)
         .execute(connection).await?;
     Ok(())
+}
+
+pub async fn select_saved(connection: &mut SqliteConnection, user_id: i64, account_id: i64,
+    puuid: Option<&str>, name: &str, tag: &str) -> Result<(), StoreError> {
+    sqlx::query("UPDATE user_game_accounts SET request_id=CASE WHEN puuid IS NULL THEN lower(hex(randomblob(16))) ELSE NULL END,
+        lookup_error=NULL WHERE id=? AND user_id=?")
+        .bind(account_id).bind(user_id).execute(&mut *connection).await?;
+    sqlx::query("UPDATE users SET puuid=?,riot_id=?,tag_line=?,account_status=NULL,binding_error=NULL,
+        pending_name=CASE WHEN ? IS NULL THEN ? ELSE NULL END,
+        pending_tag=CASE WHEN ? IS NULL THEN ? ELSE NULL END,
+        pending_request=(SELECT request_id FROM user_game_accounts WHERE id=?) WHERE id=?")
+        .bind(puuid).bind(name).bind(tag).bind(puuid).bind(name).bind(puuid).bind(tag)
+        .bind(account_id).bind(user_id).execute(connection).await?;
+    Ok(())
+}
+
+pub async fn saved_name(connection: &mut SqliteConnection, user_id: i64, identity: &Identity) -> Result<bool, StoreError> {
+    Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM user_game_accounts WHERE user_id=? AND lower(riot_id)=lower(?) AND lower(tag_line)=lower(?))")
+        .bind(user_id).bind(&identity.game_name).bind(&identity.tag_line).fetch_one(connection).await?)
+}
+
+pub async fn selected_matches(connection: &mut SqliteConnection, user_id: i64, identity: &Identity) -> Result<bool, StoreError> {
+    Ok(sqlx::query_scalar("SELECT COALESCE(puuid=? OR (puuid IS NULL AND lower(riot_id)=lower(?) AND lower(tag_line)=lower(?)),0) FROM users WHERE id=?")
+        .bind(&identity.puuid).bind(&identity.game_name).bind(&identity.tag_line).bind(user_id).fetch_one(connection).await?)
 }
 
 pub async fn activate(connection: &mut SqliteConnection, user_id: i64, identity: &Identity) -> Result<(), StoreError> {
@@ -84,6 +135,136 @@ mod tests {
     async fn selected(store: &Store, user: i64) -> Option<String> {
         sqlx::query_scalar("SELECT puuid FROM users WHERE id=?")
             .bind(user).fetch_one(&store.0).await.unwrap()
+    }
+
+    async fn request_id(store: &Store, user: i64, name: &str) -> String {
+        sqlx::query_scalar("SELECT request_id FROM user_game_accounts WHERE user_id=? AND riot_id=?")
+            .bind(user).bind(name).fetch_one(&store.0).await.unwrap()
+    }
+
+    async fn assert_public_issue(store: &Store, viewers: &[i64], subject: i64, issue: Option<&str>) {
+        for viewer in viewers {
+            let room = serde_json::to_value(store.room_for(*viewer).await.unwrap().unwrap()).unwrap();
+            let member = room["members"].as_array().unwrap().iter().find(|member| member["id"] == subject).unwrap();
+            assert_eq!(member["identityIssue"], json!(issue), "viewer {viewer}");
+            assert!(!member["nickname"].as_str().unwrap().is_empty());
+            assert!(member.get("puuid").is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn saved_accounts_are_immediately_selectable_and_late_lookup_does_not_change_selection() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("saved.sqlite")).await.unwrap();
+        let user = store.register("user", "队友", "unused").await.unwrap().id;
+        store.add_session("session", user, now()+60_000).await.unwrap();
+        store.request_identity("session", "A", "CN1").await.unwrap();
+        store.request_identity("session", "B", "CN1").await.unwrap();
+        store.request_identity("session", "b", "cn1").await.unwrap();
+        let accounts = store.game_accounts(user).await.unwrap();
+        assert_eq!(accounts.len(), 2);
+        assert!(accounts[0].active);
+        assert_eq!(accounts[0].riot_id, "A#CN1");
+        let b = accounts[1].id;
+        let stale_b = request_id(&store, user, "B").await;
+        store.select_game_account(user, b).await.unwrap();
+        assert!(selected(&store, user).await.is_none());
+        assert_eq!(store.game_accounts(user).await.unwrap()[0].riot_id, "B#CN1");
+        store.create_pairing(user, "pair", now()+60_000, PairScope::Desktop).await.unwrap();
+        store.pair_collector("pair", "token", &identity("A")).await.unwrap();
+        assert!(selected(&store, user).await.is_none());
+        assert!(matches!(store.resolve_identity("token", IdentityResult {
+            user_id: user, request_id: stale_b, identity: Some(identity("B")),
+        }).await, Err(StoreError::IdentityChanged)));
+        store.resolve_identity("token", IdentityResult {
+            user_id: user, request_id: request_id(&store, user, "B").await, identity: Some(identity("B")),
+        }).await.unwrap();
+        assert_eq!(selected(&store, user).await.as_deref(), Some("B"));
+        assert!(matches!(store.collector_heartbeat_with_identity("token", LcuStatus::Ready, None, Some(identity("A"))).await,
+            Err(StoreError::IdentityChanged)));
+        store.collector_heartbeat_with_identity("token", LcuStatus::Ready, None, Some(identity("B"))).await.unwrap();
+        assert_eq!(store.game_accounts(user).await.unwrap().iter().filter(|a| a.active).count(), 1);
+    }
+
+    #[tokio::test]
+    async fn web_host_and_desktop_teammate_publish_account_problems_to_the_whole_room() {
+        for scope in [PairScope::Room, PairScope::Desktop] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::open(&dir.path().join("public.sqlite")).await.unwrap();
+            let owner = store.register("owner", "房主", "unused").await.unwrap().id;
+            let source = store.register("source", "采集队友", "unused").await.unwrap().id;
+            let guest = store.register("guest", "布鲁斯", "unused").await.unwrap().id;
+            let owner_account = remember(&store, owner, "owner").await;
+            let source_account = remember(&store, source, "source").await;
+            store.select_game_account(owner, owner_account).await.unwrap();
+            store.select_game_account(source, source_account).await.unwrap();
+            store.create_room(owner).await.unwrap();
+            let code: String = sqlx::query_scalar("SELECT code FROM rooms WHERE owner_id=?")
+                .bind(owner).fetch_one(&store.0).await.unwrap();
+            store.join_room(source, &code).await.unwrap();
+            store.join_room(guest, &code).await.unwrap();
+            let (collector, collector_name) = if matches!(scope, PairScope::Room) { (owner, "owner") } else { (source, "source") };
+            store.create_pairing(collector, "pair", now()+60_000, scope).await.unwrap();
+            store.pair_collector("pair", "token", &identity(collector_name)).await.unwrap();
+            let lobby = || serde_json::from_value::<Gameflow>(json!({"phase":"Lobby","partyPuuids":["owner","source"]})).unwrap();
+            store.collector_heartbeat_with_identity("token", LcuStatus::Ready, Some(lobby()), Some(identity(collector_name))).await.unwrap();
+            let viewers = [owner, source, guest];
+            assert_public_issue(&store, &viewers, guest, Some("missing")).await;
+            store.add_session("guest-session", guest, now()+60_000).await.unwrap();
+            store.request_identity("guest-session", "Guest", "CN1").await.unwrap();
+            assert_public_issue(&store, &viewers, guest, Some("unconfirmed")).await;
+            let failed_request = request_id(&store, guest, "Guest").await;
+            store.resolve_identity("token", IdentityResult {
+                user_id: guest, request_id: failed_request.clone(), identity: None,
+            }).await.unwrap();
+            assert_public_issue(&store, &viewers, guest, Some("notFound")).await;
+            let account = store.game_accounts(guest).await.unwrap()[0].id;
+            store.select_game_account(guest, account).await.unwrap();
+            assert_public_issue(&store, &viewers, guest, Some("unconfirmed")).await;
+            assert!(matches!(store.resolve_identity("token", IdentityResult {
+                user_id: guest, request_id: failed_request, identity: Some(identity("Guest")),
+            }).await, Err(StoreError::IdentityChanged)));
+            store.resolve_identity("token", IdentityResult {
+                user_id: guest, request_id: request_id(&store, guest, "Guest").await, identity: Some(identity("Guest")),
+            }).await.unwrap();
+            assert_public_issue(&store, &viewers, guest, Some("notInParty")).await;
+            let together = serde_json::from_value(json!({"phase":"ChampSelect","partyPuuids":["owner","source","Guest"],"champSelectId":"456"})).unwrap();
+            store.collector_heartbeat_with_identity("token", LcuStatus::Ready, Some(together), Some(identity(collector_name))).await.unwrap();
+            assert_public_issue(&store, &viewers, guest, None).await;
+            store.request_identity("guest-session", "owner", "CN1").await.unwrap();
+            let conflict = store.game_accounts(guest).await.unwrap().into_iter().find(|a| a.riot_id == "owner#CN1").unwrap();
+            assert!(matches!(store.select_game_account(guest, conflict.id).await, Err(StoreError::RiotIdTaken)));
+            assert_public_issue(&store, &viewers, guest, Some("duplicate")).await;
+            let again = serde_json::from_value(json!({"phase":"ChampSelect","partyPuuids":["owner","source","Guest"],"champSelectId":"456"})).unwrap();
+            store.collector_heartbeat_with_identity("token", LcuStatus::Ready, Some(again), Some(identity(collector_name))).await.unwrap();
+            let hands: i64 = sqlx::query_scalar("SELECT count(*) FROM hex_hands WHERE user_id=? AND round_id=(SELECT max(id) FROM hex_rounds)")
+                .bind(guest).fetch_one(&store.0).await.unwrap();
+            assert_eq!(hands, 0);
+            store.select_game_account(guest, account).await.unwrap();
+            assert_public_issue(&store, &viewers, guest, None).await;
+            let alternate = remember(&store, guest, "Alternate").await;
+            store.create_pairing(guest, "guest-pair", now()+60_000, PairScope::Desktop).await.unwrap();
+            store.pair_collector("guest-pair", "guest-token", &identity("Alternate")).await.unwrap();
+            assert_public_issue(&store, &viewers, guest, Some("clientMismatch")).await;
+            store.select_game_account(guest, alternate).await.unwrap();
+            store.collector_heartbeat_with_identity("guest-token", LcuStatus::Ready, None, Some(identity("Alternate"))).await.unwrap();
+            assert_public_issue(&store, &viewers, guest, Some("notInParty")).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn legacy_duplicate_names_resolve_to_one_saved_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("duplicates.sqlite")).await.unwrap();
+        let user = store.register("user", "队友", "unused").await.unwrap().id;
+        for puuid in ["old-one", "old-two"] {
+            sqlx::query("INSERT INTO user_game_accounts(user_id,puuid,riot_id,tag_line) VALUES(?,?,'Name','CN1')")
+                .bind(user).bind(puuid).execute(&store.0).await.unwrap();
+        }
+        let mut connection = store.0.acquire().await.unwrap();
+        save(&mut connection, user, &Identity { puuid: "actual".into(), game_name: "Name".into(), tag_line: "CN1".into() }).await.unwrap();
+        drop(connection);
+        assert_eq!(store.game_accounts(user).await.unwrap().len(), 1);
     }
 
     #[tokio::test]

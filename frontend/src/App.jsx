@@ -189,9 +189,10 @@ function LiveApp({ showHistory, historySelection, showAdmin, showLibrary, showPr
   const showBrand = !!brandKey && !incomingBinding && dismissedBrand !== brandKey
     && sessionStorage.getItem(brandKey) == null
   const isOwner = !!room && room.ownerId === user?.id
-  const readsHistory = !!user && (showHistory || showProfile) && !isOwner && !!(user.riotId || user.pendingRiotId || user.gameAccounts?.length)
+  const isRoomMember = !!room?.members?.some(member => member.id === user?.id)
+  const readsHistory = !!user && (showHistory || showProfile) && !isRoomMember && !!(user.riotId || user.pendingRiotId || user.gameAccounts?.length)
   const desktopCollectorStatus = useDesktopCollector(user, state?.collectorStatus)
-  const webCollectorStatus = useCollectorConnection(isOwner ? room.code : readsHistory ? 'history' : null, state?.collectorStatus, readsHistory, user?.id)
+  const webCollectorStatus = useCollectorConnection(isRoomMember ? room.code : readsHistory ? 'history' : null, state?.collectorStatus, readsHistory, user?.id)
   const collectorStatus = desktopCollectorStatus ?? webCollectorStatus
   useEffect(() => { if (!user?.accountStatus) setDismissedAccountConflict(null) }, [user?.accountStatus])
   useEffect(() => { setFriendsOpen(false) }, [user?.id, incomingBinding, showBrand])

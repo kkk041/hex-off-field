@@ -78,6 +78,9 @@ export async function request(path, body, signal) {
   }
 
   if (!response.ok || !data) {
+    if (desktop && response.status === 426 && data?.code === 'DESKTOP_UPDATE_REQUIRED') {
+      window.dispatchEvent(new Event('hexofffield-update-required'))
+    }
     const message = errorCopy.get(data?.message) ?? data?.message ?? '暂时连不上服务，请稍后重试。'
     throw Object.assign(new Error(message), {
       status: response.status,

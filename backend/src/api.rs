@@ -47,6 +47,7 @@ struct App {
     password_jobs: Arc<Semaphore>,
     security: crate::security::Config,
     limits: crate::security::Limits,
+    desktop_release: Option<Arc<crate::desktop_updates::DesktopRelease>>,
 }
 
 #[derive(Serialize)]
@@ -144,6 +145,10 @@ impl From<StoreError> for ApiError {
                 StatusCode::FORBIDDEN,
                 "请确认采集器已连接，且使用桌面版的队员和房间队友在同一场对局中。",
             ),
+            StoreError::CollectorStandby => Self::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "房间已有队友同步战绩，当前采集器正在待命。",
+            ),
             StoreError::IdentityChanged => Self::new(
                 StatusCode::CONFLICT,
                 "当前登录的游戏账号与个人中心选择的账号不同，请添加并选择正在使用的账号。",
@@ -230,11 +235,20 @@ fn json_body<T>(body: Result<Json<T>, JsonRejection>) -> ApiResult<T> {
 pub fn router(store: Store, secure_cookie: bool, simulation_enabled: bool) -> Router {
     configured_router(store, secure_cookie, simulation_enabled, Default::default())
 }
+#[cfg(test)]
 pub(crate) fn configured_router(
     store: Store,
     secure_cookie: bool,
     simulation_enabled: bool,
     security: crate::security::Config,
+) -> Router {
+    router_with_release(store, secure_cookie, simulation_enabled, security, None)
+}
+
+pub(crate) fn router_with_release(
+    store: Store, secure_cookie: bool, simulation_enabled: bool,
+    security: crate::security::Config,
+    release: Option<crate::desktop_updates::DesktopRelease>,
 ) -> Router {
     let app = App {
         store,
@@ -243,9 +257,11 @@ pub(crate) fn configured_router(
         password_jobs: Arc::new(Semaphore::new(4)),
         security,
         limits: Default::default(),
+        desktop_release: release.map(Arc::new),
     };
     let api = Router::new()
         .route("/state", get(state))
+        .route("/desktop/update", get(desktop_release))
         .route("/updates", get(site_updates))
         .route("/cards", get(cards))
         .route("/profile/analytics", get(profile_analytics))
@@ -287,6 +303,7 @@ pub(crate) fn configured_router(
         .route("/collector/revoke", post(revoke_collector))
         .route("/collector/pair", post(pair_collector))
         .route("/collector/heartbeat", post(collector_heartbeat))
+        .route("/collector/sync", post(collector_sync))
         .route("/collector/history", get(history_keys))
         .route("/history", get(history))
         .route("/history/page", get(history_page))
@@ -333,7 +350,15 @@ pub(crate) fn configured_router(
 }
 
 async fn api_headers(State(app): State<App>, req: Request, next: Next) -> Response {
-    let mut response = if req.method() == Method::POST
+    let blocked_version = req.uri().path() != "/desktop/update"
+        && req.headers().get("x-hexofffield-client").is_some_and(|value| value == "desktop")
+        && app.desktop_release.as_ref().is_some_and(|release| release.requires_update(
+            req.headers().get("x-hexofffield-version").and_then(|value| value.to_str().ok())));
+    let mut response = if blocked_version {
+        (StatusCode::UPGRADE_REQUIRED, Json(serde_json::json!({
+            "code": "DESKTOP_UPDATE_REQUIRED", "message": "当前桌面版本已停止支持，请更新后继续使用。"
+        }))).into_response()
+    } else if req.method() == Method::POST
         && !crate::security::allowed_origin(req.headers(), &app.security, req.uri().path())
     {
         ApiError::new(StatusCode::FORBIDDEN, "请从同桌页面发起操作。").into_response()
@@ -351,6 +376,13 @@ async fn api_headers(State(app): State<App>, req: Request, next: Next) -> Respon
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
+}
+
+async fn desktop_release(State(app): State<App>) -> Response {
+    match app.desktop_release {
+        Some(release) => Json(&*release).into_response(),
+        None => StatusCode::NO_CONTENT.into_response(),
+    }
 }
 
 fn hash_token(token: &str) -> String {
@@ -1022,6 +1054,8 @@ async fn revoke_collector(
 struct PairRequest {
     code: String,
     identity: Identity,
+    #[serde(default)]
+    coordinated: bool,
 }
 
 #[derive(Serialize)]
@@ -1060,6 +1094,14 @@ async fn collector_heartbeat(
 ) -> ApiResult<StatusCode> {
     let hash = collector_hash(&headers)?;
     let body = json_body(body)?;
+    validate_heartbeat(&body)?;
+    app.store
+        .collector_heartbeat_with_identity(&hash, body.status, body.gameflow, body.identity)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn validate_heartbeat(body: &Heartbeat) -> ApiResult<()> {
     if body.identity.as_ref().is_some_and(|identity| !identity.valid()) {
         return Err(ApiError::new(StatusCode::BAD_REQUEST, "客户端游戏账号信息不完整。"));
     }
@@ -1073,17 +1115,26 @@ async fn collector_heartbeat(
             "对局状态或队伍名单格式不正确。",
         ));
     }
-    app.store
-        .collector_heartbeat_with_identity(&hash, body.status, body.gameflow, body.identity)
-        .await?;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
+}
+
+async fn collector_sync(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<Heartbeat>, JsonRejection>,
+) -> ApiResult<Json<PendingRoom>> {
+    let hash = collector_hash(&headers)?;
+    let body = json_body(body)?;
+    validate_heartbeat(&body)?;
+    app.store.collector_sync(&hash, body.status, body.gameflow, body.identity, true).await?;
+    Ok(Json(app.store.pending_identities(&hash).await?))
 }
 
 async fn pair_collector(
     State(app): State<App>,
     body: Result<Json<PairRequest>, JsonRejection>,
 ) -> ApiResult<Json<CollectorToken>> {
-    let PairRequest { code, identity } = json_body(body)?;
+    let PairRequest { code, identity, coordinated } = json_body(body)?;
     if !valid_secret(&code, 32) || !identity.valid() {
         return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
@@ -1092,7 +1143,7 @@ async fn pair_collector(
     }
     let token = hex::encode(rand::random::<[u8; 32]>());
     app.store
-        .pair_collector(&hash_token(&code), &hash_token(&token), &identity)
+        .pair_collector_connection(&hash_token(&code), &hash_token(&token), &identity, coordinated)
         .await?;
     Ok(Json(CollectorToken { token }))
 }

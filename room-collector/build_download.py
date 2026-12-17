@@ -11,7 +11,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 ROOT = Path(__file__).resolve().parent
 PYTHON_SHA256 = "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964"
 SOURCE_FILES = (
-    "collector.py", "local_pairing.py", "history_sync.py", "match_events.py",
+    "collector.py", "coordination.py", "local_pairing.py", "history_sync.py", "match_events.py",
     "match_inspection.py", "room_results.py",
 )
 DOWNLOAD_NAME = "HexOffField-Collector.cmd"

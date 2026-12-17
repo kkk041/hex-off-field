@@ -1,5 +1,6 @@
 import { Bell, ChartNoAxesCombined, Gamepad2, Layers3, LogOut, Settings, Shield, UserRound, UsersRound } from 'lucide-react'
 import Avatar from './Avatar.jsx'
+import { DesktopUpdateButton } from './DesktopUpdates.jsx'
 import './desktop.css'
 
 const navigation = [
@@ -13,15 +14,15 @@ const navigation = [
 
 export default function DesktopShell({ screen, user, room, pending, collectorStatus, logout, openSettings, children }) {
   const active = screen === 'lobby' ? 'room' : screen
-  const connection = {
-    ready: 'LOL 已连接',
-    waitingForLol: '等待 LOL 登录',
-    accountMismatch: 'LOL 账号不符',
-    identityConflict: '请检查游戏账号',
-    checking: '正在查找 LOL',
-    connecting: '正在确认账号',
-    offline: 'LOL 连接已断开',
-  }[collectorStatus] ?? '游戏账号待确认'
+  const [connection, connectionDetail] = {
+    ready: ['LOL 已连接', '已连接这台电脑上的 LOL，可以同步队伍和战绩。'],
+    waitingForLol: ['LOL 未连接', '还没检测到已登录的 LOL 客户端，登录后会自动连接。'],
+    accountMismatch: ['账号不一致', '这台电脑登录的 LOL 账号与个人中心选用的账号不同，请确认后切换。'],
+    identityConflict: ['请检查账号', '游戏账号暂时没核对成功，请检查个人中心选用的昵称和标签。'],
+    checking: ['正在查找 LOL', '正在查找这台电脑上的 LOL 客户端。'],
+    connecting: ['正在连接', '正在连接 LOL 并核对当前账号。'],
+    offline: ['连接已断开', '暂时连不上 LOL，恢复后会自动继续同步。'],
+  }[collectorStatus] ?? ['账号待确认', '请在个人中心添加并选用这次要玩的游戏账号。']
 
   return <div className="desktop-app" data-screen={screen || 'loading'}>
     {user && <aside className="desktop-rail">
@@ -34,11 +35,12 @@ export default function DesktopShell({ screen, user, room, pending, collectorSta
         ))}
       </nav>
       <div className="desktop-rail-footer">
-        <button className="desktop-connection" title={connection} aria-label={`${connection}，游戏账号设置`} onClick={openSettings}>
+        <button className="desktop-connection" title={`${connectionDetail} 点击查看游戏账号设置。`} aria-label={`${connection}，点击查看游戏账号设置`} onClick={openSettings}>
           <Gamepad2 aria-hidden="true" /><span>{connection}</span><i aria-hidden="true" data-ready={collectorStatus === 'ready'} />
         </button>
         <div className="desktop-user"><Avatar person={user} /><strong title={user.nickname}>{user.nickname}</strong></div>
         <div className="desktop-user-actions">
+          <DesktopUpdateButton />
           <button className="button quiet icon-button" onClick={openSettings} disabled={!!pending} title="游戏账号设置" aria-label="游戏账号设置"><Settings aria-hidden="true" /></button>
           <button className="button quiet icon-button" onClick={logout} disabled={!!pending} title="退出登录" aria-label="退出登录"><LogOut aria-hidden="true" /></button>
         </div>

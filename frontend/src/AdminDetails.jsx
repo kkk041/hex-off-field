@@ -87,7 +87,7 @@ export function AdminUserDetail({ user, close, viewGames, viewAnalytics, refresh
     finally { setBusy(false) }
   }
   return <AdminModal title={`账号 · ${user.nickname}`} close={close} busy={busy}>
-    <dl className="admin-profile">{[['登录账号', user.username], ['游戏昵称与标签', user.riotId ?? '未绑定'], ['待验证游戏账号', user.pendingRiotId ?? '无'], ['绑定状态', user.bindingError ?? (user.riotId ? '已验证' : '未验证')], ['注册时间', date(user.createdAt)], ['最近登录', date(user.lastLoginAt)], ['当前房间', user.room ?? '未加入房间'], ['账号状态', user.disabled ? '已停用' : '正常']].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+    <dl className="admin-profile">{[['登录账号', user.username], ['当前游戏账号', user.riotId ?? '未选择'], ['待核对游戏账号', user.pendingRiotId ?? '无'], ['核对状态', user.bindingError === 'notFound' ? '账号未查到' : user.identityVerified ? '已核对游戏身份' : '尚未核对'], ['注册时间', date(user.createdAt)], ['最近登录', date(user.lastLoginAt)], ['当前房间', user.room ?? '未加入房间'], ['账号状态', user.disabled ? '已停用' : '正常']].map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
     <div className="admin-tools"><button className="button primary" disabled={busy} onClick={() => viewGames(user)}>查看房间对局（{user.games ?? 0}）</button>
       <button className="button secondary" onClick={() => viewAnalytics(user)}>查看选牌分析</button>
       {!user.isAdmin && <button className="button secondary" disabled={busy} onClick={() => change(false)}>{user.disabled ? '恢复账号' : '停用账号'}</button>}

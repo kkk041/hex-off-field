@@ -1,5 +1,5 @@
 {
   "identifier": "main-window",
   "windows": ["main"],
-  "permissions": ["allow-api-request", "allow-collector-status", "allow-collector-pair", "allow-collector-stop"]
+  "permissions": ["allow-api-request", "allow-collector-status", "allow-collector-pair", "allow-collector-stop", "allow-desktop-check-update", "allow-desktop-install-update", "allow-desktop-exit"]
 }

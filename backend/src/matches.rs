@@ -733,7 +733,7 @@ impl Store {
                 .ok_or(StoreError::InvalidMatch)?;
             let teammates: Vec<String> = sqlx::query_scalar(
                 "SELECT u.puuid FROM members m JOIN users u ON u.id = m.user_id
-                 WHERE m.room_id = ? AND m.joined_at <= ? AND u.puuid IS NOT NULL",
+                 WHERE m.room_id = ? AND m.joined_at <= ? AND u.puuid IS NOT NULL AND u.account_status IS NULL",
             ).bind(owner.room_id).bind(report.started_at).fetch_all(&mut *tx).await?;
             if !teammates.contains(&owner.puuid) || !report.players.iter().any(|other| {
                 other.team_id == player.team_id && other.puuid != owner.puuid && teammates.contains(&other.puuid)
@@ -753,6 +753,14 @@ impl Store {
         if attached.is_some() {
             tx.commit().await?;
             return Ok(ReportReceipt { duplicate: true });
+        }
+
+        if crate::collector_coordination::is_coordinated(&mut tx, hash).await? {
+            if let Some(source) = crate::collector_coordination::source(&mut tx, owner.room_id).await? {
+                if source.token_hash != hash {
+                    return Err(StoreError::CollectorStandby);
+                }
+            }
         }
 
         if !save_scoreboard(&mut tx, &report).await? {
@@ -797,6 +805,7 @@ impl Store {
             "SELECT u.id AS user_id, u.nickname, u.riot_id || '#' || u.tag_line AS riot_id, u.puuid
              FROM members m JOIN users u ON u.id = m.user_id JOIN match_player p ON p.puuid = u.puuid
              WHERE m.room_id = ? AND p.platform_id = ? AND p.game_id = ? AND p.team_id = ?
+               AND u.account_status IS NULL
                AND (m.promoted_at IS NULL OR m.promoted_at <= ?) ORDER BY m.id",
         ).bind(owner.room_id).bind(&report.platform_id).bind(&report.game_id).bind(owner_team).bind(report.started_at)
             .fetch_all(&mut *tx).await?;

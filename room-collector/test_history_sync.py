@@ -78,7 +78,7 @@ class HistorySyncTests(unittest.TestCase):
         for _ in range(4):
             history.poll(read, send, session, "host", collector.CollectorError)
         self.assertEqual(send.call_count, 2)
-        self.assertEqual(read.call_count, 3)
+        self.assertEqual(read.call_count, 2)
         self.assertEqual(history.finished, {"12345"})
 
     def test_personal_history_syncs_without_a_room(self):

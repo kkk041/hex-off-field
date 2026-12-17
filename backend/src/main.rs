@@ -3,6 +3,8 @@ mod analytics;
 mod api;
 mod city;
 mod collector;
+mod collector_coordination;
+mod desktop_updates;
 mod game_accounts;
 mod draft;
 mod hex_interactions;
@@ -92,7 +94,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("同桌 API  http://{address}");
     axum::serve(
         listener,
-        api::configured_router(store, secure_cookie, simulation_enabled, config)
+        api::router_with_release(store, secure_cookie, simulation_enabled, config,
+            env::var_os("ROOM_WEB_DESKTOP_RELEASE")
+                .filter(|path| !path.is_empty())
+                .map(|path| desktop_updates::DesktopRelease::read(std::path::Path::new(&path)))
+                .transpose()?)
             .into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
     .await?;

@@ -41,7 +41,7 @@ export default function Profile({ user, pending, error, heading, clearError, sav
   const nicknameInput = useRef(null)
   const riotInput = useRef(null)
   const accounts = user.gameAccounts ?? []
-  const status = user.accountStatus ? '待确认' : user.bindingError ? '待确认' : user.pendingRiotId ? '待验证' : user.riotId ? '已绑定' : '未绑定'
+  const status = user.riotId ? '已选用' : accounts.length ? '请选择账号' : '未添加'
 
   useEffect(() => {
     if (!avatar) return
@@ -164,8 +164,8 @@ export default function Profile({ user, pending, error, heading, clearError, sav
             <div className="profile-tool-row">
               <span className="profile-tool-icon" aria-hidden="true"><Gamepad2 /></span>
               <div className="profile-tool-label">
-                <h2>LOL 游戏账号 <span data-linked={status === '已绑定'}>{status}</span></h2>
-                <p>{user.pendingRiotId ? `待验证 ${user.pendingRiotId}` : user.riotId ?? '绑定后可同步对局战绩'}</p>
+                <h2>LOL 游戏账号 <span data-linked={status === '已选用'}>{status}</span></h2>
+                <p>{user.riotId ?? '添加游戏账号，选择这次要玩的一个'}</p>
               </div>
               <button type="button" className="button quiet profile-tool-action" aria-expanded={editingRiot} onClick={() => { clearError(); setEditingRiot(value => !value) }}>
                 {editingRiot ? '收起' : accounts.length ? '添加账号' : '绑定'}<ChevronRight aria-hidden="true" />
@@ -173,26 +173,25 @@ export default function Profile({ user, pending, error, heading, clearError, sav
             </div>
             {!!accounts.length && <div className="profile-game-accounts" role="group" aria-label="选择当前使用的游戏账号">
               {accounts.map(account => <button key={account.id} type="button" className="profile-game-account"
-                aria-pressed={account.active} disabled={!!pending} onClick={() => { if (!account.active) void selectGameAccount(account.id) }}>
+                aria-pressed={account.active} disabled={!!pending} onClick={() => { if (!account.active || account.lookupError || user.accountStatus) void selectGameAccount(account.id) }}>
                 <span className="profile-account-radio" aria-hidden="true">{account.active && <Check />}</span>
-                <strong>{account.riotId}</strong><span>{account.active ? '当前使用' : '使用此账号'}</span>
+                <strong>{account.riotId}</strong><span>{account.active ? account.lookupError ? '重新核对' : '当前使用' : '使用此账号'}</span>
               </button>)}
-              <p className="profile-account-help">可以绑定多个账号，每次只使用一个。登录 LOL 后，会自动核对是否与所选账号一致。</p>
+              <p className="profile-account-help">添加后就能选用，每次只使用一个。进入房间后，会根据队友同步的 LOL 队伍核对；有问题会提醒全房间。</p>
             </div>}
             {user.accountStatus && <p className="error profile-tool-message" role="alert">{user.accountStatus === 'roomConflict'
               ? '房间里已有队友使用这个账号，请选择其他账号。'
-              : user.accountStatus === 'awaitingClient' ? '已选择账号，正在等待客户端确认。请在 LOL 登录这个账号。'
+              : user.accountStatus === 'awaitingClient' ? '你选的账号和这台电脑登录的 LOL 账号不同，请确认这次要用哪个。'
               : '当前登录的 LOL 账号与所选账号不同，请在下面选择正在玩的账号。'}</p>}
-            {user.pendingRiotId && <p className="profile-account-help" role="status">正在验证 {user.pendingRiotId}。请登录 LOL，或由房间里已连接客户端的队友帮助验证。</p>}
             {error?.action === 'select-account' && <p className="error profile-tool-message" role="alert">{error.message}</p>}
             {editingRiot && <ValidatedForm className="profile-tool-form" onSubmit={updateRiot}>
               <label className="profile-field">游戏昵称和标签
-                <input ref={riotInput} name="riotId" defaultValue={user.pendingRiotId ?? ''} placeholder="峡谷队友#12345" required maxLength={164} autoComplete="off" disabled={!!pending} onChange={clearError} />
+                <input ref={riotInput} name="riotId" placeholder="峡谷队友#12345" required maxLength={164} autoComplete="off" disabled={!!pending} onChange={clearError} />
               </label>
-              <div className="profile-binding-actions"><button type="button" className="button quiet" disabled={!!pending} onClick={() => { setEditingRiot(false); clearError() }}>取消</button><button className="button primary" disabled={!!pending}><Check aria-hidden="true" />{pending === 'bind' ? '保存中…' : '添加绑定'}</button></div>
+              <div className="profile-binding-actions"><button type="button" className="button quiet" disabled={!!pending} onClick={() => { setEditingRiot(false); clearError() }}>取消</button><button className="button primary" disabled={!!pending}><Check aria-hidden="true" />{pending === 'bind' ? '保存中…' : '添加账号'}</button></div>
               {error?.action === 'bind' && <p className="error profile-form-status" role="alert">{error.message}</p>}
             </ValidatedForm>}
-            {user.bindingError && <p className="error profile-tool-message" role="alert">{user.bindingError === 'notFound' ? '没有找到账号，请检查游戏昵称和标签。' : '这个账号暂时没验证成功，请重试。'}</p>}
+            {accounts.filter(account => account.lookupError).map(account => <p key={account.id} className="error profile-tool-message" role="alert">没有找到 {account.riotId}，请检查昵称和标签。修改后可重新添加，或选择其他账号。</p>)}
           </div>
             <CollectorDownload />
           </section>

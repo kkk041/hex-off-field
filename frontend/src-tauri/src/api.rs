@@ -49,10 +49,14 @@ impl Api {
 #[tauri::command]
 pub async fn api_request(
     api: tauri::State<'_, Api>,
+    updates: tauri::State<'_, crate::updates::Updates>,
     path: String,
     tab: String,
     body: Option<String>,
 ) -> Result<Response, String> {
+    if updates.required.load(std::sync::atomic::Ordering::Acquire) {
+        return Ok(Response { status: 426, body: r#"{"code":"DESKTOP_UPDATE_REQUIRED","message":"当前桌面版本已停止支持，请更新后继续使用。"}"#.into() });
+    }
     if !path.starts_with('/') || path.starts_with("//") || path.contains(['\\', '#']) {
         return Err("Invalid API path".into());
     }
@@ -72,11 +76,16 @@ pub async fn api_request(
         None => api.client.get(url),
     };
     let response = request
+        .header("X-HexOffField-Client", "desktop")
+        .header("X-HexOffField-Version", env!("CARGO_PKG_VERSION"))
         .header("X-Bridge-Tab", tab)
         .header(header::ORIGIN, &api.origin)
         .send()
         .await
         .map_err(|_| "Service unavailable")?;
+    if response.status().as_u16() == 426 {
+        updates.required.store(true, std::sync::atomic::Ordering::Release);
+    }
     Ok(Response {
         status: response.status().as_u16(),
         body: response.text().await.map_err(|_| "Invalid API response")?,

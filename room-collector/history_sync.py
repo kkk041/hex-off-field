@@ -74,13 +74,15 @@ class HistoryResults:
         self.active = None
         self.pending = {}
         self.finished = set()
+        self.cached = {}
+        self.retry_at = {}
 
-    def poll(self, read, send, session, puuid, request_error):
+    def poll(self, read, send, session, puuid, request_error, allow_upload=True, retry_interval=0):
         if self.puuid != puuid:
             self.__init__()
             self.puuid = puuid
         if not isinstance(session, dict):
-            return
+            session = {}
         phase = session.get("phase")
         data = session.get("gameData")
         game_id = game_id_text(data.get("gameId")) if isinstance(data, dict) else None
@@ -94,15 +96,24 @@ class HistoryResults:
         for ended, deadline in list(self.pending.items()):
             if time.monotonic() > deadline:
                 del self.pending[ended]
+                self.cached.pop(ended, None)
+                self.retry_at.pop(ended, None)
                 continue
             try:
-                detail = read("/lol-match-history/v1/games/" + ended)
-                record = pack_match(detail, {"gameId": ended})
-                if (record["duration"] <= 0 or not 1 <= len(record["players"]) <= 32
-                        or detail.get("endOfGameResult") not in (None, "GameComplete")
-                        or not any(player["win"] is True for player in record["players"])
-                        or sum(player["puuid"] == puuid for player in record["players"]) != 1):
+                record = self.cached.get(ended)
+                if record is None:
+                    detail = read("/lol-match-history/v1/games/" + ended)
+                    record = pack_match(detail, {"gameId": ended})
+                    if (record["duration"] <= 0 or not 1 <= len(record["players"]) <= 32
+                            or detail.get("endOfGameResult") not in (None, "GameComplete")
+                            or not any(player["win"] is True for player in record["players"])
+                            or sum(player["puuid"] == puuid for player in record["players"]) != 1):
+                        continue
+                    self.cached[ended] = record
+                    self.pending[ended] = time.monotonic() + 86400
+                if not allow_upload or time.monotonic() < self.retry_at.get(ended, 0):
                     continue
+                self.retry_at[ended] = time.monotonic() + retry_interval
                 send(record)
             except (ValueError, TypeError, KeyError, AttributeError):
                 continue
@@ -112,5 +123,7 @@ class HistoryResults:
                 continue
             self.finished.add(ended)
             del self.pending[ended]
+            self.cached.pop(ended, None)
+            self.retry_at.pop(ended, None)
             print("本局战绩已同步到真实战绩。", flush=True)
 

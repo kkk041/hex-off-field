@@ -12,6 +12,7 @@ import { cityEvents, cityRuleDetail, isolatedCityComparison } from './city-event
 import DeferredContent from './DeferredContent.jsx'
 import useRoomHistoryData from './useRoomHistoryData.js'
 import useSecondsRemaining from './useSecondsRemaining.js'
+import { roomAccountMessage } from './room-account-status.js'
 import './room.css'
 import './room-results.css'
 
@@ -204,9 +205,9 @@ function SpectatorSeats({ spectators, spectating, openSeats, roomCode, pending, 
   </section>
 }
 
-function PartyStatus({ inMatch, joined, verified }) {
-  const status = inMatch ? 'playing' : !verified ? 'unverified' : joined == null ? 'pending' : joined ? 'joined' : 'away'
-  const label = { playing: '对局中', joined: '已进 LOL 队伍', away: '未进 LOL 队伍', pending: '队伍待同步', unverified: '游戏账号待确认' }[status]
+function PartyStatus({ inMatch, joined, verified, issue }) {
+  const status = issue ? 'issue' : inMatch ? 'playing' : !verified ? 'unverified' : joined == null ? 'pending' : joined ? 'joined' : 'away'
+  const label = issue || { playing: '对局中', joined: '已进 LOL 队伍', away: '未进 LOL 队伍', pending: '队伍待同步', unverified: '尚未核对游戏账号' }[status]
   return <span className="room-member-party" data-ready={status === 'playing' || status === 'joined'} title={label} aria-label={label}><span>{label}</span></span>
 }
 
@@ -314,7 +315,7 @@ export default function Room({ room, user, pending, error: actionError, syncErro
         <div className="room-member-heading">
           <strong>{member.nickname}{member.id === user.id && <small className="room-self-label">我</small>}</strong>
           <span className="room-member-meta">
-            <PartyStatus inMatch={!syncError && member.inMatch} joined={partyStatus} verified={member.identityVerified !== false} />
+            <PartyStatus inMatch={!syncError && member.inMatch} joined={partyStatus} verified={member.identityVerified !== false} issue={roomAccountMessage(member)} />
           </span>
           {!draft?.settled && draft?.rebelUserId === member.id && <span className="room-member-rebel">反贼</span>}
         </div>
@@ -389,6 +390,12 @@ export default function Room({ room, user, pending, error: actionError, syncErro
         <RoomJourney room={room} syncError={syncError} />
       </section>
       <div className="room-session-notices">
+        {room.members.some(member => roomAccountMessage(member)) && <section className="room-account-notice" aria-label="房间游戏账号提醒" aria-live="polite">
+          <div className="room-account-notice-heading"><strong>游戏账号提醒</strong><button type="button" className="button quiet" onClick={openSettings}>我的游戏账号</button></div>
+          <ul>{room.members.filter(member => roomAccountMessage(member)).map(member => <li key={member.id} data-pending={member.identityIssue === 'unconfirmed' || undefined}>
+            <strong>{member.nickname}{member.id === user.id ? '（我）' : ''}</strong><span>{roomAccountMessage(member)}</span>
+          </li>)}</ul>
+        </section>}
         {farewellMessage && <div className="room-selection-reminder" role="status"><div><Castle aria-hidden="true" /><span>{farewellMessage}</span></div></div>}
         {roomActionError}
         {error?.action === 'draft-start' && <p className="error" role="alert">{error.message}</p>}
