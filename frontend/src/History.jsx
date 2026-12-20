@@ -1,7 +1,7 @@
 import ResultMusicPlayer from './ResultMusicPlayer.jsx'
 import Select from './Select.jsx'
 import { useEffect, useId, useRef, useState } from 'react'
-import { ArrowLeft, Castle, ChevronDown, ChevronUp, Clock3, Swords, TrendingDown } from 'lucide-react'
+import { ArrowLeft, Castle, ChevronDown, ChevronUp, Clock3, Crown, Swords, TrendingDown } from 'lucide-react'
 import { request } from './api.js'
 import useRoomHistoryData, { hasPendingReview } from './useRoomHistoryData.js'
 import ClaimVote from './ClaimVote.jsx'
@@ -128,8 +128,8 @@ const metricColumns = [
   { key: 'totalHeal', label: '总治疗量', short: '治疗', css: 'heal' },
 ]
 
-function MatchChart({ players, assets, adjusted = false, lowest = new Set(), ourTeam }) {
-  return <ClientMatchChart players={players} assets={assets} adjusted={adjusted} lowest={lowest} ourTeam={ourTeam}
+function MatchChart({ players, assets, adjusted = false, lowest = new Set(), ourTeam, pendingReview = false }) {
+  return <ClientMatchChart players={players} assets={assets} adjusted={adjusted} lowest={lowest} ourTeam={ourTeam} pendingReview={pendingReview}
     renderIcon={player => <AssetIcon kind="champion" id={player.championId} assets={assets} />} />
 }
 
@@ -290,7 +290,7 @@ function CityMatchNotice({ settlement, pendingReview, expanded, setExpanded, det
   }
   return <p ref={detailsRef} className="history-city-result"><Castle aria-hidden="true" />
     <strong>城邦 · 小K子</strong>
-    <span>{award ? `${winner.nickname} · ${award.kills} 次击杀 · ${pendingReview ? '暂列' : '本局'}第 1 名${tieBreak}` : '本局无有效击杀排名，按结算伤害排名。'}</span>
+    <span>{award ? `${winner.nickname} · ${award.kills} 次击杀 · ${pendingReview ? '暂列第 1 名' : '城邦第 1 名 · 退出伤害排名'}${tieBreak}` : '本局无有效击杀排名，按结算伤害排名。'}</span>
   </p>
 }
 
@@ -312,7 +312,7 @@ function AdjustedMatch({ game, assets, chart, onReview, onVote, lowestDamageEffe
     {players.filter(player => player.result.claimVote).map(({ result }) =>
       <ClaimVote key={result.participantId} vote={result.claimVote} nickname={result.nickname} onVote={onVote} />)}
     {pendingReview && <p className="history-reading-note" role="status">赛后投票或挑战尚未完成，当前为暂算伤害。</p>}
-    {chart ? <MatchChart players={pendingReview ? players : players.filter(p => !p.result.excludedFromRanking)} assets={assets} adjusted ourTeam={ourTeamId(game)}
+    {chart ? <MatchChart players={pendingReview ? players : players.filter(p => !p.result.excludedFromRanking)} assets={assets} adjusted ourTeam={ourTeamId(game)} pendingReview={pendingReview}
       lowest={pendingReview || isCityTie(game.settlement) ? new Set() : lowestSettlementIds(game.settlement.players)} />
       : <SettlementBoard game={game} players={players} onReview={onReview} pendingReview={pendingReview} lowestDamageEffect={lowestDamageEffect} onShowCityDetails={showCityDetails}
         renderIcon={player => <AssetIcon kind="champion" id={player.championId} assets={assets} />} />}
@@ -338,12 +338,13 @@ function MatchRanking({ game, assets, adjusted }) {
     <header><h3>{adjusted ? pending ? '暂算伤害排行' : '海克斯伤害排行' : '10 人伤害排行'}</h3><span>伤害 / {adjusted ? '房间' : '全场'}占比</span></header>
     <ol>{rows.map(player => {
       const value = damage(player)
+      const cityWinner = adjusted && !pending && game.settlement.city === 'littleK' && !!player.result?.cityAward
       const rank = player.result?.excludedFromRanking ? '—' : adjusted
         ? eligible.findIndex(entry => compareSettlementResults(entry.result, player.result) === 0) + 1
         : rows.findIndex(entry => damage(entry) === value) + 1
-      return <li key={player.participantId} data-lowest={lowest.has(player.participantId) || undefined} data-self={player.own || undefined}>
-        <span className="match-ranking-place">{rank}</span><AssetIcon kind="champion" id={player.championId} assets={assets} />
-        <span className="match-ranking-name" title={player.result?.nickname ?? player.riotId}>{player.result?.nickname ?? player.riotId ?? assets.champion[player.championId]?.name ?? '玩家'}{player.own && <small>我</small>}{player.result?.excludedFromRanking && <small>免排名</small>}</span>
+      return <li key={player.participantId} data-lowest={lowest.has(player.participantId) || undefined} data-self={player.own || undefined} data-city-winner={cityWinner || undefined}>
+        <span className="match-ranking-place" title={cityWinner ? '城邦第1名' : undefined}>{cityWinner ? <Crown aria-label="城邦第1名" /> : rank}</span><AssetIcon kind="champion" id={player.championId} assets={assets} />
+        <span className="match-ranking-name" title={player.result?.nickname ?? player.riotId}>{player.result?.nickname ?? player.riotId ?? assets.champion[player.championId]?.name ?? '玩家'}{player.own && <small>我</small>}{player.result?.excludedFromRanking && <small>免排名</small>}{cityWinner && <small className="match-ranking-city-award">小K子 · 免伤害排名</small>}</span>
         <span className="match-ranking-track"><i style={{ width: `${Math.max(0, value ?? 0) / max * 100}%` }} /></span>
         <strong>{Number.isFinite(value) ? numbers.format(value) : '未提供'}</strong><span className="match-ranking-percent">{Number.isFinite(value) && total > 0 ? `${(Math.max(0, value) / total * 100).toFixed(1)}%` : '—'}</span>
       </li>

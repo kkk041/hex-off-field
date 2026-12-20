@@ -153,3 +153,23 @@
   background: linear-gradient(180deg, #ffb4a87a 0 1px, transparent 1px calc(100% - 1px), #571b25 0), linear-gradient(110deg, #6d2631, #a83d46 48%, #712630);
   clip-path: polygon(0 0, 100% 0, calc(100% - 7px) 50%, 100% 100%, 0 100%, 7px 50%);
 }
+
+/* The city winner retains an actual damage total whilst being guaranteed first place. */
+:root[data-site-theme] .settlement-entry.is-city-winner {
+  border-color: #b69558;
+  border-inline-start: 4px solid #e5bd6b;
+  background: linear-gradient(90deg, #9c713b24, transparent 68%), var(--site-glass);
+}
+.is-city-winner .settlement-position { display: grid; place-items: center; color: #f5d38b; }
+.is-city-winner .settlement-position svg { width: 18px; height: 18px; }
+.settlement-winner-badges { display: flex; flex-wrap: wrap; gap: 5px 7px; align-items: center; }
+.settlement-city-winner-badge {
+  display: inline-flex; align-items: center; gap: 5px; padding: 4px 7px;
+  color: #ffe5a7; background: #705126bb; border: 1px solid #be9b56;
+  border-radius: 5px; font-size: 12px; font-weight: 600; white-space: nowrap;
+}
+.settlement-city-winner-badge svg { width: 14px; height: 14px; flex: none; }
+.match-ranking li[data-city-winner] { border-color: #b69558; background: #a17b3422; }
+.match-ranking li[data-city-winner] .match-ranking-name { white-space: normal; }
+.match-ranking-place svg { display: block; width: 15px; height: 15px; color: #f5d38b; }
+.match-ranking .match-ranking-city-award { display: block; margin: 2px 0 0; font-size: 10px; color: #ffe5a7; }

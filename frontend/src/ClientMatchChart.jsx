@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import { Maximize2, RotateCcw, X } from 'lucide-react'
+import { Crown, Maximize2, RotateCcw, X } from 'lucide-react'
 import { adjustedGroup, chartAxis, chartPlayers, metricGroups, metricValue } from './chart-metrics.js'
 import './client-chart.css'
 import HexCardBadge from './HexCardBadge.jsx'
@@ -13,7 +13,7 @@ function GroupCheckbox({ checked, mixed, disabled, onChange, children }) {
   </label>
 }
 
-export default function ClientMatchChart({ players, renderIcon, assets, ourTeam, adjusted = false, lowest = new Set() }) {
+export default function ClientMatchChart({ players, renderIcon, assets, ourTeam, adjusted = false, lowest = new Set(), pendingReview = false }) {
   const groups = adjusted ? [adjustedGroup, ...metricGroups] : metricGroups
   const metrics = groups.flatMap(group => group.metrics)
   const available = new Set(metrics.filter(([key]) => players.some(player => metricValue(player, key) != null)).map(([key]) => key))
@@ -92,11 +92,12 @@ export default function ClientMatchChart({ players, renderIcon, assets, ourTeam,
                     const ours = String(player.teamId) === ownTeam
                     const teamBreak = index > 0 && player.teamId !== orderedPlayers[index - 1].teamId
                     const highlight = lowest.has(player.participantId) && (adjusted ? focused?.[0] === 'adjustedDamage' : focused?.[0] === 'totalDamageDealtToChampions')
+                    const cityWinner = adjusted && !pendingReview && !!player.result?.cityAward
                     const name = player.result?.nickname || player.riotId || assets.champion[player.championId]?.name || `玩家 ${player.participantId}`
-                    return <li key={player.participantId} className={`client-chart-row${ours ? ' ours' : ' enemies'}${teamBreak ? ' team-break' : ''}${highlight ? ' lowest' : ''}`}
+                    return <li key={player.participantId} className={`client-chart-row${ours ? ' ours' : ' enemies'}${teamBreak ? ' team-break' : ''}${highlight ? ' lowest' : ''}${cityWinner ? ' city-winner' : ''}`}
                       style={{ minHeight: `${Math.max(adjusted ? 90 : 72, chosen.length * 14 + 26)}px` }}>
-                      <div className={`client-chart-champion${player.own ? ' self' : ''}`} title={`${name}${highlight ? adjusted ? ' · 结算最低' : ' · 我方最低伤害' : ''}`}>
-                        {renderIcon(player)}{player.own && <span className="match-self-tag">我</span>}{highlight && <span className="client-chart-lowest-mark" aria-label={adjusted ? '结算最低' : '我方最低伤害'}>最低</span>}
+                      <div className={`client-chart-champion${player.own ? ' self' : ''}`} title={`${name}${highlight ? adjusted ? ' · 结算最低' : ' · 我方最低伤害' : ''}${cityWinner ? ' · 小K子城邦第1名，免伤害排名' : ''}`}>
+                        {renderIcon(player)}{cityWinner && <span className="client-chart-city-winner" aria-label="小K子 · 免伤害排名" title="小K子 · 免伤害排名"><Crown aria-hidden="true" />免排名</span>}{player.own && <span className="match-self-tag">我</span>}{highlight && <span className="client-chart-lowest-mark" aria-label={adjusted ? '结算最低' : '我方最低伤害'}>最低</span>}
                       </div>
                       {adjusted && player.result?.card && <div className="client-chart-hex"><HexCardBadge card={player.result.card} iconOnly /></div>}
                       <div className="client-chart-bars">

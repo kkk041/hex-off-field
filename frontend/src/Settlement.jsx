@@ -1,6 +1,6 @@
 import SettlementCalculation from './SettlementCalculation.jsx'
 import { useState } from 'react'
-import { ChevronDown, ChevronUp } from 'lucide-react'
+import { ChevronDown, ChevronUp, Crown } from 'lucide-react'
 import ChangeDirection from './ChangeDirection.jsx'
 import HexCardBadge from './HexCardBadge.jsx'
 import { isCityTie } from './city-events.js'
@@ -26,6 +26,7 @@ function SettlementRow({ player, rank, game, renderIcon, onReview, pendingReview
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const result = player.result
+  const cityWinner = !pendingReview && game.settlement.city === 'littleK' && !!result.cityAward
   const delta = result.adjustedDamage - result.originalDamage
   const cityApplied = result.preCityDamage != null
   const perfectFarewell = result.cityAdjustment?.kind === 'perfectFarewell'
@@ -50,16 +51,19 @@ function SettlementRow({ player, rank, game, renderIcon, onReview, pendingReview
       setSaving(false)
     }
   }
-  return <li className={`settlement-entry${player.own ? ' is-self' : ''}`}>
+  return <li className={`settlement-entry${player.own ? ' is-self' : ''}${cityWinner ? ' is-city-winner' : ''}`}>
     <div className="settlement-entry-summary">
     <div className="settlement-entry-heading">
-      {!pendingReview && !result.excludedFromRanking && <span className="settlement-position" aria-label={`本局第${rank}名`}>#{rank}</span>}
+      {!pendingReview && !result.excludedFromRanking && <span className="settlement-position" aria-label={cityWinner ? '城邦第1名' : `本局第${rank}名`}>{cityWinner ? <Crown aria-hidden="true" /> : `#${rank}`}</span>}
       {renderIcon(player)}
       <div className="settlement-person">
         <strong>{result.nickname}{player.own && <span className="match-self-tag">我</span>}</strong>
         {cityApplied && cityComparison ? <div className="hex-city-pair">
           {cardBadge}
           <span className="hex-city-role" data-solo={isSolo}>{cityRole}{isSolo && ` +${cityComparison.soloBonusPercent}%`}</span>
+        </div> : cityWinner ? <div className="settlement-winner-badges">
+          {cardBadge}
+          <span className="settlement-city-winner-badge" title={`击杀 ${result.cityAward.kills} 人，城邦直接获得第1名，退出伤害排名`}><Crown aria-hidden="true" />小K子 · 退出伤害排名</span>
         </div> : cardBadge}
       </div>
     </div>
@@ -68,11 +72,11 @@ function SettlementRow({ player, rank, game, renderIcon, onReview, pendingReview
       <b aria-hidden="true">→</b>
       <div className="settlement-bonus"><span>{replacementLabel}</span><strong>{fmt(replacement)}</strong></div>
       <b aria-hidden="true">{replacement === result.adjustedDamage ? '=' : '→'}</b>
-      <div className="settlement-final"><span>{pendingReview ? '暂算伤害' : '最终伤害'}</span><strong>{fmt(result.adjustedDamage)}</strong></div>
+      <div className="settlement-final"><span>{pendingReview ? '暂算伤害' : cityWinner ? '实际结算伤害' : '最终伤害'}</span><strong>{fmt(result.adjustedDamage)}</strong></div>
     </div> : <div className="settlement-equation" aria-label={`原始伤害 ${result.originalDamage} 加上${deltaLabel} ${delta} 等于最终伤害 ${result.adjustedDamage}`}>
       <div className="settlement-original"><span>原始伤害</span><strong>{fmt(result.originalDamage)}</strong></div><b aria-hidden="true">{delta < 0 ? '−' : '+'}</b>
       <div className={`settlement-bonus${delta < 0 ? ' is-negative' : ''}`}><span>{deltaLabel}</span><span className="settlement-equation-change"><ChangeDirection direction={delta > 0 ? 'up' : delta < 0 ? 'down' : 'same'} />{fmt(Math.abs(delta))}</span></div><b aria-hidden="true">=</b>
-      <div className="settlement-final"><span>{pendingReview ? '暂算伤害' : '最终伤害'}</span><strong>{fmt(result.adjustedDamage)}</strong></div>
+      <div className="settlement-final"><span>{pendingReview ? '暂算伤害' : cityWinner ? '实际结算伤害' : '最终伤害'}</span><strong>{fmt(result.adjustedDamage)}</strong></div>
     </div>}
     <button type="button" className="button quiet settlement-detail-button" aria-label={`${result.nickname}的计算详情`} aria-expanded={expanded} aria-controls={`calculation-${player.participantId}`} onClick={() => setExpanded(v => !v)}>{expanded ? '收起' : '详情'}{expanded ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}</button>
     </div>

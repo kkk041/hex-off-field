@@ -72,3 +72,7 @@
   .client-chart-dialog .client-chart-main { max-height: none; }
 }
 @media (prefers-reduced-motion: reduce) { .client-chart-bar-fill { transition: none; } }
+
+.client-chart-row.city-winner .client-chart-champion { border-color: #e5bd6b; }
+.client-chart-city-winner { position: absolute; right: -12px; top: -7px; z-index: 4; display: inline-flex; align-items: center; gap: 2px; padding: 2px 4px; border: 1px solid #be9b56; border-radius: 4px; background: #4f3d20; color: #ffe5a7; font-size: 9px; white-space: nowrap; }
+.client-chart-city-winner svg { width: 11px; height: 11px; }
