@@ -5,6 +5,7 @@ import {
   ArrowRight, Bell, Eye, EyeOff, LogOut, UsersRound,
 } from 'lucide-react'
 import { desktop, request } from './api.js'
+import { timeoutSignal } from './request-timeout.js'
 import DesktopShell from './DesktopShell.jsx'
 import { useCollectorConnection, useDesktopCollector } from './useCollectorConnection.js'
 import DeferredContent from './DeferredContent.jsx'
@@ -222,7 +223,7 @@ function LiveApp({ showHistory, historySelection, showAdmin, showLibrary, showPr
     const controller = new AbortController()
     inFlight.current = controller
     try {
-      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(5000)])
+      const signal = timeoutSignal(5000, controller.signal)
       const startedAt = performance.now()
       const result = await request('/state', undefined, signal)
       if (!controller.signal.aborted) {
@@ -246,11 +247,18 @@ function LiveApp({ showHistory, historySelection, showAdmin, showLibrary, showPr
     return () => inFlight.current?.abort()
   }, [refresh])
 
+  // Recover the first state request automatically after a brief service interruption.
+  useEffect(() => {
+    if (state || !syncError) return
+    const retry = window.setInterval(() => void refresh(), 3000)
+    return () => window.clearInterval(retry)
+  }, [state, syncError, refresh])
+
   const signedIn = !!user
   useEffect(() => {
     if (!signedIn) return
     const controller = new AbortController()
-    const heartbeat = () => request('/presence', {}, AbortSignal.any([controller.signal, AbortSignal.timeout(5000)])).catch(() => {})
+    const heartbeat = () => request('/presence', {}, timeoutSignal(5000, controller.signal)).catch(() => {})
     void heartbeat()
     const timer = setInterval(heartbeat, 20000)
     return () => { controller.abort(); clearInterval(timer) }
@@ -286,7 +294,7 @@ function LiveApp({ showHistory, historySelection, showAdmin, showLibrary, showPr
     const draftAction = action === 'draft-binding' || action.startsWith('draft-pick-') || action.startsWith('draft-refresh-')
     let syncDraft = false
     try {
-      const result = await request(path, body, draftAction ? AbortSignal.timeout(5000) : undefined)
+      const result = await request(path, body, draftAction ? timeoutSignal(5000) : undefined)
       setState(result)
       setSyncError(false)
       if (action === 'join' || action === 'logout') setCode('')

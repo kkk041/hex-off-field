@@ -1,4 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core'
+import { abortReason } from './request-timeout.js'
 
 export const desktop = isTauri()
 
@@ -51,11 +52,11 @@ export async function request(path, body, signal) {
     const headers = { 'X-Bridge-Tab': await tab }
     if (body !== undefined) headers['Content-Type'] = 'application/json'
     if (desktop) {
-      signal?.throwIfAborted()
+      if (signal?.aborted) throw abortReason(signal)
       const native = await invoke('api_request', {
         path, tab: headers['X-Bridge-Tab'], body: body === undefined ? null : JSON.stringify(body),
       })
-      signal?.throwIfAborted()
+      if (signal?.aborted) throw abortReason(signal)
       response = { ok: native.status >= 200 && native.status < 300, status: native.status,
         json: async () => JSON.parse(native.body) }
     } else response = await fetch(`/api${path}`, {
@@ -71,7 +72,7 @@ export async function request(path, body, signal) {
       throw error
     })
   } catch (error) {
-    if (signal?.aborted) error = signal.reason
+    if (signal?.aborted) error = abortReason(signal)
     if (error.name === 'AbortError') throw error
     if (error.name === 'TimeoutError') throw Object.assign(new Error('服务器还没确认这次操作，正在同步当前选牌。'), { code: 'draftTimeout' })
     throw new Error('暂时连不上服务，请稍后重试。')

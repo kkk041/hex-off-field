@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ChevronDown, Download, MonitorDown } from 'lucide-react'
 import { request } from './api.js'
+import { timeoutSignal } from './request-timeout.js'
 
 export default function CollectorDownload() {
   const [pairing, setPairing] = useState(null)
@@ -18,7 +19,7 @@ export default function CollectorDownload() {
     setBusy(true)
     setError('')
     try {
-      setPairing(await request('/collector/pair-code', {}, AbortSignal.timeout(5000)))
+      setPairing(await request('/collector/pair-code', {}, timeoutSignal(5000)))
     } catch {
       setError('暂时无法生成配对码，请重试。')
     } finally {

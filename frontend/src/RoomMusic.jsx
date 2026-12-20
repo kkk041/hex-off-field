@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { AudioLines, Play, VolumeX } from 'lucide-react'
 import { requestMusic } from './music-client.js'
+import { timeoutSignal } from './request-timeout.js'
 import './result-music.css'
 
 const preferenceKey = 'hexofffield.room-music'
@@ -90,7 +91,7 @@ export function RoomMusicProvider({ room, children }) {
     setCueLabel(cue.label)
     const controller = new AbortController()
     loading.current = controller
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)])
+    const signal = timeoutSignal(12_000, controller.signal)
     requestMusic('stream', { provider: cue.provider, id: cue.id }, signal).then(({ src }) => {
       if (controller.signal.aborted) return
       const media = audio.current

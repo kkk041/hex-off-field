@@ -6,7 +6,7 @@ import { AdminModal } from './AdminDetails.jsx'
 
 export default function CardEditor({ entry, options, close, saved }) {
   const [card, setCard] = useState(() => {
-    const next = structuredClone(entry.card)
+    const next = JSON.parse(JSON.stringify(entry.card))
     if (next.rule.kind === 'conversion') { next.rule.absoluteCap = 0; next.rule.cap = 0 }
     return next
   })
@@ -24,7 +24,7 @@ export default function CardEditor({ entry, options, close, saved }) {
   const kindOptions = [...new Map(options.filter(o => o.rule.kind === rule.kind).map(o => [optionKey(o.rule), o])).values()]
   const changeRule = update => setCard(c => ({ ...c, rule: { ...c.rule, ...update } }))
   function changeKind(kind) {
-    const preset = options.findLast(o => o.rule.kind === kind)
+    const preset = [...options].reverse().find(o => o.rule.kind === kind)
     if (!preset) return
     setCard(c => ({ ...c, category: preset.category, rule: { ...preset.rule } }))
   }

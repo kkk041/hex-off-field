@@ -45,7 +45,7 @@ export function chartAxis(maximum, count = 8) {
 }
 
 export function chartPlayers(players, ownTeam) {
-  return players.toSorted((a, b) => {
+  return [...players].sort((a, b) => {
     const ownA = String(a.teamId) === String(ownTeam)
     const ownB = String(b.teamId) === String(ownTeam)
     return Number(ownB) - Number(ownA) || Number(ownB && !!b.own) - Number(ownA && !!a.own)

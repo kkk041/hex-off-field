@@ -305,7 +305,7 @@ function AdjustedMatch({ game, assets, chart, onReview, onVote, lowestDamageEffe
     })
   }
   const pendingReview = hasPendingReview(game)
-  const players = game.settlement.players.toSorted(compareSettlementResults)
+  const players = [...game.settlement.players].sort(compareSettlementResults)
     .map(result => ({ ...game.players.find(player => player.participantId === result.participantId), result }))
   return <>
     <CityMatchNotice settlement={game.settlement} pendingReview={pendingReview} expanded={cityExpanded} setExpanded={setCityExpanded} detailsRef={cityDetails} />
@@ -323,8 +323,8 @@ function AdjustedMatch({ game, assets, chart, onReview, onVote, lowestDamageEffe
 function MatchRanking({ game, assets, adjusted }) {
   const pending = hasPendingReview(game)
   const rows = adjusted
-    ? game.settlement.players.toSorted(compareSettlementResults).map(result => ({ ...game.players.find(player => player.participantId === result.participantId), result, participantId: result.participantId }))
-    : game.players.toSorted((a, b) => (b.stats.totalDamageDealtToChampions ?? -1) - (a.stats.totalDamageDealtToChampions ?? -1))
+    ? [...game.settlement.players].sort(compareSettlementResults).map(result => ({ ...game.players.find(player => player.participantId === result.participantId), result, participantId: result.participantId }))
+    : [...game.players].sort((a, b) => (b.stats.totalDamageDealtToChampions ?? -1) - (a.stats.totalDamageDealtToChampions ?? -1))
   const damage = player => adjusted ? player.result.adjustedDamage : player.stats.totalDamageDealtToChampions
   const eligible = rows.filter(player => !player.result?.excludedFromRanking)
   const total = rows.reduce((sum, player) => sum + Math.max(0, damage(player) ?? 0), 0)

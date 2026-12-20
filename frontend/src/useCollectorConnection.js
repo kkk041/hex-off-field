@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { desktop, request } from './api.js'
+import { timeoutSignal } from './request-timeout.js'
 
 const localCollector = 'http://127.0.0.1:38717'
 
@@ -13,7 +14,7 @@ export function useCollectorConnection(roomCode, serverStatus, history = false, 
     const lifetime = new AbortController()
     let nextCheck
     async function check() {
-      const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(5000)])
+      const signal = timeoutSignal(5000, lifetime.signal)
       let observed = null
       try {
         const response = await fetch(`${localCollector}/status`, { signal, cache: 'no-store', redirect: 'error' })
@@ -60,7 +61,7 @@ export function useDesktopCollector(user, serverStatus) {
         if (lifetime.signal.aborted) return
         setLocalStatus({ userId, status })
         if (status === 'available') {
-          const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(5000)])
+          const signal = timeoutSignal(5000, lifetime.signal)
           const { code } = await request('/collector/auto-pair-code', { desktop: true }, signal)
           if (!signal.aborted) await invoke('collector_pair', { userId, code })
         }
