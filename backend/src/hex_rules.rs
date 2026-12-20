@@ -310,7 +310,7 @@ impl Rule {
                     | "bloodSwap"
             ),
             Self::Milestone { variant } => {
-                variant == "commanderBanner" || self.war_god_per_mille().is_some()
+                matches!(variant.as_str(), "commanderBanner" | "commanderBannerV2") || self.war_god_per_mille().is_some()
                     || self.manual_rate().is_some()
                     || crate::new_hex::description(self).is_some()
             }
@@ -378,8 +378,8 @@ impl Rule {
             Self::PostGame { .. } => (
                 "伤害尾数与开局日期尾数相同者，失去本局奖励资格；最低者除外。".into(),
                 "全房唯一。比较同队房间成员的最终结算伤害，可同时影响多人，包含持牌者；并列最低均受保护。日期按北京时间开局当天固定，跨午夜不变。不改伤害；奖励按房间约定执行。".into()),
-            Self::Milestone { .. } => (
-                "斩帅或夺旗完成一项加6%，两项全成加15%。".into(),
+            Self::Milestone { variant } => (
+                if variant == "commanderBannerV2" { "斩帅或夺旗完成一项加10%，两项全成共加30%。" } else { "斩帅或夺旗完成一项加6%，两项全成加15%。" }.into(),
                 "斩帅：击杀敌方伤害王至少2次且本方独占最多；敌方并列伤害王合并计算。夺旗：拿下敌方水晶最后一击，按客户端水晶击杀归属判定（不区分攻击方式）。缺失的条件不判成功；同牌不叠加。".into()),
             Self::Interaction{variant} if variant=="mercy" => (
                 "若原伤不垫底，拿出自身8%伤害赠予最低者。".into(),
@@ -820,7 +820,7 @@ pub(crate) fn evaluate(
                 0.0,
                 "赛后互动在最终伤害确定后统一判定，不改变伤害分数".into(),
             ),
-            Rule::Milestone { .. } => {
+            Rule::Milestone { variant } => {
                 let team: Vec<_> = report
                     .players
                     .iter()
@@ -858,6 +858,8 @@ pub(crate) fn evaluate(
                 };
                 (
                     d * match successes {
+                        2 if variant == "commanderBannerV2" => 0.30,
+                        1 if variant == "commanderBannerV2" => 0.10,
                         2 => 0.15,
                         1 => 0.06,
                         _ => 0.0,

@@ -2342,6 +2342,7 @@
   .room-friends-tab { position: fixed; right: 0; top: 42%; z-index: 35; display: grid; gap: 6px; justify-items: center; padding: 14px 8px; border: 1px solid #7796a570; border-right: 0; border-radius: 8px 0 0 8px; background: #193647f0; color: #dcebf2; box-shadow: -2px 3px 12px #08151d40; cursor: pointer; }
   .room-friends-tab svg { width: 19px; height: 19px; }
   .room-friends-tab span { font-size: 11px; }
+  .room-friends-tab[data-pending-requests]::after { content: ''; position: absolute; top: 6px; right: 5px; width: 9px; height: 9px; border-radius: 50%; background: #ff565f; box-shadow: 0 0 0 2px #193647; pointer-events: none; }
   .room-friends-tab:hover { color: var(--accent); border-color: var(--accent); }
   @media (max-width: 600px) {
     .room-session-layout { padding-inline: 14px; }

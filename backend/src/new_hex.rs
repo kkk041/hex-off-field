@@ -40,6 +40,10 @@ pub(crate) fn description(rule: &Rule) -> Option<(&'static str, &'static str)> {
                 "同队开黑满3人时，用其他房间队友的原始伤害平均值替代你的伤害。",
                 "3人取另外2人，4人取另外3人，5人取另外4人。平均值向下取整，好友互动仍可影响结算。",
             ),
+            "slowCookTiered" => (
+                "前10分钟不加伤。之后每满1分钟加1.0%，20分钟后每满1分钟加1.2%。",
+                "按原始伤害分段累计。20:00加10%，21:00加11.2%，25:00加16%。",
+            ),
             "slowCook" => (
                 "每打满一分钟，伤害加0.8%。",
                 "按整分钟累计，基于原始伤害计算。",
@@ -63,6 +67,10 @@ pub(crate) fn description(rule: &Rule) -> Option<(&'static str, &'static str)> {
             "scars60" => (
                 "用本局总承伤的60%替代你的原始伤害。",
                 "结果向下取整。缺少承伤数据时沿用原始伤害，好友互动仍可影响结算。",
+            ),
+            "slapThreeQuarters" => (
+                "每有1点控制得分，伤害加0.75%。",
+                "按赛后控制得分计算。例如20点控制得分加15%原始伤害。",
             ),
             "slapQuarter" => (
                 "每有1点控制得分，伤害加0.25%。",
@@ -222,6 +230,12 @@ pub(crate) fn personal(
                 )
             }
         }
+        "slowCookTiered" => {
+            let first = (minutes - 10).clamp(0, 10);
+            let second = (minutes - 20).max(0);
+            let rate = first * 10 + second * 12;
+            (add_bonus(raw, rate), format!("{first} 分钟 × 1.0% ＋ {second} 分钟 × 1.2% ＝ 原伤的 {}.{}%。", rate / 10, rate % 10))
+        }
         "slowCook" => (
             add_bonus(raw, minutes * 8),
             format!("打满 {minutes} 分钟，每分钟加0.8%原伤。"),
@@ -260,13 +274,13 @@ pub(crate) fn personal(
                 None => (raw, "本局未读到承受伤害，继续使用原始伤害。".into()),
             }
         }
-        "slapQuarter" => match own.player.stats.get("timeCCingOthers") {
-            Some(&score) => (
-                // A quarter of a percent is exactly 1/400; round the total bonus once.
-                (i128::from(raw) + i128::from(raw) * i128::from(score) / 400)
-                    .clamp(0, i128::from(i64::MAX)) as i64,
-                format!("控制得分 {score}，每点加0.25%原伤。"),
-            ),
+        "slapQuarter" | "slapThreeQuarters" => match own.player.stats.get("timeCCingOthers") {
+            Some(&score) => {
+                let (quarters, label) = if variant == "slapQuarter" { (1, "0.25%") } else { (3, "0.75%") };
+                let bonus = (i128::from(raw) * i128::from(score)).saturating_mul(quarters) / 400;
+                ((i128::from(raw) + bonus).clamp(0, i128::from(i64::MAX)) as i64,
+                    format!("控制得分 {score}，每点加{label}原伤。"))
+            }
             None => (raw, "本局未读到控制得分，未追加伤害。".into()),
         },
         "slap" => match own.player.stats.get("timeCCingOthers") {

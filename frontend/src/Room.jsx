@@ -390,6 +390,15 @@ export default function Room({ room, user, pending, error: actionError, syncErro
         <RoomJourney room={room} syncError={syncError} />
       </section>
       <div className="room-session-notices">
+        {owner && !syncError && !room.gameflow && !choosing && notices[collectorStatus] && <section className="room-account-notice" aria-label="自动发牌提醒">
+          <div className="room-account-notice-heading">
+            <strong>自动发牌 · 等待连接 LOL</strong>
+            <button type="button" className="button quiet" onClick={openSettings}>检查连接</button>
+          </div>
+          <p role="status">{!desktop && ['offline', 'unpaired'].includes(collectorStatus)
+            ? <>请在玩 LOL 的电脑上运行<a href="/downloads/HexOffField-Collector.cmd" download>房主采集器</a>，保持房间页打开。连接后，下次选人会自动发牌。</>
+            : notices[collectorStatus]}</p>
+        </section>}
         {room.members.some(member => roomAccountMessage(member)) && <section className="room-account-notice" aria-label="房间游戏账号提醒" aria-live="polite">
           <div className="room-account-notice-heading"><strong>游戏账号提醒</strong><button type="button" className="button quiet" onClick={openSettings}>我的游戏账号</button></div>
           <ul>{room.members.filter(member => roomAccountMessage(member)).map(member => <li key={member.id} data-pending={member.identityIssue === 'unconfirmed' || undefined}>

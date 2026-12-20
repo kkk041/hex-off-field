@@ -54,6 +54,8 @@ struct App {
 struct Snapshot {
     user: Option<PublicUser>,
     room: Option<Room>,
+    #[serde(rename = "hasIncomingFriendRequests")]
+    has_incoming_friend_requests: bool,
     #[serde(rename = "roomInvitations")]
     room_invitations: Vec<crate::room_invites::RoomInvitation>,
     #[serde(rename = "collectorStatus")]
@@ -441,7 +443,12 @@ async fn snapshot(app: &App, user: Option<User>) -> ApiResult<Json<Snapshot>> {
         Some(user) => app.store.room_invitations(user.id).await?,
         None => vec![],
     };
+    let has_incoming_friend_requests = match &user {
+        Some(user) => app.store.has_incoming_friend_requests(user.id).await?,
+        None => false,
+    };
     Ok(Json(Snapshot {
+        has_incoming_friend_requests,
         room_invitations,
         user: public_user,
         room,

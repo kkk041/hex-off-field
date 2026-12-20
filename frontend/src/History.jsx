@@ -10,12 +10,13 @@ import SettlementBoard from './Settlement.jsx'
 import Pagination from './Pagination.jsx'
 import PostGameOutcome from './PostGameOutcome.jsx'
 import { cityAdjustmentText, cityEvents, isCityTie } from './city-events.js'
+import matchAssets from './match-art/catalog.json'
 import './history.css'
 
 const base = 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global'
 const defaultAssets = base + '/default'
 const localizedAssets = base + '/zh_cn'
-const emptyAssets = { champion: {}, item: {}, augment: {} }
+const sheets = import.meta.glob('./match-art/*.webp', { eager: true, import: 'default' })
 const catalogPaths = { champion: 'champion-summary', item: 'items', augment: 'cherry-augments' }
 const catalogRequests = new Map()
 const numbers = new Intl.NumberFormat('zh-CN')
@@ -45,22 +46,6 @@ function loadCatalog(kind) {
   return catalogRequests.get(kind)
 }
 
-export function useAssets({ champions = true, items = false, augments = false } = {}) {
-  const [assets, setAssets] = useState(emptyAssets)
-  useEffect(() => {
-    let active = true
-    const needs = { champion: champions, item: items, augment: augments }
-    for (const kind of Object.keys(catalogPaths)) {
-      if (!needs[kind]) continue
-      loadCatalog(kind).then(value => {
-        if (active && value) setAssets(previous => ({ ...previous, [kind]: value }))
-      })
-    }
-    return () => { active = false }
-  }, [champions, items, augments])
-  return assets
-}
-
 export function mode(game) {
   return queueNames[game.queueId] ?? modeNames[game.gameMode] ?? (game.queueId ? '其他模式' : '对局')
 }
@@ -85,7 +70,24 @@ function iconPath(path) {
 
 export function AssetIcon({ kind, id, assets, small = false }) {
   const [failed, setFailed] = useState('')
-  const entry = assets[kind][id]
+  const local = assets[kind][id]
+  const [fallback, setFallback] = useState(null)
+  const needsFallback = id > 0 && local?.tile == null
+  useEffect(() => {
+    if (!needsFallback) return
+    let active = true
+    loadCatalog(kind).then(rows => {
+      if (active) setFallback({ kind, id, entry: rows?.[id] })
+    })
+    return () => { active = false }
+  }, [needsFallback, kind, id])
+  const entry = (fallback?.kind === kind && fallback.id === id ? fallback.entry : null) || local
+  const tile = local?.tile
+  const sheet = tile == null ? null : sheets[`./match-art/${kind}-${Math.floor(tile / 64)}.webp`]
+  const spriteStyle = sheet ? {
+    backgroundImage: `url("${sheet}")`, backgroundSize: '800% 800%',
+    backgroundPosition: `${(tile % 8) * 100 / 7}% ${(Math.floor(tile / 8) % 8) * 100 / 7}%`,
+  } : undefined
   const names = { champion: '英雄', item: '装备', augment: '海克斯' }
   const title = entry?.nameTRA || entry?.name || (id ? `${names[kind]}名称暂不可用` : '空槽')
   const url = kind === 'champion' && id
@@ -93,7 +95,7 @@ export function AssetIcon({ kind, id, assets, small = false }) {
     : iconPath(entry?.augmentSmallIconPath || entry?.iconPath)
   const rarity = kind === 'augment' ? entry?.rarity?.replace(/^k/, '').toLowerCase() : undefined
   return <span className={`history-icon history-icon-${kind}${small ? ' is-small' : ''}`} title={title} data-rarity={rarity}>
-    {url && url !== failed
+    {sheet ? <span role="img" aria-label={title} className="history-icon-sprite" style={spriteStyle} /> : url && url !== failed
       ? <img src={url} alt={title} loading="lazy" referrerPolicy="no-referrer" onError={() => setFailed(url)} />
       : <span aria-label={title}>{id ? names[kind] : '·'}</span>}
   </span>
@@ -187,15 +189,10 @@ function TeamPanel({ id, players, assets, ours = false, knownSide = true }) {
   </section>
 }
 
-function MatchDetail({ game, heading, chart: sharedChart, visible = true }) {
+function MatchDetail({ game, heading, chart: sharedChart }) {
   const [localChart, setChart] = useState(false)
   const chart = sharedChart ?? localChart
-  const showLoadout = visible && !chart
-  const assets = useAssets({
-    champions: visible,
-    items: showLoadout && game.players.some(({ stats }) => itemKeys.some(key => stats[key] > 0)),
-    augments: showLoadout && game.players.some(({ stats }) => augmentKeys.some(key => stats[key] > 0)),
-  })
+  const assets = matchAssets
   const sides = orderedTeams(game)
   const ownTeam = ourTeamId(game)
   const ownPlayers = sides.find(([id]) => id === ownTeam)?.[1] ?? []
@@ -389,13 +386,13 @@ function RoomMatchContent({ game, assets, reload, lowestDamageEffect, compact = 
       <MatchRanking game={game} assets={assets} adjusted={view === 'adjusted' && !!game.settlement} />
     </> : <div className="match-view-panels">
       {game.settlement && <div className={`match-view-panel${view === 'adjusted' ? ' is-active' : ''}`} inert={view !== 'adjusted'} aria-hidden={view !== 'adjusted'}><AdjustedMatch game={game} assets={assets} chart={chart} onReview={review} onVote={vote} lowestDamageEffect={lowestDamageEffect} /></div>}
-      <div className={`match-view-panel${view === 'original' || !game.settlement ? ' is-active' : ''}`} inert={view !== 'original' && !!game.settlement} aria-hidden={view !== 'original' && !!game.settlement}><MatchDetail game={game} chart={chart} visible={view === 'original' || !game.settlement} /></div>
+      <div className={`match-view-panel${view === 'original' || !game.settlement ? ' is-active' : ''}`} inert={view !== 'original' && !!game.settlement} aria-hidden={view !== 'original' && !!game.settlement}><MatchDetail game={game} chart={chart} /></div>
     </div>}
   </>
 }
 
 export function LatestRoomResult({ game, reload, lowestDamageEffect }) {
-  const assets = useAssets()
+  const assets = matchAssets
   if (!game) return null
 
   return <div className="room-result-content">
@@ -416,7 +413,7 @@ export default function History({ selection, user, collectorStatus, openSettings
   const { data: game, error: gameError, retry: retryGame } = useRoomHistoryData(
     selectedKey && `/matches/${selectedKey}`,
   )
-  const assets = useAssets()
+  const assets = matchAssets
   const heading = useRef(null)
 
   useEffect(() => { heading.current?.focus() }, [])

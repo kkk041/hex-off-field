@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { request } from './api.js'
-import { AssetIcon, mode, useAssets } from './History.jsx'
+import { AssetIcon, mode } from './History.jsx'
+import assets from './match-art/catalog.json'
 import HexCardBadge from './HexCardBadge.jsx'
 import PostGameOutcome from './PostGameOutcome.jsx'
 import useAdminResource from './useAdminResource.js'
@@ -43,7 +44,6 @@ export function AdminGameDetail({ record, close }) {
   const path = `/admin/games/${encodeURIComponent(record.roomKey)}/${encodeURIComponent(record.platformId)}/${encodeURIComponent(record.gameId)}`
   const resource = useAdminResource(path)
   const data = resource.data
-  const assets = useAssets({ items: Boolean(data), augments: Boolean(data) })
   return <AdminModal title={`房间 ${record.roomCode} · 对局详情`} close={close}>
     {resource.loading && <p className="admin-feedback" role="status">正在读取本局详细记录…</p>}
     {resource.error && <AdminError error={resource.error} retry={resource.retry} />}
@@ -70,7 +70,6 @@ export function AdminUserDetail({ user, close, viewGames, viewAnalytics, refresh
   const [historyPage, setHistoryPage] = useState(0)
   const resource = useAdminResource(`/admin/users/${user.id}?page=${historyPage}`)
   const data = resource.data
-  const assets = useAssets()
   async function change(permission) {
     setBusy(true); setActionError('')
     try {

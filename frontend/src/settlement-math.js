@@ -66,6 +66,11 @@ export function calculationFacts(result, game) {
       case 'changeDigit': return [['换算方式', '随机抽一位数字，翻倍或减半']]
       case 'roomAverage': return [['换算方式', '同队四名房间成员的原始伤害平均值']]
       case 'roomAverageFlexible': return [['触发条件', '至少 3 名房间成员同队参赛'], ['换算方式', '其余同队房间成员的原始伤害平均值，向下取整后替代原伤']]
+      case 'slowCookTiered': {
+        const first = Math.min(10, Math.max(0, minutes - 10))
+        const second = Math.max(0, minutes - 20)
+        return [['10至20分钟', fmt(first) + ' 分钟 × 1.0%'], ['20分钟以后', fmt(second) + ' 分钟 × 1.2%'], ['累计加成', percent((first * 10 + second * 12) / 1000)]]
+      }
       case 'slowCook': return [['打满分钟数', fmt(minutes)], ['加成比例', percent(minutes * .008)]]
       case 'quickDraw': return [['打满分钟数', fmt(minutes)], ['伤害变化', percent((250 - minutes * 8) / 1000)]]
       case 'enchanterHealBonus': return [['总治疗量', fmt(stat(player, 'totalHeal'))], ['治疗转化比例', '100%']]
@@ -78,6 +83,7 @@ export function calculationFacts(result, game) {
         const baseline = Number.isFinite(taken) ? `${fmt(taken)} × ${rate}% = ${fmt(Math.floor(taken * rate / 100))}（向下取整）` : '缺少承伤数据，沿用原始伤害'
         return [['总承受伤害', fmt(taken)], ['替代原伤', baseline]]
       }
+      case 'slapThreeQuarters': return [['控制得分', fmt(stat(player, 'timeCCingOthers'))], ['每点加成', '原始伤害的0.75%']]
       case 'slapQuarter': return [['控制得分', fmt(stat(player, 'timeCCingOthers'))], ['每点加成', '原始伤害的0.25%']]
       case 'slap': return [['控制得分', fmt(stat(player, 'timeCCingOthers'))], ['每点加成', '原始伤害的0.1%']]
     }
@@ -94,7 +100,7 @@ export function calculationFacts(result, game) {
       ['其他队友最高次数', verified ? fmt(Math.max(...peers.map(p => stat(p, 'hexDamageLeaderKills')))) : '未提供'],
       ['斩帅判定', '至少2次且独占本方最多；敌方伤害王并列时合并计算'],
       ['水晶最后一击', stat(player, 'nexusKills') === 1 ? '客户端记录归属本人' : stat(player, 'nexusKills') === 0 ? '不归属本人' : '缺少记录，未判成功'],
-      ['奖励规则', '成功一项：原伤×6%；成功两项：原伤×15%；不累加成21%']]
+      ['奖励规则', rule.variant === 'commanderBannerV2' ? '完成一项加10%，两项全成共加30%' : '成功一项：原伤×6%；成功两项：原伤×15%；不累加成21%']]
   }
   if (rule?.kind === 'conversion') {
     const enchanter = rule.metric === 'enchanterTotalHeal'

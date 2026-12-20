@@ -333,6 +333,8 @@
   background: var(--ui-panel, var(--ui-input));
 }
 .room-account-notice-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.room-account-notice > p { margin: 6px 0 0; font-size: 14px; line-height: 1.6; }
+.room-account-notice > p a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
 .room-account-notice ul { display: grid; gap: 8px; padding: 0; margin: 8px 0 0; list-style: none; }
 .room-account-notice li { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 13px; line-height: 1.6; }
 .room-account-notice li > strong { color: var(--accent); }

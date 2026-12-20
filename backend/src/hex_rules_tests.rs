@@ -755,6 +755,15 @@ fn duration_damage_taken_and_control_use_the_requested_rates() {
     ] {
         assert_eq!(score(&game, crate::draft::catalog_card(id).unwrap()).0, expected);
     }
+    let tiered = crate::draft::catalog_card("v15_slow_cook_r2").unwrap();
+    for (seconds, expected) in [(600, 10000), (659, 10000), (660, 10100), (1200, 11000), (1259, 11000), (1260, 11120), (1500, 11600)] {
+        game.game_duration = seconds;
+        assert_eq!(score(&game, tiered).0, expected);
+    }
+    let slap = crate::draft::catalog_card("v15_slap_r3").unwrap();
+    assert_eq!(score(&game, slap).0, 12625);
+    game.players[0].stats.remove("timeCCingOthers");
+    assert_eq!(score(&game, slap).0, 10000);
     game.game_duration = 32 * 60;
     let (damage, reason) = score(&game, crate::draft::catalog_card("v15_quick_draw").unwrap());
     assert_eq!(damage, 9940);
@@ -1602,11 +1611,15 @@ fn commander_banner_uses_independent_evidence_and_never_rewards_tied_or_zero_kil
     assert_eq!(score(&r, card).0, 10600); // All zero must not count as most.
     r.players[0].stats.insert("hexDamageLeaderKills".into(), 2);
     assert_eq!(score(&r, card).0, 11500);
+    let updated = crate::draft::catalog_card("v4_tactic_commander_banner_r2").unwrap();
+    assert_eq!(score(&r, updated).0, 13000);
     r.players[1].stats.insert("hexDamageLeaderKills".into(), 2);
     assert_eq!(score(&r, card).0, 10600); // Ties fail unique most.
+    assert_eq!(score(&r, updated).0, 11000);
     r.players[1].stats.insert("hexDamageLeaderKills".into(), 1);
     r.players[0].stats.insert("nexusKills".into(), 0);
     assert_eq!(score(&r, card).0, 10600); // Commander alone.
+    assert_eq!(score(&r, updated).0, 11000);
     r.players[0].stats.remove("nexusKills");
     assert_eq!(score(&r, card).0, 10600);
     r.players[2].stats.remove("hexTimelineVerified");
@@ -1614,6 +1627,7 @@ fn commander_banner_uses_independent_evidence_and_never_rewards_tied_or_zero_kil
     r.players[0].stats.insert("nexusKills".into(), 1);
     r.winning_team_id = Some(200);
     assert_eq!(score(&r, card).0, 10000); // Never a losing-team nexus credit.
+    assert_eq!(score(&r, updated).0, 10000);
 }
 
 #[test]

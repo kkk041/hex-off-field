@@ -1926,5 +1926,45 @@
         "variant": "strong15"
       }
     }
+  },
+  {
+    "family": "v15_slow_cook",
+    "card": {
+      "id": "v15_slow_cook_r2",
+      "category": "增伤",
+      "name": "慢炖",
+      "effect": "",
+      "rule": {
+        "kind": "milestone",
+        "variant": "slowCookTiered"
+      }
+    }
+  },
+  {
+    "family": "v15_slap",
+    "replaces": "v15_slap_r2",
+    "card": {
+      "id": "v15_slap_r3",
+      "category": "增伤",
+      "name": "扇巴掌",
+      "effect": "",
+      "rule": {
+        "kind": "milestone",
+        "variant": "slapThreeQuarters"
+      }
+    }
+  },
+  {
+    "family": "v4_tactic_commander_banner",
+    "card": {
+      "id": "v4_tactic_commander_banner_r2",
+      "category": "增伤",
+      "name": "斩帅夺旗",
+      "effect": "",
+      "rule": {
+        "kind": "milestone",
+        "variant": "commanderBannerV2"
+      }
+    }
   }
 ]

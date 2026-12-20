@@ -472,6 +472,12 @@ impl Store {
         Ok(())
     }
 
+    pub async fn has_incoming_friend_requests(&self, user_id: i64) -> Result<bool, StoreError> {
+        Ok(sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM friendships f JOIN users sender ON sender.id=f.requested_by
+            WHERE (f.user_low=?1 OR f.user_high=?1) AND f.requested_by<>?1 AND f.accepted_at IS NULL AND sender.disabled=0)")
+            .bind(user_id).fetch_one(&self.0).await?)
+    }
+
     pub async fn friend_overview(&self, user_id: i64) -> Result<FriendOverview, StoreError> {
         let friends = sqlx::query_as(
             "SELECT u.id,CAST(u.friend_id AS TEXT) AS friend_id,u.nickname,u.avatar_updated_at,

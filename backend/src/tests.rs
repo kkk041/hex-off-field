@@ -2792,10 +2792,13 @@ async fn friends_use_public_ids_and_nickname_search_without_confusing_duplicate_
     let first_friends: Value = api.call("/friends", None, &first_cookie, "").await
         .error_for_status().unwrap().json().await.unwrap();
     assert_eq!(first_friends["incoming"][0]["friendId"], "0");
+    assert_eq!(api.state(&first_cookie).await["hasIncomingFriendRequests"], true);
+    assert_eq!(api.state(&owner_cookie).await["hasIncomingFriendRequests"], false);
 
     let accepted: Value = api.post("/friends/respond", json!({"friendId":"0","accept":true}), &first_cookie).await
         .error_for_status().unwrap().json().await.unwrap();
     assert_eq!(accepted["friends"][0]["friendId"], "0");
+    assert_eq!(api.state(&first_cookie).await["hasIncomingFriendRequests"], false);
     let owner_friends: Value = api.call("/friends", None, &owner_cookie, "").await
         .error_for_status().unwrap().json().await.unwrap();
     assert_eq!(owner_friends["friends"][0]["friendId"], "1");

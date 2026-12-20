@@ -322,7 +322,7 @@ function LiveApp({ showHistory, historySelection, showAdmin, showLibrary, showPr
       {screen === 'lobby' && <Lobby code={code} setCode={setCode} pending={pending} error={error} act={act} clearError={clearError} heading={heading} />}
       {screen === 'room' && <Room key={room.code} room={room} user={user} pending={pending} error={error} syncError={syncError} siteResponseMs={siteResponseMs}
         act={act} openFriends={() => setFriendsOpen(true)} heading={heading} collectorStatus={collectorStatus} openSettings={openSettings} clearError={clearError} incomingBinding={incomingBinding || showBrand} />}
-      {user && <button className="room-friends-tab" aria-expanded={friendsOpen} aria-label="打开好友抽屉" onClick={() => setFriendsOpen(true)}><UsersRound aria-hidden="true" /><span>好友</span></button>}
+      {user && <button className="room-friends-tab" aria-expanded={friendsOpen} data-pending-requests={state.hasIncomingFriendRequests || undefined} aria-label={state.hasIncomingFriendRequests ? "打开好友抽屉，有待处理的好友申请" : "打开好友抽屉"} onClick={() => setFriendsOpen(true)}><UsersRound aria-hidden="true" /><span>好友</span></button>}
       {user && friendsOpen && !incomingBinding && !showBrand && <DeferredContent fallback={null}><FriendsDrawer key={user.id} user={user} room={room} close={() => setFriendsOpen(false)} /></DeferredContent>}
       {user && state?.roomInvitations?.length > 0 && <aside className="room-invitations" aria-label="收到的房间邀请">
         <details><summary>收到 {state.roomInvitations.length} 条开黑邀请</summary>
