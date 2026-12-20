@@ -9,8 +9,8 @@ use sha2::{Digest, Sha256};
 
 pub(crate) const REMAINING_GOLD: &str = "remainingGold";
 const ENCHANTER_TOTAL_HEAL: &str = "enchanterTotalHeal";
-const ENCHANTER_NAMES: &str = "索拉卡、娑娜、迦娜、卡尔玛、璐璐、娜美、赛娜、悠米、烈娜塔、米利欧、巴德、艾翁";
-const ENCHANTER_IDS: [i64; 12] = [16, 37, 40, 43, 117, 235, 267, 350, 427, 432, 888, 902];
+const ENCHANTER_NAMES: &str = "索拉卡、娑娜、迦娜、卡尔玛、璐璐、娜美、赛娜、悠米、烈娜塔、米利欧、巴德、艾翁、塔里克、洛";
+const ENCHANTER_IDS: [i64; 14] = [16, 37, 40, 43, 44, 117, 235, 267, 350, 427, 432, 497, 888, 902];
 
 #[derive(Clone, Deserialize, Serialize, Debug)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
