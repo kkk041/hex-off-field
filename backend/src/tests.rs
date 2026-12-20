@@ -1960,6 +1960,9 @@ async fn room_draft_refreshes_each_slot_once_and_locks_current_cards() {
     let accepted = api.state(late).await;
     assert!(accepted["room"]["draft"]["bindingInvite"].is_null());
     let draft = &accepted["room"]["draft"];
+    let bound_at = draft["twinBoundAt"].as_i64().expect("teammates see when the binding was accepted");
+    assert!(bound_at <= draft["serverNow"].as_i64().unwrap());
+    assert_eq!(api.state(host).await["room"]["draft"]["twinBoundAt"], bound_at);
     let selections = draft["selections"].as_array().unwrap();
     assert_eq!(selections.len(), 2);
     for (user, partner) in [(host_id, guest_id), (guest_id, host_id)] {

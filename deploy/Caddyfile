@@ -14,7 +14,7 @@
 		X-Frame-Options DENY
 		Referrer-Policy no-referrer
 		Permissions-Policy "camera=(), microphone=(), geolocation=()"
-		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://raw.communitydragon.org; connect-src 'self' http://127.0.0.1:38717 https://raw.communitydragon.org; font-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://raw.communitydragon.org; connect-src 'self' http://127.0.0.1:38717 https://raw.communitydragon.org; media-src 'self' blob: https://music.126.net https://*.music.126.net https://music.163.com https://*.music.163.com https://aqqmusic.tc.qq.com https://qqmusic.tc.qq.com https://*.qqmusic.tc.qq.com https://music.qq.com https://*.music.qq.com https://y.qq.com https://*.y.qq.com https://kugou.com https://*.kugou.com https://kugou.net https://*.kugou.net; font-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
 		-Server
 	}
 	# Avatar PNGs are hex-encoded in JSON. Match the backend's 325 KiB limit.
@@ -24,6 +24,9 @@
 	@otherBodies not path /api/profile/details
 	request_body @otherBodies {
 		max_size 160KB
+	}
+	handle /api/music/* {
+		reverse_proxy music:8791
 	}
 	handle /api/* {
 		reverse_proxy backend:8787 {

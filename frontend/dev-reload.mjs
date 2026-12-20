@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
 const backend = fileURLToPath(new URL('../backend/', import.meta.url))
-const port = 8787
+const port = Number(process.env.ROOM_WEB_DEV_PORT || 8787)
 const api = `http://127.0.0.1:${port}`
 
 function isInside(parent, file) {

@@ -10,6 +10,7 @@ import { useCollectorConnection, useDesktopCollector } from './useCollectorConne
 import DeferredContent from './DeferredContent.jsx'
 import Avatar from './Avatar.jsx'
 import Room, { BindingInviteDialog, ImperialBrandDialog } from './Room.jsx'
+import { RoomMusicProvider } from './RoomMusic.jsx'
 import { appliesImperialBrand, targetSelectionClosed } from './card-constraints.js'
 import { applySiteAppearance, readSiteAppearance, saveSiteAppearance } from './site-appearance.js'
 
@@ -257,20 +258,21 @@ function LiveApp({ showHistory, historySelection, showAdmin, showLibrary, showPr
 
   const drafting = screen === 'room' && !room.spectating && room.draft?.locked < room.draft?.participants
   const refreshInterval = drafting ? 1000 : 2000
+  const hasRoom = !!room
   useEffect(() => {
     if (!signedIn) return
-    function refreshWhenVisible() {
-      if (document.visibilityState === 'visible') void refresh()
+    function refreshWhenRelevant() {
+      if (hasRoom || document.visibilityState === 'visible') void refresh()
     }
-    const interval = window.setInterval(refreshWhenVisible, refreshInterval)
-    document.addEventListener('visibilitychange', refreshWhenVisible)
-    window.addEventListener('online', refreshWhenVisible)
+    const interval = window.setInterval(refreshWhenRelevant, refreshInterval)
+    document.addEventListener('visibilitychange', refreshWhenRelevant)
+    window.addEventListener('online', refreshWhenRelevant)
     return () => {
       window.clearInterval(interval)
-      document.removeEventListener('visibilitychange', refreshWhenVisible)
-      window.removeEventListener('online', refreshWhenVisible)
+      document.removeEventListener('visibilitychange', refreshWhenRelevant)
+      window.removeEventListener('online', refreshWhenRelevant)
     }
-  }, [signedIn, refresh, refreshInterval])
+  }, [signedIn, hasRoom, refresh, refreshInterval])
 
   useEffect(() => { heading.current?.focus() }, [screen])
 
@@ -349,9 +351,11 @@ function LiveApp({ showHistory, historySelection, showAdmin, showLibrary, showPr
       {!desktop && import.meta.env.VITE_ICP_NUMBER && <footer className="site-filing"><a href="https://beian.miit.gov.cn/" target="_blank" rel="noreferrer">{import.meta.env.VITE_ICP_NUMBER}</a></footer>}
     </>
 
-  return desktop
-    ? <DesktopShell screen={screen} user={user} room={room} pending={pending} collectorStatus={collectorStatus} logout={logout} openSettings={openSettings}>{content}</DesktopShell>
-    : content
+  return <RoomMusicProvider key={user?.id ?? "guest"} room={room}>
+    {desktop
+      ? <DesktopShell screen={screen} user={user} room={room} pending={pending} collectorStatus={collectorStatus} logout={logout} openSettings={openSettings}>{content}</DesktopShell>
+      : content}
+  </RoomMusicProvider>
 }
 
 export default function App() {

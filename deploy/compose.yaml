@@ -22,6 +22,16 @@ services:
     logging:
       driver: json-file
       options: {max-size: 10m, max-file: "3"}
+  music:
+    build:
+      context: ..
+      dockerfile: deploy/web.Dockerfile
+      target: music-runtime
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 192m
   web:
     build:
       context: ..
@@ -29,7 +39,7 @@ services:
       args:
         VITE_ICP_NUMBER: ${ICP_NUMBER:-}
     restart: unless-stopped
-    depends_on: [backend]
+    depends_on: [backend, music]
     environment:
       SITE_DOMAIN: ${SITE_DOMAIN:?Set SITE_DOMAIN}
       ACME_EMAIL: ${ACME_EMAIL:?Set ACME_EMAIL}

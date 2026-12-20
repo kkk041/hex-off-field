@@ -3,6 +3,7 @@ import { stat } from 'node:fs/promises'
 import { defineConfig, loadEnv } from 'vite'
 import react from '@vitejs/plugin-react'
 import { localUpdates } from './dev-reload.mjs'
+import { musicApi } from './music-api.mjs'
 
 function localCollectorDownload() {
   const download = new URL('./data/downloads/HexOffField-Collector.cmd', import.meta.url)
@@ -34,13 +35,18 @@ function localCollectorDownload() {
 export default defineConfig(({ mode }) => {
   const env = { ...loadEnv(mode, import.meta.dirname, 'ROOM_WEB_'), ...process.env }
   const apiTarget = env.ROOM_WEB_API_TARGET
-  const proxy = { '/api': apiTarget || 'http://127.0.0.1:8787' }
+  const proxy = { '/api': apiTarget || `http://127.0.0.1:${process.env.ROOM_WEB_DEV_PORT || 8787}` }
   const allowedHosts = env.ROOM_WEB_PUBLIC_ORIGIN
     ? [new URL(env.ROOM_WEB_PUBLIC_ORIGIN).hostname]
     : []
 
+  const music = {
+    name: 'hex-music-api',
+    configureServer(server) { server.middlewares.use(musicApi) },
+    configurePreviewServer(server) { server.middlewares.use(musicApi) },
+  }
   return {
-    plugins: [react(), localCollectorDownload(), localUpdates({ manageBackend: !apiTarget })],
+    plugins: [react(), music, localCollectorDownload(), localUpdates({ manageBackend: !apiTarget })],
     server: {
       host: '127.0.0.1', port: 5173, strictPort: true, proxy, allowedHosts,
       headers: { 'Cache-Control': 'no-store' },

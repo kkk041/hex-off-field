@@ -8,6 +8,7 @@ import HexCardBadge from './HexCardBadge.jsx'
 import { appliesImperialBrand, requiresConsent, targetSelectionClosed } from './card-constraints.js'
 import GameflowStatus from './GameflowStatus.jsx'
 import RoomNetworkStatus from './RoomNetworkStatus.jsx'
+import { RoomMusicNotice, RoomMusicSwitch } from './RoomMusic.jsx'
 import { cityEvents, cityRuleDetail, isolatedCityComparison } from './city-events.js'
 import DeferredContent from './DeferredContent.jsx'
 import useRoomHistoryData from './useRoomHistoryData.js'
@@ -390,6 +391,7 @@ export default function Room({ room, user, pending, error: actionError, syncErro
         <RoomJourney room={room} syncError={syncError} />
       </section>
       <div className="room-session-notices">
+        <div className="room-music-notices"><RoomMusicNotice />{!result && <RoomMusicSwitch />}</div>
         {owner && !syncError && !room.gameflow && !choosing && notices[collectorStatus] && <section className="room-account-notice" aria-label="自动发牌提醒">
           <div className="room-account-notice-heading">
             <strong>自动发牌 · 等待连接 LOL</strong>

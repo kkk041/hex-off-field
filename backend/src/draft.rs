@@ -201,6 +201,8 @@ struct Round {
     target_pick_retry_used: bool,
     party_confirmed: bool,
     party_started: bool,
+    twin_bound_at: Option<i64>,
+    city_music_at: Option<i64>,
     participants: i64,
     locked: i64,
     settled: bool,
@@ -286,6 +288,10 @@ pub struct DraftView {
     selections: Vec<SelectionView>,
     dealt_user_ids: Vec<i64>,
     binding_invite: Option<BindingInvite>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    twin_bound_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    city_music_at: Option<i64>,
     selected_slot: Option<i64>,
     automatic: bool,
 }
@@ -415,6 +421,7 @@ async fn latest_round(
 ) -> Result<Option<Round>, sqlx::Error> {
     sqlx::query_as(
         "SELECT r.id, r.deadline_at, r.little_k, r.city_solo_user_id, r.original_deadline_at, r.target_pick_retry_used, r.party_confirmed, r.party_started, r.reduced_city_bonus, r.isolated_city, COALESCE(r.finale_city, CASE WHEN r.burst_city=1 THEN 'quickRefine' ELSE r.shared_city END) AS shared_city, r.chaos_cap_enabled, r.rebel_user_id, r.rebel_issuer_user_id, r.simulation,
+            (SELECT MAX(locked_at) FROM hex_hands WHERE round_id = r.id AND binding_card_id IS NOT NULL) AS twin_bound_at, r.city_music_at,
             (SELECT COUNT(*) FROM hex_hands WHERE round_id = r.id) AS participants,
             (SELECT COUNT(*) FROM hex_hands WHERE round_id = r.id AND (selected_slot IS NOT NULL OR binding_card_id IS NOT NULL)) AS locked,
             EXISTS(SELECT 1 FROM room_match WHERE hex_round_id = r.id) AS settled
@@ -605,6 +612,8 @@ impl DraftView {
             selections,
             dealt_user_ids,
             binding_invite,
+            twin_bound_at: round.twin_bound_at.filter(|_| !round.settled),
+            city_music_at: round.city_music_at.filter(|_| !round.settled && matches!(city, Some(City::LittleK | City::Heartsteel | City::TotalMadness))),
             selected_slot: hand.as_ref().and_then(|hand| hand.selected_slot),
             automatic: hand.is_some_and(|hand| hand.automatic),
         }))
@@ -695,7 +704,7 @@ pub(crate) async fn deal_round(
         Some(City::PerfectFarewell)
     } else if forced.is_some() {
         forced
-    } else if let Some((previous_id, little_k, solo, shared, chaos_cap_enabled)) = previous {
+    } else if let Some((previous_id, little_k, solo, shared, chaos_cap_enabled)) = previous.clone() {
         let solo = if solo.is_some() {
             let previous_members: Vec<i64> = sqlx::query_scalar("SELECT user_id FROM hex_hands WHERE round_id=? ORDER BY user_id")
                 .bind(previous_id).fetch_all(&mut *connection).await?;
@@ -712,11 +721,25 @@ pub(crate) async fn deal_round(
     let city = city.filter(|city| *city != City::QuickRefineUnavailable);
     // These two cities replace individual rankings. Give the guaranteed rematch priority.
     let city = city.filter(|city| rebel.is_none() || !matches!(city, City::LittleK | City::Isolated(..)));
+    let opened_at = now();
+    let city_music_at = if matches!(city, Some(City::LittleK | City::Heartsteel | City::TotalMadness)) {
+        if forced.is_none() && previous.as_ref().is_some_and(|(_, little_k, _, shared, _)| {
+            if city == Some(City::LittleK) { *little_k } else { shared.as_deref() == city.map(City::id) }
+        }) {
+            // Roster changes may deal a new hand without drawing a new city.
+            sqlx::query_scalar::<_, Option<i64>>("SELECT city_music_at FROM hex_rounds WHERE id=?")
+                .bind(previous.as_ref().unwrap().0).fetch_one(&mut *connection).await?
+        } else {
+            Some(opened_at)
+        }
+    } else {
+        None
+    };
     let round_id: i64 = sqlx::query_scalar(
-        "INSERT INTO hex_rounds (room_id, deadline_at, little_k, city_solo_user_id, isolated_city, shared_city, chaos_cap_enabled, rebel_user_id, rebel_issuer_user_id, simulation, finale_city) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+        "INSERT INTO hex_rounds (room_id, deadline_at, little_k, city_solo_user_id, isolated_city, shared_city, chaos_cap_enabled, rebel_user_id, rebel_issuer_user_id, simulation, finale_city, city_music_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
     )
     .bind(room_id)
-    .bind(now() + ROUND_MS)
+    .bind(opened_at + ROUND_MS)
     .bind(city == Some(City::LittleK))
     .bind(city.and_then(City::solo_user_id))
     .bind(matches!(city, Some(City::Isolated(..))))
@@ -726,6 +749,7 @@ pub(crate) async fn deal_round(
     .bind(rebel.map(|(_, issuer)| issuer))
     .bind(simulation)
     .bind(city.and_then(City::finale_id))
+    .bind(city_music_at)
     .fetch_one(&mut *connection)
     .await?;
     let bodies: Vec<String> = sqlx::query_scalar(
@@ -1742,12 +1766,33 @@ mod unique_tests {
         assert!(latest_round(&mut tx, room_id).await.unwrap().unwrap().shared_city.is_none());
         let forced = deal_round(&mut tx, room_id, vec![owner], None, false).await.unwrap();
         assert_eq!(latest_round(&mut tx, room_id).await.unwrap().unwrap().shared_city.as_deref(), Some(city::HEARTSTEEL_ID));
+        let triggered_at = latest_round(&mut tx, room_id).await.unwrap().unwrap().city_music_at.unwrap();
         let reopened = deal_round(&mut tx, room_id, vec![owner], Some(forced), false).await.unwrap();
+        assert_eq!(latest_round(&mut tx, room_id).await.unwrap().unwrap().city_music_at, Some(triggered_at));
         assert_eq!(latest_round(&mut tx, room_id).await.unwrap().unwrap().shared_city.as_deref(), Some(city::HEARTSTEEL_ID));
         mark_party_round_started(&mut tx, owner).await.unwrap();
         let next = deal_round(&mut tx, room_id, vec![owner], None, false).await.unwrap();
         assert!(next > reopened);
         assert!(latest_round(&mut tx, room_id).await.unwrap().unwrap().shared_city.is_none());
+    }
+
+    #[tokio::test]
+    async fn little_k_music_timestamp_survives_redeal() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("little-k-music.sqlite")).await.unwrap();
+        let owner = store.register("little_k_host", "Host", "test").await.unwrap().id;
+        store.create_room(owner).await.unwrap();
+        let mut tx = store.room_write().await.unwrap();
+        let room_id = find_room(&mut tx, owner).await.unwrap().unwrap().id;
+        sqlx::query("UPDATE city_settings SET enabled=(id='littleK'), probability=100 WHERE id='littleK' OR enabled=1")
+            .execute(&mut *tx).await.unwrap();
+        let original = deal_round(&mut tx, room_id, vec![owner], None, false).await.unwrap();
+        let view = DraftView::load(&mut tx, room_id, owner).await.unwrap().unwrap();
+        assert_eq!(view.city, Some(city::LITTLE_K_ID));
+        let timestamp = view.city_music_at.unwrap();
+        deal_round(&mut tx, room_id, vec![owner], Some(original), false).await.unwrap();
+        let view = DraftView::load(&mut tx, room_id, owner).await.unwrap().unwrap();
+        assert_eq!(view.city_music_at, Some(timestamp));
     }
 
     #[tokio::test]
