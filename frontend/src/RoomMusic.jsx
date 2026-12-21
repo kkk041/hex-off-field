@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { Play, Volume1, Volume2, VolumeX } from 'lucide-react'
 import backgroundTrack from './assets/urf.mp3'
-import arrivalSound from './assets/ocean-arrival.wav'
+import arrivalSound from './assets/onepiece-arrival.mp3'
 import { requestMusic } from './music-client.js'
 import { timeoutSignal } from './request-timeout.js'
 
@@ -81,6 +81,15 @@ export function RoomMusicProvider({ room, children }) {
     else setBlocked(false)
   }, [clearCue, playBackground])
 
+  const failCue = useCallback(() => {
+    const cue = activeCue.current
+    if (!cue) return
+    clearTimeout(cue.startTimer)
+    const remaining = cue.introEndsAt - performance.now()
+    if (remaining > 0) cue.startTimer = setTimeout(finishCue, remaining)
+    else finishCue()
+  }, [finishCue])
+
   const playCue = useCallback(async () => {
     const cue = activeCue.current
     if (!cue) return
@@ -92,6 +101,7 @@ export function RoomMusicProvider({ room, children }) {
     }
     background.current.pause()
     arrival.current.pause()
+    if (!audio.current.hasAttribute('src')) return finishCue()
     try {
       await audio.current.play()
     } catch (error) {
@@ -119,7 +129,7 @@ export function RoomMusicProvider({ room, children }) {
     if (!blocked) return
     function retry(event) {
       if (event.target.closest?.('.music-controls')) return
-      if (audio.current.hasAttribute('src')) void playCue()
+      if (activeCue.current) void playCue()
       else if (enabled) playBackground()
     }
     window.addEventListener('click', retry, true)
@@ -173,20 +183,20 @@ export function RoomMusicProvider({ room, children }) {
     const requestedAt = performance.now()
     requestMusic('stream', { provider, id }, signal).then(({ src }) => {
       if (activeCue.current !== cue) return
-      if (signal.aborted || !src) return finishCue()
+      if (signal.aborted || !src) return failCue()
       const media = audio.current
       media.src = src
       if (offset > 0) media.currentTime = offset
       if (arrivalRemaining > 0) cue.startTimer = setTimeout(() => void playCue(), Math.max(0, arrivalRemaining - (performance.now() - requestedAt)))
       else void playCue()
     }).catch(() => {
-      if (activeCue.current === cue) finishCue()
+      if (activeCue.current === cue) failCue()
     })
-  }, [boundAt, cityAt, city, code, serverNow, clearCue, finishCue, playCue])
+  }, [boundAt, cityAt, city, code, serverNow, clearCue, finishCue, failCue, playCue])
 
   function changeEnabled(next) {
     if (next && activeCue.current) {
-      if (audio.current.hasAttribute('src')) void playCue()
+      void playCue()
       return
     }
     if (!next) {
@@ -226,7 +236,7 @@ export function RoomMusicProvider({ room, children }) {
     }} onEnded={event => {
       if (event.currentTarget.ended) finishCue()
     }} onError={event => {
-      if (event.currentTarget.error && event.currentTarget.hasAttribute('src')) finishCue()
+      if (event.currentTarget.error && event.currentTarget.hasAttribute('src')) failCue()
     }} />
     {children}
   </RoomMusic.Provider>
