@@ -587,8 +587,8 @@ fn multiple_bombs_add_raw_damage_deductions_without_compounding_or_rerolling() {
 
 #[test]
 fn all_catalog_cards_use_available_metrics_and_obey_caps() {
-    assert_eq!(CARDS.len(), 92);
-    assert_eq!(CARDS.iter().filter(|c| c.category == "趣味").count(), 22);
+    assert_eq!(CARDS.len(), 107);
+    assert_eq!(CARDS.iter().filter(|c| c.category == "趣味").count(), 33);
     assert_eq!(
         CARDS
             .iter()

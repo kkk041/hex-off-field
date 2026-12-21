@@ -945,7 +945,10 @@
     "category": "趣味",
     "name": "土块",
     "effect": "",
-    "rule": { "kind": "postGame", "variant": "damagePrediction" }
+    "rule": {
+      "kind": "postGame",
+      "variant": "damagePrediction"
+    }
   },
   {
     "id": "damage_loan",
@@ -1065,6 +1068,156 @@
     "rule": {
       "kind": "milestone",
       "variant": "killFocus"
+    }
+  },
+  {
+    "id": "adventure_consorts",
+    "category": "趣味",
+    "name": "朕要选妃",
+    "effect": "",
+    "rule": {
+      "kind": "postGame",
+      "variant": "consorts"
+    }
+  },
+  {
+    "id": "adventure_loveHate",
+    "category": "趣味",
+    "name": "因爱生恨",
+    "effect": "",
+    "rule": {
+      "kind": "postGame",
+      "variant": "loveHate"
+    }
+  },
+  {
+    "id": "adventure_prophecy",
+    "category": "趣味",
+    "name": "你最好是",
+    "effect": "",
+    "rule": {
+      "kind": "postGame",
+      "variant": "prophecy"
+    }
+  },
+  {
+    "id": "adventure_redPacket",
+    "category": "趣味",
+    "name": "见者有份",
+    "effect": "",
+    "rule": {
+      "kind": "postGame",
+      "variant": "redPacket"
+    }
+  },
+  {
+    "id": "adventure_undercover",
+    "category": "趣味",
+    "name": "无间道",
+    "effect": "",
+    "rule": {
+      "kind": "postGame",
+      "variant": "undercover"
+    }
+  },
+  {
+    "id": "adventure_regent",
+    "category": "趣味",
+    "name": "挟天子以令诸侯",
+    "effect": "",
+    "rule": {
+      "kind": "postGame",
+      "variant": "regent"
+    }
+  },
+  {
+    "id": "adventure_reckoning",
+    "category": "趣味",
+    "name": "秋后算账",
+    "effect": "",
+    "rule": {
+      "kind": "postGame",
+      "variant": "reckoning"
+    }
+  },
+  {
+    "id": "adventure_honest",
+    "category": "趣味",
+    "name": "老实人吃不了亏",
+    "effect": "",
+    "rule": {
+      "kind": "postGame",
+      "variant": "honest"
+    }
+  },
+  {
+    "id": "adventure_extermination",
+    "category": "增伤",
+    "name": "满门抄斩",
+    "effect": "",
+    "rule": {
+      "kind": "milestone",
+      "variant": "extermination"
+    }
+  },
+  {
+    "id": "adventure_oldEnemies",
+    "category": "增伤",
+    "name": "冤家路窄",
+    "effect": "",
+    "rule": {
+      "kind": "milestone",
+      "variant": "oldEnemies"
+    }
+  },
+  {
+    "id": "adventure_revenge",
+    "category": "增伤",
+    "name": "睚眦必报",
+    "effect": "",
+    "rule": {
+      "kind": "milestone",
+      "variant": "revenge"
+    }
+  },
+  {
+    "id": "adventure_softTarget",
+    "category": "增伤",
+    "name": "捏捏软柿子",
+    "effect": "",
+    "rule": {
+      "kind": "milestone",
+      "variant": "softTarget"
+    }
+  },
+  {
+    "id": "adventure_usurp",
+    "category": "趣味",
+    "name": "篡位",
+    "effect": "",
+    "rule": {
+      "kind": "postGame",
+      "variant": "usurp"
+    }
+  },
+  {
+    "id": "adventure_eradicate",
+    "category": "趣味",
+    "name": "斩草除根",
+    "effect": "",
+    "rule": {
+      "kind": "postGame",
+      "variant": "eradicate"
+    }
+  },
+  {
+    "id": "adventure_amnesty",
+    "category": "趣味",
+    "name": "赦免天下",
+    "effect": "",
+    "rule": {
+      "kind": "postGame",
+      "variant": "amnesty"
     }
   }
 ]

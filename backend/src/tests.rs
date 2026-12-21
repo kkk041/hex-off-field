@@ -1136,6 +1136,19 @@ async fn admin_permissions_versions_and_account_disable_are_enforced() {
         .await
         .unwrap();
     assert_eq!(api.state(&cookies[0]).await["user"]["isAdmin"], true);
+    for (city, probability) in [
+        ("onePiece", 5), ("banquet", 5), ("treasury", 5), ("tournament", 3),
+        ("emperor", 4), ("deathBook", 3), ("shuffle", 2), ("rebellion", 2),
+    ] {
+        let route = format!("/admin/cities/{city}");
+        assert_eq!(api.call(&route, None, &cookies[1], "").await.status(), 403);
+        let settings = api.call(&route, None, &cookies[0], "").await
+            .error_for_status().unwrap().json::<Value>().await.unwrap();
+        assert_eq!(settings, json!({"enabled": true, "probability": probability}));
+    }
+    let library = api.call("/cards", None, &cookies[1], "").await
+        .error_for_status().unwrap().json::<Vec<Value>>().await.unwrap();
+    assert_eq!(library.iter().filter(|card| card["id"].as_str().unwrap().starts_with("adventure_")).count(), 15);
     for route in [
         "/admin",
         "/admin/users",
@@ -1329,7 +1342,7 @@ async fn admin_permissions_versions_and_account_disable_are_enforced() {
         .json()
         .await
         .unwrap();
-    assert_eq!(overview["counts"]["cards"], 73);
+    assert_eq!(overview["counts"]["cards"], 88);
     assert!(
         overview["cards"]
             .as_array()
@@ -1414,6 +1427,51 @@ async fn admin_permissions_versions_and_account_disable_are_enforced() {
             .await
             .unwrap();
     assert_eq!(current, new_id);
+}
+
+#[tokio::test]
+async fn adventure_catalog_seeds_existing_databases_and_preserves_admin_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("adventure-catalog.sqlite");
+    let store = Store::open(&path).await.unwrap();
+    let current_sql = "SELECT id,body,enabled FROM hex_catalog WHERE family LIKE 'adventure_%' AND current=1 ORDER BY family";
+    let fresh: Vec<(String, String, bool)> = sqlx::query_as(current_sql)
+        .fetch_all(&store.0).await.unwrap();
+    assert_eq!(fresh.len(), 15);
+    for (_, body, enabled) in &fresh {
+        let card: crate::draft::Card = serde_json::from_str(body).unwrap();
+        assert!(*enabled);
+        assert!(!card.effect.is_empty());
+    }
+
+    // Model an existing installation that has not received any adventure cards.
+    sqlx::query("DELETE FROM hex_catalog WHERE family LIKE 'adventure_%'")
+        .execute(&store.0).await.unwrap();
+    store.0.close().await;
+    let store = Store::open(&path).await.unwrap();
+    let upgraded: Vec<(String, String, bool)> = sqlx::query_as(current_sql)
+        .fetch_all(&store.0).await.unwrap();
+    assert_eq!(upgraded, fresh);
+
+    let admin = store.register("catalog_admin", "管理员", LEGACY_HASH).await.unwrap();
+    let mut card = serde_json::from_str::<Value>(&fresh[0].1).unwrap();
+    card["name"] = json!("管理员保留的名称");
+    let edit = serde_json::from_value(json!({"id":fresh[0].0,"enabled":false,"card":card})).unwrap();
+    store.admin_save_card(admin.id, edit).await.unwrap().unwrap();
+    let saved: Vec<(String, String, bool)> = sqlx::query_as(current_sql)
+        .fetch_all(&store.0).await.unwrap();
+    assert!(!saved[0].2);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM hex_catalog")
+        .fetch_one(&store.0).await.unwrap();
+    store.0.close().await;
+
+    let reopened = Store::open(&path).await.unwrap();
+    let restarted: Vec<(String, String, bool)> = sqlx::query_as(current_sql)
+        .fetch_all(&reopened.0).await.unwrap();
+    assert_eq!(restarted, saved);
+    assert_eq!(sqlx::query_scalar::<_, i64>("SELECT count(*) FROM hex_catalog")
+        .fetch_one(&reopened.0).await.unwrap(), count);
+    reopened.0.close().await;
 }
 
 #[tokio::test]
