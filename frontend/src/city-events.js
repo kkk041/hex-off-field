@@ -1,4 +1,13 @@
 export const cityEvents = {
+  onePiece: {"route": "onePiece", "name": "ONE PIECE", "scope": "三人以上", "effect": "秘密决定，要不要独吞20000伤害宝藏。", "detail": "无人独吞全员平分，一人独吞全拿，两人各得10000。三人及以上独吞时宝藏消失，独吞者各扣5%结算伤害。12秒开场后开始60秒选择，超时默认平分。结算公开选择。"},
+  banquet: {"route": "banquet", "name": "鸿门宴", "scope": "三人以上", "effect": "敬一杯酒，留一杯酒。美酒加8%，毒酒扣4%。", "detail": "全房随机形成敬酒闭环，敬酒与换杯各30秒，超时随机。各人最终喝两杯，增幅合计为+16%、+4%或−8%。秘密选择赛后揭晓。"},
+  treasury: {"route": "treasury", "name": "富可敌国", "scope": "全房共享", "effect": "全员金币注入国库，首富额外获得6000伤害。", "detail": "房间参赛者人均获得金币达到12000、15000、18000时，分别全员加5%、10%、15%结算伤害。并列首富平分6000赏赐。"},
+  tournament: {"route": "tournament", "name": "天下第一武道会", "scope": "全房共享", "effect": "随机三项比试，每项冠军增加4000伤害。", "detail": "比赛项目从击杀、助攻、承伤、治疗、控制得分、金币、最高暴击中抽取。并列冠军平分该项4000，独占三项冠军再加4000。"},
+  emperor: {"route": "emperor", "name": "功高震主", "scope": "上局冠军在场", "effect": "上局第一成为皇帝，先加15%。有人超过，皇位就动摇。", "detail": "按本局原始伤害比较，每位超过皇帝的人增加8%结算伤害，皇帝增幅减少5个百分点。屏蔽改变皇帝身份或退出排名的相关海克斯。"},
+  deathBook: {"route": "deathBook", "name": "生死簿", "scope": "全房共享", "effect": "每人一份秘密任务，对局结束统一揭晓。", "detail": "按英雄定位分配不同任务，达成奖励10%～18%结算伤害。包括逐个击杀、三杀、30助攻、连续击杀及参与一血一塔。"},
+  shuffle: {"route": "shuffle", "name": "乾坤未定", "scope": "全房共享", "effect": "全员锁牌后，海克斯随机向左或向右传一位。", "detail": "按房间座位传递。身份、跨局、提前指定及强制发放的牌不进入本城邦牌池。"},
+  rebellion: {"route": "rebellion", "name": "乱臣贼子", "scope": "隐藏联动", "effect": "秘密站队皇帝或反贼，获胜阵营加12%结算伤害。", "detail": "连续两局出现臣子或反贼剧情，且两位首领仍在场时才可能触发。首领不能换边，以两人的原始伤害定胜负，平局不加分，未选择默认拥护皇帝。"},
+
   littleK: {
     route: 'little-k',
     name: '小K子',
@@ -59,6 +68,7 @@ export function cityRuleDetail(city, damageCapPercent) {
 }
 
 export function cityAdjustmentText(adjustment) {
+  if (adjustment.kind === 'adventure') return adjustment.text
   if (adjustment.kind === 'perfectFarewell') {
     const prior = Number(adjustment.previousDamage).toLocaleString('zh-CN')
     return '前 ' + adjustment.previousGames + ' 局共 ' + prior + ' 原始伤害 · 加上本局原始伤害后取平均'

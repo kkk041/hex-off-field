@@ -1,8 +1,8 @@
 import useDismissibleMenus from './useDismissibleMenus.js'
 import ValidatedForm from './ValidatedForm.jsx'
-import { lazy, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { lazy, useCallback, useEffect, useRef, useState } from 'react'
 import {
-  ArrowRight, Bell, Eye, EyeOff, LogOut, UsersRound,
+  ArrowRight, Eye, EyeOff, LogOut, UsersRound,
 } from 'lucide-react'
 import { desktop, request } from './api.js'
 import { timeoutSignal } from './request-timeout.js'
@@ -11,9 +11,11 @@ import { useCollectorConnection, useDesktopCollector } from './useCollectorConne
 import DeferredContent from './DeferredContent.jsx'
 import Avatar from './Avatar.jsx'
 import Room, { BindingInviteDialog, ImperialBrandDialog } from './Room.jsx'
-import { RoomMusicProvider } from './RoomMusic.jsx'
+import { MusicControls, RoomMusicProvider } from './RoomMusic.jsx'
+import { OnePieceArrival } from './Adventure.jsx'
 import { appliesImperialBrand, targetSelectionClosed } from './card-constraints.js'
-import { applySiteAppearance, readSiteAppearance, saveSiteAppearance } from './site-appearance.js'
+import useSiteAppearance from './useSiteAppearance.js'
+import ThemeIcon, { ThemeContext } from './ThemeIcons.jsx'
 
 const Admin = lazy(() => import('./Admin.jsx'))
 const HexLibrary = lazy(() => import('./HexLibrary.jsx'))
@@ -28,15 +30,16 @@ function Header({ user, pending, logout, historyActive, adminActive, libraryActi
       <div className="frame topbar-inner">
         <a className="brand" href="#" aria-label="HexOffField首页"><img className="brand-logo" src={`${import.meta.env.BASE_URL}hexofffield-logo.png`} width="36" height="36" alt="" /><span className="brand-name">HexOffField</span></a>
         {user && <nav className="site-nav" aria-label="主导航">
-          <a href="#" aria-current={!historyActive && !adminActive && !libraryActive && !profileActive && !updatesActive ? 'page' : undefined}>开黑房间</a>
-          <a href="#cards" aria-current={libraryActive ? 'page' : undefined}>海克斯牌库</a>
-          <a href="#history" aria-current={historyActive ? 'page' : undefined}>对局战绩</a>
-          <a href="#profile" aria-current={profileActive ? 'page' : undefined}>个人中心</a>
-          {user.isAdmin && <a href="#admin" aria-current={adminActive ? 'page' : undefined}>管理后台</a>}
+          <a href="#" aria-current={!historyActive && !adminActive && !libraryActive && !profileActive && !updatesActive ? 'page' : undefined}><ThemeIcon name="room" />开黑房间</a>
+          <a href="#cards" aria-current={libraryActive ? 'page' : undefined}><ThemeIcon name="cards" />海克斯牌库</a>
+          <a href="#history" aria-current={historyActive ? 'page' : undefined}><ThemeIcon name="history" />对局战绩</a>
+          <a href="#profile" aria-current={profileActive ? 'page' : undefined}><ThemeIcon name="profile" />个人中心</a>
+          {user.isAdmin && <a href="#admin" aria-current={adminActive ? 'page' : undefined}><ThemeIcon name="admin" />管理后台</a>}
         </nav>}
+        <MusicControls />
         <div className="account">
           {user && <>
-            <a className="button quiet icon-button site-announcements" href="#updates" aria-label="更新公告" title="更新公告" aria-current={updatesActive ? 'page' : undefined}><Bell aria-hidden="true" /></a>
+            <a className="button quiet icon-button site-announcements" href="#updates" aria-label="更新公告" title="更新公告" aria-current={updatesActive ? 'page' : undefined}><ThemeIcon name="updates" /></a>
             <button className="button quiet icon-button" onClick={openFriends} aria-label="好友" title="好友"><UsersRound aria-hidden="true" /></button>
             <Avatar person={user} /><span className="account-name">{user.nickname}</span>
             {logout && <button className="button quiet icon-button" onClick={logout} disabled={!!pending} aria-label="退出登录" title="退出登录">
@@ -65,7 +68,7 @@ function AccountConflictDialog({ close, openSettings }) {
   </dialog>
 }
 
-function Auth({ pending, error, submit, clearError, requiresInvite }) {
+function Auth({ pending, error, submit, clearError }) {
   const [register, setRegister] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
 
@@ -103,8 +106,10 @@ function Auth({ pending, error, submit, clearError, requiresInvite }) {
           {register && <>
             <label htmlFor="nickname">昵称</label>
             <input id="nickname" name="nickname" autoComplete="nickname" placeholder="房间里的朋友会看到这个名字" required maxLength={40} />
+            <label htmlFor="invite-code">邀请码（选填）</label>
+            <input id="invite-code" name="inviteCode" inputMode="numeric" pattern="\s*([0-9]{6})?\s*"
+              data-pattern-message="请输入 6 位数字邀请码，或留空注册。" autoComplete="off" placeholder="6 位数字，可留空" />
           </>}
-          {register && requiresInvite && <><label htmlFor="invite-code">注册邀请码</label><input id="invite-code" name="inviteCode" type="text" inputMode="numeric" pattern="[0-9]{6}" required maxLength={6} autoComplete="off" placeholder="向超级管理员获取 6 位验证码" /></>}
           <label htmlFor="password">密码</label>
           <div className="password-field">
             <input id="password" name="password" type={showPassword ? 'text' : 'password'} required maxLength={128}
@@ -139,14 +144,14 @@ function Lobby({ code, setCode, pending, error, act, clearError, heading }) {
       </header>
       <div className="room-actions">
         <section className="action-panel" aria-labelledby="create-title">
-          <div className="action-heading"><h2 id="create-title">海克斯大乱斗</h2><p>最多五人，进房先选局外海克斯。</p></div>
+          <div className="action-heading"><h2 id="create-title"><ThemeIcon name="room" />海克斯大乱斗</h2><p>最多五人，进房先选局外海克斯。</p></div>
           <button className="button primary" disabled={!!pending} onClick={() => act('create', '/rooms')}>
             {pending === 'create' ? '正在创建…' : '创建房间'}<ArrowRight aria-hidden="true" />
           </button>
         </section>
         <section className="action-panel" aria-labelledby="join-title">
           <div className="action-heading">
-            <h2 id="join-title">加入好友房间</h2><label htmlFor="join-code">输入好友发来的 6 位房间码。</label>
+            <h2 id="join-title"><ThemeIcon name="join" />加入好友房间</h2><label htmlFor="join-code">输入好友发来的 6 位房间码。</label>
           </div>
           <ValidatedForm onSubmit={join}>
             <div className="join-fields">
@@ -168,7 +173,7 @@ function Lobby({ code, setCode, pending, error, act, clearError, heading }) {
 function LiveApp({ showHistory, historySelection, showAdmin, showLibrary, showProfile, showUpdates }) {
   const [state, setState] = useState(null)
   const [friendsOpen, setFriendsOpen] = useState(false)
-  const [siteAppearance, setSiteAppearance] = useState(readSiteAppearance)
+  const appearance = useSiteAppearance(!!state?.user)
   const [pending, setPending] = useState('')
   const [error, setError] = useState(null)
   const [syncError, setSyncError] = useState(false)
@@ -192,9 +197,10 @@ function LiveApp({ showHistory, historySelection, showAdmin, showLibrary, showPr
     && sessionStorage.getItem(brandKey) == null
   const isOwner = !!room && room.ownerId === user?.id
   const isRoomMember = !!room?.members?.some(member => member.id === user?.id)
-  const readsHistory = !!user && (showHistory || showProfile) && !isRoomMember && !!(user.riotId || user.pendingRiotId || user.gameAccounts?.length)
+  const canPair = !!user && user.accountStatus !== 'unselected'
+  const readsHistory = canPair && (showHistory || showProfile) && !isRoomMember && !!(user.riotId || user.pendingRiotId || user.gameAccounts?.length)
   const desktopCollectorStatus = useDesktopCollector(user, state?.collectorStatus)
-  const webCollectorStatus = useCollectorConnection(isRoomMember ? room.code : readsHistory ? 'history' : null, state?.collectorStatus, readsHistory, user?.id)
+  const webCollectorStatus = useCollectorConnection(isRoomMember && canPair ? room.code : readsHistory ? 'history' : null, state?.collectorStatus, readsHistory, user?.id)
   const collectorStatus = desktopCollectorStatus ?? webCollectorStatus
   useEffect(() => { if (!user?.accountStatus) setDismissedAccountConflict(null) }, [user?.accountStatus])
   useEffect(() => { setFriendsOpen(false) }, [user?.id, incomingBinding, showBrand])
@@ -207,16 +213,6 @@ function LiveApp({ showHistory, historySelection, showAdmin, showLibrary, showPr
   const clearError = () => setError(null)
   const logout = () => act('logout', '/auth/logout')
   const openSettings = () => { clearError(); window.location.hash = "profile" }
-
-  useLayoutEffect(() => { applySiteAppearance(siteAppearance) }, [siteAppearance])
-
-  function updateSiteAppearance(next) {
-    setSiteAppearance(current => {
-      const value = { ...current, ...next }
-      saveSiteAppearance(value)
-      return value
-    })
-  }
 
   const refresh = useCallback(async () => {
     if (mutating.current || inFlight.current) return
@@ -316,18 +312,21 @@ function LiveApp({ showHistory, historySelection, showAdmin, showLibrary, showPr
       <DeferredContent key={screen} fallback={<main id="main" className="frame loading" role="status">正在打开页面…</main>}>
         {screen === 'updates' && <SiteUpdates key={user.id} heading={heading} />}
         {screen === 'profile' && <Profile key={user.id} user={user} pending={pending} error={error} heading={heading} clearError={clearError}
-          siteAppearance={siteAppearance} setSiteAppearance={updateSiteAppearance}
+          appearance={appearance}
           saveProfile={body => act('profile', '/profile/details', body)}
-          saveAppearance={lowestDamageEffect => act('appearance', '/profile/appearance', { lowestDamageEffect })} saveRiot={riotId => act('bind', '/profile/riot-id', { riotId })} selectGameAccount={accountId => act('select-account', '/profile/game-account', { accountId })} />}
+          saveAppearance={lowestDamageEffect => act('appearance', '/profile/appearance', { lowestDamageEffect })}
+          saveRiot={riotId => act('bind', '/profile/riot-id', { riotId })}
+          selectGameAccount={accountId => act('select-account', '/profile/game-account', { accountId })}
+          deleteGameAccount={accountId => act('delete-account', '/profile/game-account/delete', { accountId })} />}
         {screen === 'cards' && <HexLibrary />}
-        {screen === 'admin' && (user.isAdmin ? <Admin currentUser={user} registrationRequiresInvite={state.registrationRequiresInvite} /> : <main id="main" className="frame workspace"><p>需要管理员权限。</p><a href="#">返回房间</a></main>)}
+        {screen === 'admin' && (user.isAdmin ? <Admin currentUser={user} /> : <main id="main" className="frame workspace"><p>需要管理员权限。</p><a href="#">返回房间</a></main>)}
         {screen === 'history' && <History key={`history-${user.id}`} selection={historySelection} user={user} collectorStatus={collectorStatus} openSettings={openSettings} hasRoom={!!room} />}
       </DeferredContent>
       {!state && screen !== 'updates' && <main id="main" className="frame loading" aria-live="polite">
         <p>{syncError ? '暂时打不开页面，请重试。' : '正在打开 HexOffField…'}</p>
         {syncError && <button className="button secondary" onClick={() => void refresh()}>重试</button>}
       </main>}
-      {screen === 'auth' && <Auth pending={pending} error={error?.message} clearError={clearError} requiresInvite={state.registrationRequiresInvite}
+      {screen === 'auth' && <Auth pending={pending} error={error?.message} clearError={clearError}
         submit={(action, body) => act(action, `/auth/${action}`, body)} />}
       {screen === 'lobby' && <Lobby code={code} setCode={setCode} pending={pending} error={error} act={act} clearError={clearError} heading={heading} />}
       {screen === 'room' && <Room key={room.code} room={room} user={user} pending={pending} error={error} syncError={syncError} siteResponseMs={siteResponseMs}
@@ -359,10 +358,13 @@ function LiveApp({ showHistory, historySelection, showAdmin, showLibrary, showPr
       {!desktop && import.meta.env.VITE_ICP_NUMBER && <footer className="site-filing"><a href="https://beian.miit.gov.cn/" target="_blank" rel="noreferrer">{import.meta.env.VITE_ICP_NUMBER}</a></footer>}
     </>
 
-  return <RoomMusicProvider key={user?.id ?? "guest"} room={room}>
-    {desktop
-      ? <DesktopShell screen={screen} user={user} room={room} pending={pending} collectorStatus={collectorStatus} logout={logout} openSettings={openSettings}>{content}</DesktopShell>
-      : content}
+  return <RoomMusicProvider room={room}>
+    <ThemeContext.Provider key={user?.id ?? 'guest'} value={appearance.theme.id}>
+      {desktop
+        ? <DesktopShell screen={screen} user={user} room={room} pending={pending} collectorStatus={collectorStatus} logout={logout} openSettings={openSettings}>{content}</DesktopShell>
+        : content}
+      <OnePieceArrival room={room} />
+    </ThemeContext.Provider>
   </RoomMusicProvider>
 }
 

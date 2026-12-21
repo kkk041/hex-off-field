@@ -14,6 +14,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             api::api_request,
+            api::api_avatar,
             collector::collector_status,
             collector::collector_pair,
             collector::collector_stop,

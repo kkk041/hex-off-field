@@ -385,6 +385,7 @@ pub(crate) fn apply_rank_effects(
         let points = (top / 10).min(i64::MAX - holder_damage);
         rows[holder].adjusted_damage += points;
         rows[target].adjusted_damage -= points;
+        if points > 0 { crate::adventure::penalty(&mut rows[target], entrants[holder].user_id); }
         if rows[target].display_damage.is_some() {
             rows[target].display_damage = Some(
                 rows[target]
@@ -451,6 +452,8 @@ pub(crate) fn apply_imperial_brand(
         row.display_damage = Some(row.adjusted_damage.to_string().chars().rev().collect());
     }
     crate::post_game::note(row, format!("臣子烙印 · {message}"));
+    crate::adventure::story(row, if approved { "loyalTo" } else { "rebelAgainst" }, serde_json::json!(entrants[holder].user_id));
+    if !approved && amount > 0 { crate::adventure::penalty(row, entrants[holder].user_id); }
     rows[holder].manual_review = Some(status);
     rows[holder].reason = Some(message);
 }

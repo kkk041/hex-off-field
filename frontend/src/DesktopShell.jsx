@@ -1,15 +1,17 @@
-import { Bell, ChartNoAxesCombined, Gamepad2, Layers3, LogOut, Settings, Shield, UserRound, UsersRound } from 'lucide-react'
+import { Gamepad2, LogOut, Settings } from 'lucide-react'
+import ThemeIcon from './ThemeIcons.jsx'
 import Avatar from './Avatar.jsx'
 import { DesktopUpdateButton } from './DesktopUpdates.jsx'
+import { MusicControls } from './RoomMusic.jsx'
 import './desktop.css'
 
 const navigation = [
-  ['room', '#', UsersRound, '开黑房间'],
-  ['history', '#history', ChartNoAxesCombined, '对局战绩'],
-  ['cards', '#cards', Layers3, '海克斯牌库'],
-  ['profile', '#profile', UserRound, '个人中心'],
-  ['updates', '#updates', Bell, '更新公告'],
-  ['admin', '#admin', Shield, '管理后台'],
+  ['room', '#', '开黑房间'],
+  ['history', '#history', '对局战绩'],
+  ['cards', '#cards', '海克斯牌库'],
+  ['profile', '#profile', '个人中心'],
+  ['updates', '#updates', '更新公告'],
+  ['admin', '#admin', '管理后台'],
 ]
 
 export default function DesktopShell({ screen, user, room, pending, collectorStatus, logout, openSettings, children }) {
@@ -25,16 +27,18 @@ export default function DesktopShell({ screen, user, room, pending, collectorSta
   }[collectorStatus] ?? ['账号待确认', '请在个人中心添加并选用这次要玩的游戏账号。']
 
   return <div className="desktop-app" data-screen={screen || 'loading'}>
+    {!user && <MusicControls compact />}
     {user && <aside className="desktop-rail">
       <a className="desktop-brand" href="#" aria-label="HexOffField"><img src={`${import.meta.env.BASE_URL}hexofffield-logo.png`} width="32" height="32" alt="" /><span>HexOffField</span></a>
       <nav aria-label="主导航" className="desktop-nav">
-        {navigation.filter(([id]) => id !== 'admin' || user.isAdmin).map(([id, href, Icon, label]) => (
+        {navigation.filter(([id]) => id !== 'admin' || user.isAdmin).map(([id, href, label]) => (
           <a key={id} href={href} aria-label={label} title={label} aria-current={id === active ? 'page' : undefined}>
-            <Icon aria-hidden="true" /><span>{id === 'room' && !room ? '房间大厅' : label}</span>
+            <ThemeIcon name={id} /><span>{id === 'room' && !room ? '房间大厅' : label}</span>
           </a>
         ))}
       </nav>
       <div className="desktop-rail-footer">
+        <MusicControls />
         <button className="desktop-connection" title={`${connectionDetail} 点击查看游戏账号设置。`} aria-label={`${connection}，点击查看游戏账号设置`} onClick={openSettings}>
           <Gamepad2 aria-hidden="true" /><span>{connection}</span><i aria-hidden="true" data-ready={collectorStatus === 'ready'} />
         </button>

@@ -2,10 +2,12 @@ import { createRoot } from 'react-dom/client'
 import App from './App.jsx'
 import { desktop } from './api.js'
 import DesktopUpdates from './DesktopUpdates.jsx'
-import { applySiteAppearance, readSiteAppearance } from './site-appearance.js'
+import { applySiteAppearance } from './site-appearance.js'
 import './styles.css'
 import './snow-ink.css'
 import './client-controls.css'
+import './room-music.css'
+import './series-themes.css'
 
-applySiteAppearance(readSiteAppearance())
+applySiteAppearance()
 createRoot(document.getElementById('root')).render(desktop ? <DesktopUpdates><App /></DesktopUpdates> : <App />)

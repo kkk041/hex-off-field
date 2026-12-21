@@ -107,17 +107,6 @@
   summary:focus-visible,
   a:focus-visible { outline: 2px solid var(--ui-tint); outline-offset: 3px; }
 
-  .room-member-popover {
-    padding: 20px;
-    border: 0;
-    border-radius: 16px;
-    background: var(--ui-panel);
-    box-shadow: 0 14px 48px #020b2059;
-  }
-
-  .room-member-popover { padding: 6px; }
-  .room-member-popover header { padding: 10px 12px; }
-  .room-member-popover > button { border-radius: 10px; padding: 12px; }
   .room-leave-dialog,
   .room-leave-dialog.room-kick-dialog,
   .binding-dialog {
@@ -193,7 +182,7 @@
   dialog::backdrop { background: rgb(8 18 31 / 20%); backdrop-filter: none; }
   .friends-drawer::backdrop { background: rgb(8 18 31 / 20%); }
   .room-member-popover,.hex-card-tooltip,.room-collector-tooltip,.room-options > div,
-  .room-team-card > header > .room-round-city p,.room-header-spectators > .room-spectators {
+  .room-header-spectators > .room-spectators {
     border: 0;
     border-radius: 14px;
     background: var(--ui-panel);

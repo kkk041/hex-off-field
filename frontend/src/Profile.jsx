@@ -1,11 +1,11 @@
 import ValidatedForm from './ValidatedForm.jsx'
 import { useEffect, useRef, useState } from 'react'
-import { BarChart3, Camera, Check, ChevronRight, Copy, Gamepad2, Palette, PencilLine, Sparkles, UserRound } from 'lucide-react'
+import { BarChart3, Camera, Check, ChevronRight, Copy, Gamepad2, Palette, PencilLine, Sparkles, Trash2, UserRound } from 'lucide-react'
 import Avatar from './Avatar.jsx'
 import CollectorDownload from './CollectorDownload.jsx'
 import PickAnalytics from './PickAnalytics.jsx'
 import LowestDamageSeal, { lowestDamageEffects, resolveLowestDamageEffect } from './LowestDamageSeal.jsx'
-import { backgroundOptions, themeOptions } from './site-appearance.js'
+import AppearanceSettings from './AppearanceSettings.jsx'
 import './profile-settings.css'
 import './profile-ios.css'
 
@@ -24,7 +24,31 @@ async function prepareAvatar(file) {
   return blob
 }
 
-export default function Profile({ user, pending, error, heading, clearError, saveProfile, saveRiot, selectGameAccount, saveAppearance, siteAppearance, setSiteAppearance }) {
+function DeleteAccountDialog({ account, pending, error, cancel, confirm }) {
+  const dialog = useRef(null)
+  useEffect(() => {
+    const element = dialog.current
+    element.showModal()
+    return () => element.close()
+  }, [])
+
+  return <dialog ref={dialog} className="room-leave-dialog profile-delete-dialog" aria-labelledby="delete-account-title"
+    onCancel={event => { event.preventDefault(); if (!pending) cancel() }}>
+    <h2 id="delete-account-title">移除游戏账号？</h2>
+    <p>将从你的账号列表移除 <strong>{account.riotId}</strong>，历史战绩会保留。</p>
+    {account.active && <p>你正在使用这个账号。移除后需要重新选择或添加账号才能同步对局。</p>}
+    {error?.action === 'delete-account' && <p className="error" role="alert">{error.message}</p>}
+    <div className="room-leave-actions">
+      <button type="button" className="button quiet" disabled={!!pending} onClick={cancel}>取消</button>
+      <button type="button" className="button room-confirm-leave" disabled={!!pending} onClick={confirm}>
+        {pending === 'delete-account' ? '移除中…' : '确认移除'}
+      </button>
+    </div>
+  </dialog>
+}
+
+export default function Profile({ user, pending, error, heading, clearError, saveProfile, saveRiot, selectGameAccount, deleteGameAccount, saveAppearance, appearance }) {
+  const [removingId, setRemovingId] = useState(null)
   const [section, setSection] = useState('account')
   const [editing, setEditing] = useState(false)
   const [editingRiot, setEditingRiot] = useState(false)
@@ -41,6 +65,7 @@ export default function Profile({ user, pending, error, heading, clearError, sav
   const nicknameInput = useRef(null)
   const riotInput = useRef(null)
   const accounts = user.gameAccounts ?? []
+  const removing = accounts.find(account => account.id === removingId)
   const status = user.riotId ? '已选用' : accounts.length ? '请选择账号' : '未添加'
 
   useEffect(() => {
@@ -165,21 +190,27 @@ export default function Profile({ user, pending, error, heading, clearError, sav
               <span className="profile-tool-icon" aria-hidden="true"><Gamepad2 /></span>
               <div className="profile-tool-label">
                 <h2>LOL 游戏账号 <span data-linked={status === '已选用'}>{status}</span></h2>
-                <p>{user.riotId ?? '添加游戏账号，选择这次要玩的一个'}</p>
+                <p>{user.riotId ?? (accounts.length ? '请选择这次要用的游戏账号' : '添加你正在玩的游戏账号')}</p>
               </div>
               <button type="button" className="button quiet profile-tool-action" aria-expanded={editingRiot} onClick={() => { clearError(); setEditingRiot(value => !value) }}>
                 {editingRiot ? '收起' : accounts.length ? '添加账号' : '绑定'}<ChevronRight aria-hidden="true" />
               </button>
             </div>
             {!!accounts.length && <div className="profile-game-accounts" role="group" aria-label="选择当前使用的游戏账号">
-              {accounts.map(account => <button key={account.id} type="button" className="profile-game-account"
-                aria-pressed={account.active} disabled={!!pending} onClick={() => { if (!account.active || account.lookupError || user.accountStatus) void selectGameAccount(account.id) }}>
-                <span className="profile-account-radio" aria-hidden="true">{account.active && <Check />}</span>
-                <strong>{account.riotId}</strong><span>{account.active ? account.lookupError ? '重新核对' : '当前使用' : '使用此账号'}</span>
-              </button>)}
-              <p className="profile-account-help">添加后就能选用，每次只使用一个。进入房间后，会根据队友同步的 LOL 队伍核对；有问题会提醒全房间。</p>
+              {accounts.map(account => <div key={account.id} className="profile-account-row" data-active={account.active}>
+                <button type="button" className="profile-game-account"
+                  aria-pressed={account.active} disabled={!!pending} onClick={() => { if (!account.active || account.lookupError || user.accountStatus) void selectGameAccount(account.id) }}>
+                  <span className="profile-account-radio" aria-hidden="true">{account.active && <Check />}</span>
+                  <strong>{account.riotId}</strong><span>{account.active ? account.lookupError ? '重新核对' : '当前使用' : '使用此账号'}</span>
+                </button>
+                <button type="button" className="profile-account-remove" title="移除游戏账号" aria-label={`移除 ${account.riotId}`}
+                  disabled={!!pending} onClick={() => { clearError(); setRemovingId(account.id) }}><Trash2 aria-hidden="true" /></button>
+              </div>)}
             </div>}
-            {user.accountStatus && <p className="error profile-tool-message" role="alert">{user.accountStatus === 'roomConflict'
+            {removing && <DeleteAccountDialog account={removing} pending={pending} error={error}
+              cancel={() => { setRemovingId(null); clearError() }}
+              confirm={async () => { if (await deleteGameAccount(removing.id)) setRemovingId(null) }} />}
+            {user.accountStatus && user.accountStatus !== 'unselected' && <p className="error profile-tool-message" role="alert">{user.accountStatus === 'roomConflict'
               ? '房间里已有队友使用这个账号，请选择其他账号。'
               : user.accountStatus === 'awaitingClient' ? '你选的账号和这台电脑登录的 LOL 账号不同，请确认这次要用哪个。'
               : '当前登录的 LOL 账号与所选账号不同，请在下面选择正在玩的账号。'}</p>}
@@ -196,29 +227,7 @@ export default function Profile({ user, pending, error, heading, clearError, sav
             <CollectorDownload />
           </section>
         </div>}
-        {section === 'appearance' && <section className="profile-settings-section" aria-label="外观设置">
-          <div className="profile-wallpaper-preview"><img src={backgroundOptions.find(option => option.id === siteAppearance.background)?.image} alt="当前主题背景" /></div>
-          <section className="profile-settings-group profile-visuals" aria-label="背景与主题色">
-          <div className="profile-background-picker" role="group" aria-label="选择背景">
-            {backgroundOptions.map(option => <button key={option.id} type="button"
-              className="profile-background-option" aria-label={option.label}
-              aria-pressed={siteAppearance.background === option.id}
-              onClick={() => setSiteAppearance({ background: option.id })}>
-              <img src={option.image} alt="" /><span>{option.label}</span><i aria-hidden="true"><Check /></i>
-            </button>)}
-          </div>
-          <div className="profile-theme-picker">
-            <span>主题色</span>
-            <div role="group" aria-label="选择主题色">
-              {themeOptions.map(option => <button key={option.id} type="button" title={option.label}
-                aria-label={option.label} aria-pressed={siteAppearance.theme === option.id}
-                style={{ '--swatch': option.accent }} onClick={() => setSiteAppearance({ theme: option.id })}>
-                <span aria-hidden="true" />
-              </button>)}
-            </div>
-          </div>
-          </section>
-        </section>}
+        {section === 'appearance' && <AppearanceSettings appearance={appearance} />}
         {section === 'effects' && <div className="profile-settings-section">
         <section className="profile-effect" aria-labelledby="profile-effect-title">
           <div className="profile-effect-controls">

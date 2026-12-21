@@ -150,6 +150,7 @@ impl Store {
             })
             .collect();
         let mut extras = RoundExtras::default();
+        extras.adventure = crate::adventure::load(&mut tx, request.round_id).await?;
         if city == Some(City::PerfectFarewell) {
             extras.farewell = farewell_history(&mut tx, &room.key, FarewellMatches::Simulated).await?;
         }

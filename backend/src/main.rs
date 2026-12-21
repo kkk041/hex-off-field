@@ -1,5 +1,6 @@
 mod admin;
 mod analytics;
+mod adventure;
 mod api;
 mod city;
 mod collector;

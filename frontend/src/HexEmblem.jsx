@@ -1,4 +1,5 @@
 import { useId } from 'react'
+import { Mail as GiftEnvelope } from 'lucide-react'
 import {
   Activity, Anchor, ArrowDownUp, AudioLines, Award, Binary,
   BookOpen, Bomb, Boxes, CalendarDays, Castle, CircleDot, Clover, Coins, Crown, Dices, Disc3, Equal, Plane,
@@ -18,6 +19,10 @@ const symbols = {
 }
 const palettes = { 增伤: ['#ebcc83', '#997637'], 趣味: ['#d8b4ff', '#8856b9'] }
 const newSymbols = {
+  consorts: Crown, loveHate: HeartPulse, prophecy: Crosshair, redPacket: GiftEnvelope,
+  undercover: Radio, regent: Crown, reckoning: BookOpen, honest: ShieldCheck,
+  extermination: Swords, oldEnemies: Repeat2, revenge: Flame, softTarget: Target,
+  usurp: Crown, eradicate: Swords, amnesty: Leaf,
   femaleKills: HeartRadar,
   bloodSwap: HeartPulse,
   claimCredit: Megaphone,

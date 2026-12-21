@@ -1739,7 +1739,10 @@ async fn city_draw_uses_configured_percentages_and_never_selects_two() {
     for (city, percentage) in [(City::LittleK, 10), (City::Isolated(5, 5), 2), (City::Heartsteel, 10), (City::ChaosUncapped, 5), (City::TotalMadness, 10)] {
         assert_eq!(results.iter().filter(|drawn| **drawn == Some(city)).count(), percentage);
     }
-    assert_eq!(results.iter().filter(|result| result.is_none()).count(), 63);
+    for (event, percentage) in [(crate::adventure::Event::OnePiece,5),(crate::adventure::Event::Banquet,5),(crate::adventure::Event::Treasury,5),(crate::adventure::Event::Tournament,3),(crate::adventure::Event::Emperor,4),(crate::adventure::Event::DeathBook,3),(crate::adventure::Event::Shuffle,2),(crate::adventure::Event::Rebellion,2)] {
+        assert_eq!(results.iter().filter(|drawn| **drawn == Some(City::Adventure(event))).count(), percentage);
+    }
+    assert_eq!(results.iter().filter(|result| result.is_none()).count(), 34);
     let quick_refine = crate::city::settings(&store.0, crate::city::QUICK_REFINE_ID).await.unwrap();
     assert!(!quick_refine.enabled);
     assert_eq!(quick_refine.probability, 10);
@@ -1748,6 +1751,7 @@ async fn city_draw_uses_configured_percentages_and_never_selects_two() {
     assert_eq!(draw(&store.0, 99, Some(5), 5).await.unwrap(), None);
     let chaos = crate::city::settings(&store.0, crate::city::CHAOS_ID).await.unwrap();
     assert!(!chaos.damage_cap_enabled);
+    sqlx::query("UPDATE city_settings SET enabled=0 WHERE id='banquet'").execute(&store.0).await.unwrap();
     sqlx::query("UPDATE city_settings SET damage_cap_enabled=1 WHERE id='chaos'")
         .execute(&store.0).await.unwrap();
     assert_eq!(draw(&store.0, 0, Some(5), 5).await.unwrap(), Some(City::Chaos));

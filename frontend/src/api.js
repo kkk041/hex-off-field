@@ -35,6 +35,13 @@ async function identifyTab() {
 
 export async function requestAvatar(userId, version, signal) {
   tab ??= identifyTab()
+  if (desktop) {
+    const tabId = await tab
+    if (signal?.aborted) throw abortReason(signal)
+    const bytes = await invoke('api_avatar', { userId, version, tab: tabId })
+    if (signal?.aborted) throw abortReason(signal)
+    return new Blob([bytes], { type: 'image/png' })
+  }
   const response = await fetch('/api/profile/avatar/' + userId + '/' + version, {
     headers: { 'X-Bridge-Tab': await tab }, signal,
   })

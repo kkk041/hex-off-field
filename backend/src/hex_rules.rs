@@ -148,7 +148,7 @@ fn fun_description(key: &str) -> Option<&'static str> {
 }
 
 impl Rule {
-    fn requires_enchanter(&self) -> bool {
+    pub(crate) fn requires_enchanter(&self) -> bool {
         match self {
             Self::Conversion { metric, .. } => metric == ENCHANTER_TOTAL_HEAL,
             Self::Boost { condition, .. } => condition.starts_with("enchanter"),
@@ -179,6 +179,7 @@ impl Rule {
         }
     }
     pub(crate) fn unique_key(&self) -> Option<&str> {
+        if crate::adventure::description(self).is_some() { return None; }
         match self {
             Self::PostGame { variant } if !matches!(variant.as_str(), "rebelHunt" | "damagePrediction") => Some(variant),
             Self::Milestone { variant } if matches!(variant.as_str(), "noItemsEight" | "noItemsSix") => Some("noItemsEight"),
@@ -190,7 +191,7 @@ impl Rule {
         }
     }
     pub(crate) fn requires_target(&self) -> bool {
-        matches!(self, Self::PostGame { variant } if matches!(variant.as_str(), "duel" | "twin" | "hatred" | "imperialBrand"))
+        matches!(self, Self::PostGame { variant } if matches!(variant.as_str(), "duel" | "twin" | "hatred" | "imperialBrand" | "consorts" | "undercover" | "prophecy"))
     }
     pub(crate) fn requires_consent(&self) -> bool {
         matches!(self, Self::PostGame { variant } if variant == "twin")
@@ -235,6 +236,7 @@ impl Rule {
     }
 
     fn extra_description(&self) -> Option<(&'static str, &'static str)> {
+        if let Some(description) = crate::adventure::description(self) { return Some(description); }
         Some(match self {
             Self::PostGame { variant } if variant == "claimCredit" => (
                 "我的表现很不错！赛后请队友投票，决定这局的伤害。",
@@ -774,6 +776,7 @@ pub(crate) fn evaluate(
     let Some(rule) = &card.rule else {
         return (raw, "未提供新版规则".into());
     };
+    if crate::adventure::description(rule).is_some() { return (raw, "按本局互动与挑战结果结算。".into()); }
     if rule.manual_rate().is_some() || rule.uses_damage_prediction() {
         return (raw, "等待房主确认挑战结果。".into());
     }

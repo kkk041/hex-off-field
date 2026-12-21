@@ -29,7 +29,7 @@ fn percent(raw: i64, n: i64) -> i64 {
 }
 
 /// Allocate a shared cap fairly, without depending on report/entrant iteration order.
-fn allocate(offers: &[(usize, i64)], capacity: i64, rows: &[ResultRow]) -> Vec<(usize, i64)> {
+pub(crate) fn allocate(offers: &[(usize, i64)], capacity: i64, rows: &[ResultRow]) -> Vec<(usize, i64)> {
     let sum: i128 = offers.iter().map(|(_, n)| *n as i128).sum();
     if sum <= capacity as i128 {
         return offers.to_vec();
@@ -75,6 +75,7 @@ fn apply_theft(entrants: &[Entrant<'_>], rows: &mut [ResultRow], fixed_scores: &
             }
             changes[source] += i128::from(taken);
             changes[target] -= i128::from(taken);
+            crate::adventure::penalty(&mut rows[target], entrants[source].user_id);
             let owner = rows[source].nickname.clone();
             let teammate = rows[target].nickname.clone();
             explain(&mut rows[source], format!("梁上君子 · 从{teammate}取得 {taken} 伤害"));
@@ -115,6 +116,8 @@ fn apply_blood_swap(
     let delta = (received - offered).clamp(-max_loss, max_gain);
     rows[holder].adjusted_damage += delta;
     rows[peer].adjusted_damage -= delta;
+    if delta > 0 { crate::adventure::penalty(&mut rows[peer], entrants[holder].user_id); }
+    if delta < 0 { crate::adventure::penalty(&mut rows[holder], entrants[peer].user_id); }
     let holder_name = rows[holder].nickname.clone();
     let peer_name = rows[peer].nickname.clone();
     explain(&mut rows[holder], format!(
@@ -182,6 +185,7 @@ pub(crate) fn apply(report: &MatchReport, entrants: &[Entrant<'_>], rows: &mut [
             };
             let amount = percent(rows[target].original_damage, rate);
             bomb_penalties[target] = bomb_penalties[target].saturating_add(amount);
+            if source != target && amount > 0 && rows[target].adjusted_damage > 0 { crate::adventure::penalty(&mut rows[target], entrants[source].user_id); }
             let target_name = rows[target].nickname.clone();
             explain(
                 &mut rows[target],
@@ -332,6 +336,7 @@ pub(crate) fn apply(report: &MatchReport, entrants: &[Entrant<'_>], rows: &mut [
                     deduction.min(4000)
                 };
                 penalties[target] = amount;
+                if amount > 0 && rows[target].adjusted_damage > 0 { crate::adventure::penalty(&mut rows[target], entrants[source].user_id); }
                 let name = rows[target].nickname.clone();
                 explain(&mut rows[source], format!("榜首威压：{name}扣除{amount}"));
                 explain(

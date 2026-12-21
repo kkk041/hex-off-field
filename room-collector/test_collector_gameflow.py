@@ -6,6 +6,14 @@ from room_results import RoomResults
 
 
 class GameflowTests(unittest.TestCase):
+    def test_champion_roster_carries_only_valid_identity_and_hero_pairs(self):
+        rows = [{"puuid": "player-1", "championId": 22}, {"puuid": "player-2", "championId": 16},
+                {"puuid": "", "championId": 1}, {"puuid": "player-3", "championId": True},
+                {"puuid": "player-4", "championId": 0}, None]
+        self.assertEqual(collector.champion_roster(rows), {"player-1": 22, "player-2": 16})
+        flow = collector.gameflow_from_session({"phase": "InProgress", "gameData": {"gameId": 123, "teamOne": rows}})
+        self.assertEqual(flow["champions"], {"player-1": 22, "player-2": 16})
+
     def test_queue_and_champion_select_are_polled_quickly(self):
         config = {"puuid": "host"}
         for phase in ["Matchmaking", "ReadyCheck", "ChampSelect"]:

@@ -15,6 +15,8 @@ const LOAN_AMOUNT: i64 = 20_000;
 
 #[derive(Clone, Default, Deserialize, Serialize)]
 pub(crate) struct RoundExtras {
+    #[serde(default)]
+    pub adventure: crate::adventure::State,
     pub history: BTreeMap<i64, usize>,
     pub loans: BTreeMap<i64, LoanAction>,
     pub claim: Option<Claim>,

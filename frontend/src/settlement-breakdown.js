@@ -41,10 +41,12 @@ export function settlementBreakdown(result, game) {
   const comparison = game.settlement?.cityComparison
   const adjustment = result.cityAdjustment
   const farewell = adjustment?.kind === 'perfectFarewell' || city === 'perfectFarewell'
+  const lateBonus = result.postGame?.lateBonus ?? 0
+  const afterCity = result.adjustedDamage - lateBonus
   const hasCityStage = Number.isFinite(result.preCityDamage)
-  const beforeCity = hasCityStage ? result.preCityDamage : result.adjustedDamage
+  const beforeCity = hasCityStage ? result.preCityDamage : afterCity
   // Saved totals are authoritative. Legacy prose never supplies numerical steps.
-  const notes = [...new Set([result.reason, ...(result.teamEffects ?? [])].filter(Boolean))]
+  const notes = [...new Set([result.reason, ...(result.teamEffects ?? []), ...(result.postGame?.notes ?? [])].filter(Boolean))]
     .filter((note, index, all) => !all.some((other, otherIndex) => otherIndex !== index && other.includes(note)))
   const hasInteractions = (result.teamEffects ?? []).some(note => !result.reason?.includes(note))
   const facts = card ? calculationFacts(result, game) : []
@@ -87,10 +89,15 @@ export function settlementBreakdown(result, game) {
     stages.push({
       kind: 'city', title: cityEvents[city]?.name ?? '城邦结算', summary,
       before: farewell ? result.originalDamage : result.preCityDamage,
-      after: result.adjustedDamage,
+      after: afterCity,
       amountKind: farewell ? 'replacement' : adjustment?.kind === 'totalMadness' ? 'transformation' : 'delta',
       resultLabel: '城邦结算后', notes: [], facts: [], formula, rounding,
     })
   }
+  if (lateBonus) stages.push({
+    kind: 'hex', card, title: '天子再次夺冠', summary: '额外增加自身原始伤害的5%',
+    before: afterCity, after: result.adjustedDamage, amountKind: 'delta',
+    resultLabel: '本局结算后', notes: [], facts: [],
+  })
   return stages
 }

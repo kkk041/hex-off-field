@@ -1,0 +1,55 @@
+.adventure-panel { padding: 16px 20px; margin: 10px 0; background: var(--ui-panel, #183847ed); border: 1px solid var(--ui-border, #8baebb45); border-radius: 14px; color: var(--ink, #edf4f5); }
+.adventure-panel header { display: flex; align-items: center; gap: 12px; }
+.adventure-panel header > svg { color: var(--accent); flex: none; width: 28px; height: 28px; }
+.adventure-panel h3 { margin: 0 0 4px; font: 600 17px var(--title-face, inherit); }
+.adventure-panel p { margin: 8px 0; font-size: 13px; line-height: 1.6; }
+.adventure-panel header p { margin: 0; }
+.adventure-panel time { margin-left: auto; flex: none; font-variant-numeric: tabular-nums; color: var(--accent); }
+.adventure-panel[data-city='onePiece'] { background: linear-gradient(120deg,#142e3df5,#122332f5); color: #f2e9cf; border-color: #c3a86b66; }
+.adventure-panel[data-city='onePiece'] header > svg { color: #ebcc83; }
+.adventure-treasure { display: grid; grid-template-columns: 130px 1fr; gap: 10px 20px; align-items: center; margin-top: 16px; }
+.adventure-treasure > div:first-child { display: flex; flex-direction: column; gap: 2px; }
+.adventure-treasure strong { font-size: 32px; font-family: Georgia,serif; color: #f1d48e; }
+.adventure-treasure p { grid-column: 1 / -1; color: #d6dece; margin: 0; }
+.adventure-options { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.adventure-options button { display: inline-flex; gap: 6px; align-items: center; min-height: 40px; }
+.adventure-options button[aria-pressed='true'] { color: var(--ink); background: var(--ui-primary); opacity: 1; }
+.adventure-private { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted, #b4cad4); }
+.adventure-sports { display: flex; flex-wrap: wrap; gap: 20px; margin-top: 12px; color: var(--accent); }
+.adventure-task { display: flex; gap: 8px; align-items: center; color: var(--accent); }
+.adventure-ring { overflow-wrap: anywhere; color: var(--accent); }
+.adventure-packets > div { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 0; }
+.adventure-packets > div > svg { color: #ed928e; }
+.adventure-packets button { margin-left: auto; }
+.onepiece-arrival { position: fixed; inset: 0; margin: 0; padding: 0; width: 100vw; height: 100dvh; max-width: none; max-height: none; border: 0; color: #f5dfaa; overflow: hidden; background: #071720; isolation: isolate; }
+.onepiece-arrival::backdrop { background: #030c14d9; }
+.arrival-ocean { position: absolute; inset: -4%; z-index: -2; background: linear-gradient(#081b25d9,#081b2599),url('./assets/backgrounds/series-09.jpg') center/cover; animation: ocean-emerge 12s ease-out both; animation-delay: var(--arrival-delay); }
+.arrival-map { position: absolute; width: min(74vw,900px); height: min(62vh,520px); left: 50%; top: 44%; background: #b99c67; color: #4f391f; border: 16px solid #c7ac75; transform: translate(-50%,-50%) rotate(-5deg); box-shadow: 0 24px 80px #0009; opacity: 0; animation: map-emerge 12s ease-out both; animation-delay: var(--arrival-delay); }
+.arrival-map > svg { position: absolute; width: 45%; height: 65%; right: 0; bottom: 0; opacity: .45; stroke-width: .6; }
+.arrival-course { width: 60%; height: 60%; margin: 8%; border: 2px dashed #654923; border-left-color: transparent; border-radius: 48% 36% 60% 20%; transform: rotate(-20deg); }
+.onepiece-arrival blockquote { position: absolute; inset: 35% 0 auto; text-align: center; margin: 0; color: #f8ecd0; text-shadow: 0 3px 18px #06121f; font: 500 clamp(28px,4vw,50px)/1.7 'STZhongsong','Songti SC',serif; animation: quote-emerge 12s ease-out both; animation-delay: var(--arrival-delay); }
+.arrival-treasure { position: absolute; left: 50%; top: 38%; width: 250px; height: 160px; transform: translate(-50%,-50%); animation: treasure-emerge 12s ease-out both; animation-delay: var(--arrival-delay); perspective: 700px; }
+.arrival-swords { position: absolute; width: 330px; height: 230px; left: -40px; top: -65px; stroke: #bac9d0; stroke-width: 1.2; filter: drop-shadow(0 7px 5px #06121f); }
+.treasure-chest { position: absolute; inset: 0; transform: rotate(-4deg); transform-style: preserve-3d; }
+.treasure-box { position: absolute; left: 30px; top: 70px; width: 190px; height: 94px; border-radius: 3px 3px 10px 10px; border: 3px solid #be9655; background: linear-gradient(90deg,transparent 15%,#c0a36c 15% 22%,transparent 22% 78%,#c0a36c 78% 85%,transparent 85%),linear-gradient(#694429,#312619); box-shadow: inset 0 4px #170e08, 0 20px 22px #040b1577; }
+.treasure-box i { position: absolute; width: 25px; height: 32px; left: 80px; top: 6px; background: #b29558; border: 2px solid #dfc480; border-radius: 0 0 5px 5px; }
+.treasure-lid { position: absolute; left: 30px; top: 6px; width: 190px; height: 76px; border: 3px solid #d8b77a; border-radius: 50% 50% 3px 3px; background: linear-gradient(90deg,#533d23 15%,#b99a58 15% 22%,#533d23 22% 78%,#b99a58 78% 85%,#533d23 85%); transform-origin: bottom; transform: rotateX(-115deg); }
+.treasure-gold { position: absolute; left: 40px; top: 53px; width: 170px; height: 28px; background: linear-gradient(#f5df91,#cfa544); border-radius: 50%; box-shadow: 0 -18px 35px #eccd7c66; }
+.arrival-coin { position: absolute; left: 50%; top: 40%; width: 14px; height: 14px; border: 2px solid #fff0b1; border-radius: 50%; background: #d9af43; transform: translate(var(--coin-x),var(--coin-y)) rotateY(40deg); box-shadow: 0 3px 6px #0006; }
+.treasure-lid { animation: chest-open 12s cubic-bezier(.16,1,.3,1) both; animation-delay: var(--arrival-delay); }
+.arrival-coin { animation: coins-release 12s cubic-bezier(.16,1,.3,1) both; animation-delay: var(--arrival-delay); }
+.onepiece-arrival::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: #fff0ca; opacity: 0; animation: treasure-flash 12s ease-out both; animation-delay: var(--arrival-delay); }
+.arrival-title { position: absolute; top: 61%; width: 100%; text-align: center; animation: title-emerge 12s ease-out both; animation-delay: var(--arrival-delay); }
+.arrival-title h2 { color: #efcf85; font: 700 clamp(38px,7vw,88px)/1.1 Georgia,serif; margin: 0 0 16px; letter-spacing: .03em; }
+.arrival-title p { font-size: clamp(16px,2vw,24px); color: #f2e8ce; }
+.arrival-skip { position: absolute; bottom: 32px; right: 36px; display: flex; align-items: center; gap: 8px; color: #eee5d2; background: #142633; border: 1px solid #a5b8c05c; border-radius: 12px; padding: 11px 17px; cursor: pointer; }
+@keyframes ocean-emerge { 0% { opacity: 0; transform: scale(1.04); } 18%,100% { opacity: 1; transform: scale(1); } }
+@keyframes map-emerge { 0% { opacity: 0; transform: translate(-50%,-45%) rotate(-5deg) scale(.92); } 18%,65% { opacity: .5; transform: translate(-50%,-50%) rotate(-5deg) scale(1); } 78%,100% { opacity: 0; transform: translate(-50%,-50%) rotate(-5deg) scale(1.08); } }
+@keyframes quote-emerge { 0%,16% { opacity: 0; transform: translateY(12px); } 25%,65% { opacity: 1; transform: translateY(0); } 75%,100% { opacity: 0; } }
+@keyframes treasure-emerge { 0%,70% { opacity: 0; transform: translate(-50%,-35%) scale(.7); } 80%,100% { opacity: 1; transform: translate(-50%,-50%) scale(1); } }
+@keyframes title-emerge { 0%,76% { opacity: 0; transform: translateY(18px); } 87%,100% { opacity: 1; transform: translateY(0); } }
+@keyframes chest-open { 0%,73% { transform: rotateX(0); } 82%,100% { transform: rotateX(-115deg); } }
+@keyframes coins-release { 0%,75% { opacity: 0; transform: translate(0,35px) scale(.2); } 83% { opacity: 1; transform: translate(var(--coin-x),calc(var(--coin-y) - 25px)) rotateY(200deg); } 100% { opacity: 1; transform: translate(var(--coin-x),var(--coin-y)) rotateY(40deg); } }
+@keyframes treasure-flash { 0%,74%,85%,100% { opacity: 0; } 76% { opacity: .32; } }
+@media (max-width:600px) { .adventure-panel { padding: 14px; } .adventure-treasure { grid-template-columns: 1fr; } .adventure-options .adventure-private { width: 100%; } .arrival-map { width: 88vw; height: 50vh; } .arrival-title { top: 64%; } }
+@media (prefers-reduced-motion: reduce) { .arrival-ocean,.arrival-map,.onepiece-arrival blockquote,.arrival-treasure,.arrival-title,.treasure-lid,.arrival-coin,.onepiece-arrival::after { animation: none; } .arrival-map,.onepiece-arrival blockquote { opacity: 0; } .arrival-ocean,.arrival-treasure,.arrival-title { opacity: 1; } }

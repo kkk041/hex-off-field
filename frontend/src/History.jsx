@@ -1,4 +1,3 @@
-import ResultMusicPlayer from './ResultMusicPlayer.jsx'
 import Select from './Select.jsx'
 import { useEffect, useId, useRef, useState } from 'react'
 import { ArrowLeft, Castle, ChevronDown, ChevronUp, Clock3, Crown, Swords, TrendingDown } from 'lucide-react'
@@ -376,7 +375,6 @@ function RoomMatchContent({ game, assets, reload, lowestDamageEffect, compact = 
         <button type="button" aria-pressed={view === 'adjusted' && !!game.settlement} disabled={!game.settlement} onClick={() => setView('adjusted')}>海克斯结算</button>
         <button type="button" aria-pressed={view === 'original' || !game.settlement} onClick={() => setView('original')}>原始战绩</button>
       </div>
-      {!compact && <ResultMusicPlayer />}
       <div className="match-display-segment" role="group" aria-label="战绩展示方式">
         {compact && <button type="button" aria-pressed={display === 'ranking'} onClick={() => setDisplay('ranking')}>伤害排行</button>}
         <button type="button" aria-pressed={display === 'table'} onClick={() => setDisplay('table')}>数据表</button>

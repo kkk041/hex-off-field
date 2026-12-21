@@ -91,15 +91,34 @@
   .social-empty-friends button:hover { background: var(--ui-hover); }
   .social-empty-friends button svg { width: 14px; height: 14px; }
   .social-error { margin: 8px 14px; font-size: 12px; }
-  .room-member-avatar-button { display: inline-flex; flex: none; align-self: center; padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: pointer; }
+  .room-member-avatar-button { position: relative; display: inline-flex; flex: none; align-self: center; padding: 0; border: 0; border-radius: 50%; background: transparent; cursor: pointer; }
   .room-member-avatar-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-  .room-member-avatar-button:is(:hover,[aria-expanded='true']) .avatar { border-color: #e6c57a; }
-  .room-member-popover { position: fixed; inset: auto; margin: 0; width: 196px; padding: 6px; border: 1px solid var(--ui-border); border-radius: 8px; color: #e4edf1; background: var(--ui-panel); box-shadow: 0 12px 32px #030e2280; }
-  .room-member-popover header { padding: 8px 10px 10px; border-bottom: 1px solid var(--ui-divider); }
-  .room-member-popover strong { display: block; overflow-wrap: anywhere; font-size: 12px; font-weight: 400; color: #b6cad7; }
-  .room-member-popover > button { display: flex; align-items: center; gap: 10px; margin: 5px 0 0; padding: 10px; width: 100%; border: 0; border-radius: 4px; color: #efa7af; background: transparent; cursor: pointer; text-align: left; font-size: 13px; }
-  .room-member-popover > button svg { width: 15px; height: 15px; }
-  .room-member-popover > button:hover { background: #cd7c8b18; }
+  .room-member-avatar-button:hover .avatar { border-color: #e9f5ff; }
+  .room-member-manager {
+    display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 8px;
+    border: 0; border-radius: 8px; background: transparent; color: #dbeaf5;
+    font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer;
+    transition: background .16s, color .16s;
+  }
+  .room-member-manager span { color: #acbfce; font-variant-numeric: tabular-nums; }
+  .room-member-manager svg { width: 14px; height: 14px; transition: transform .16s; }
+  .room-member-manager:is(:hover,[aria-expanded='true']) { color: white; background: var(--ui-hover); }
+  .room-member-manager[aria-expanded='true'] svg { transform: rotate(180deg); }
+  .room-member-popover {
+    position: fixed; inset: auto; visibility: hidden; margin: 0; padding: 4px 12px;
+    width: min(274px,calc(100vw - 16px)); max-height: calc(100dvh - 16px);
+    overflow: auto; overscroll-behavior: contain; color: #edf6ff;
+  }
+  .room-manager-row { display: flex; align-items: center; gap: 10px; min-height: 54px; padding: 6px 0; }
+  .room-manager-row + .room-manager-row { border-top: 1px solid var(--ui-divider); }
+  .room-manager-row .avatar { flex: none; width: 32px; height: 32px; font-size: 14px; }
+  .room-manager-row strong { flex: 1; min-width: 0; font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
+  .room-manager-row button {
+    display: inline-flex; align-items: center; gap: 5px; padding: 8px; border: 0;
+    border-radius: 8px; color: #ffacb3; background: transparent; font-size: 12px; cursor: pointer;
+  }
+  .room-manager-row button svg { width: 15px; height: 15px; }
+  .room-manager-row button:is(:hover,:focus-visible) { background: #ff808b20; color: #ffc5c9; }
   .room-leave-dialog.room-kick-dialog { width: min(420px,calc(100vw - 32px)); padding: 26px; border: 1px solid var(--ui-border); border-radius: 12px; background: var(--ui-panel); box-shadow: 0 24px 80px #020c2380; }
   .room-kick-identity { display: flex; align-items: center; gap: 13px; margin-bottom: 16px; }
   .room-kick-identity .avatar { width: 38px; height: 38px; flex: none; font-size: 16px; border: 1px solid #526b80; }

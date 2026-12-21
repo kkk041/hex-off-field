@@ -369,6 +369,15 @@ def probe_lcu(args, credentials):
     return credentials, identity
 
 
+def champion_roster(rows):
+    if not isinstance(rows, list):
+        return {}
+    return {row["puuid"]: row["championId"] for row in rows
+            if isinstance(row, dict) and isinstance(row.get("puuid"), str)
+            and 1 <= len(row["puuid"]) <= 128 and row["puuid"].strip() == row["puuid"]
+            and type(row.get("championId")) is int and 0 < row["championId"] < 10000}
+
+
 def gameflow_from_session(session):
     if not isinstance(session, dict) or not isinstance(session.get("phase"), str):
         return None
@@ -376,7 +385,14 @@ def gameflow_from_session(session):
     game_phases = {"GameStart", "InProgress", "InGame", "Reconnect", "WaitingForStats", "PreEndOfGame", "EndOfGame"}
     data = session.get("gameData")
     game_id = game_id_text(data.get("gameId")) if isinstance(data, dict) and phase in game_phases else None
-    return {"phase": phase, "gameId": game_id}
+    flow = {"phase": phase, "gameId": game_id}
+    if isinstance(data, dict):
+        champions = {}
+        for team in (data.get("teamOne"), data.get("teamTwo")):
+            champions.update(champion_roster(team))
+        if champions:
+            flow["champions"] = champions
+    return flow
 
 
 PARTY_PHASES = {"Lobby", "Matchmaking", "ReadyCheck", "ChampSelect"}
@@ -460,6 +476,10 @@ def monitor_once(args, config, credentials, results, history_results=None, party
         attempt = game_id_text(selection.get("gameId")) if isinstance(selection, dict) else None
         if attempt:
             gameflow["champSelectId"] = attempt
+        if isinstance(selection, dict):
+            champions = champion_roster(selection.get("myTeam", []))
+            if champions:
+                gameflow["champions"] = champions
     if party_roster is not None:
         party_roster.observe(gameflow, read, identity["puuid"] if identity else config["puuid"])
     heartbeat = {"status": state, "gameflow": gameflow}

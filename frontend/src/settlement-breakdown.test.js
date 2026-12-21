@@ -8,6 +8,14 @@ function gameFor(result, city = null, comparison = null, others = []) {
 }
 const base = { participantId: 1, nickname: '测试', originalDamage: 69629, adjustedDamage: 78889, card: { name: '战神', rule: { kind: 'milestone', variant: 'warGod07' } }, reason: '19次击杀，加分9260。', teamEffects: [] }
 
+test('late regent reward is separate from the saved city change', () => {
+  const result = { ...base, originalDamage: 10000, preCityDamage: 10800, adjustedDamage: 16300,
+    cityAdjustment: { kind: 'adventure', text: '宝藏加5000' }, postGame: { lateBonus: 500 } }
+  const steps = settlementBreakdown(result, gameFor(result, 'onePiece'))
+  assert.deepEqual(steps.map(step => step.after - step.before), [800, 5000, 500])
+  assert.equal(steps[2].title, '天子再次夺冠')
+})
+
 test('personal and city changes use saved amounts and sum exactly once', () => {
   const result = { ...base, preCityDamage: 78889, adjustedDamage: 56901 }
   const game = gameFor(result, 'dormVsSolo', { soloParticipantId: 2, soloBonusPercent: 30 }, [{ participantId: 2, preCityDamage: 69372 }, { participantId: 3, preCityDamage: 34913 }])

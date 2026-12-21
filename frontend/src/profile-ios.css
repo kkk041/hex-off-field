@@ -98,8 +98,13 @@
 @media (max-width: 800px) { :root[data-site-theme] .profile-ios { width: calc(100% - 28px); padding-top: 20px; } }
 
 :root[data-site-theme] .profile-game-accounts { display: grid; gap: 8px; margin-top: 18px; }
-:root[data-site-theme] .profile-game-account { display: flex; align-items: center; gap: 12px; width: 100%; padding: 13px 14px; border: 1px solid var(--ui-border); border-radius: 12px; color: inherit; background: var(--ui-input); text-align: left; cursor: pointer; }
-:root[data-site-theme] .profile-game-account[aria-pressed="true"] { border-color: var(--accent); }
+:root[data-site-theme] .profile-account-row { display: flex; align-items: center; border: 1px solid var(--ui-border); border-radius: 12px; background: var(--ui-input); }
+:root[data-site-theme] .profile-account-row[data-active="true"] { border-color: var(--accent); }
+:root[data-site-theme] .profile-game-account { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; padding: 13px 12px; border: 0; border-radius: 12px; color: inherit; background: transparent; text-align: left; cursor: pointer; }
+:root[data-site-theme] .profile-account-remove { display: grid; place-items: center; width: 42px; height: 40px; margin-right: 3px; border: none; border-radius: 9px; background: transparent; color: var(--muted); cursor: pointer; }
+:root[data-site-theme] .profile-account-remove:is(:hover,:focus-visible) { background: #ef535023; color: var(--danger); }
+.profile-account-remove svg { width: 17px; height: 17px; }
+.profile-delete-dialog strong { color: var(--ink); overflow-wrap: anywhere; }
 :root[data-site-theme] .profile-game-account strong { flex: 1; min-width: 0; overflow-wrap: anywhere; font-size: 14px; }
 :root[data-site-theme] .profile-game-account > span:last-child { flex-shrink: 0; font-size: 12px; color: var(--muted); }
 :root[data-site-theme] .profile-account-radio { display: grid; place-items: center; flex-shrink: 0; width: 20px; height: 20px; border: 1px solid var(--muted); border-radius: 50%; }

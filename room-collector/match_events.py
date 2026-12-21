@@ -31,6 +31,8 @@ def enrich_report(report, timeline=None, eog=None):
         kills, deaths, pairs = Counter(), Counter(), Counter()
         last_kill = {}
         quick_kills = Counter()
+        revenge = Counter()
+        unsettled_deaths = Counter()
         valid = True
         previous = -1
         for frame in frames:
@@ -58,6 +60,10 @@ def enrich_report(report, timeline=None, eog=None):
                         quick_kills[killer] += 1
                     last_kill[killer] = timestamp
                     pairs[killer, victim] += 1
+                    if unsettled_deaths[killer, victim] > 0:
+                        revenge[killer] += 1
+                        unsettled_deaths[killer, victim] -= 1
+                    unsettled_deaths[victim, killer] += 1
         if valid and all(type(p["stats"].get("kills")) is int
                          and type(p["stats"].get("deaths")) is int
                          and kills[p["participantId"]] == p["stats"]["kills"]
@@ -72,6 +78,7 @@ def enrich_report(report, timeline=None, eog=None):
                     p["stats"]["hexLastKillAtMs"] = last_kill[p["participantId"]]
                 p["stats"]["hexDamageLeaderKills"] = sum(pairs[p["participantId"], target] for target in targets)
                 p["stats"]["hexKillBreakdownVerified"] = 1
+                p["stats"]["hexRevengeCount"] = revenge[p["participantId"]]
                 for enemy in enemies:
                     victim = enemy["participantId"]
                     count = pairs[p["participantId"], victim]

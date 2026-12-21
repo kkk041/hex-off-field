@@ -66,7 +66,7 @@ function RegistrationInvite() {
 
   const active = invite && seconds > 0
   return <div className="admin-invite">
-    <div><h2>注册邀请码</h2><p>6 位数字，5 分钟内可注册一次。</p></div>
+    <div><h2>注册邀请码</h2><p>注册时选填。6 位数字，5 分钟内可用一次。</p></div>
     <div className="admin-invite-actions">
       {active && <>
         <code>{invite.code}</code>
@@ -81,7 +81,7 @@ function RegistrationInvite() {
   </div>
 }
 
-function AdminPage({ currentUser, registrationRequiresInvite }) {
+function AdminPage({ currentUser }) {
   const [tab, setTab] = useState('overview')
   const [category, setCategory] = useState('全部')
   const [cardStatus, setCardStatus] = useState('all')
@@ -161,7 +161,7 @@ function AdminPage({ currentUser, registrationRequiresInvite }) {
         </article>)}</div> : <AdminEmpty title="没有找到匹配的海克斯">换个关键词、分类或状态试试。</AdminEmpty>}
       </>}
       {tab === 'users' && <>
-        {currentUser?.isSuperAdmin && registrationRequiresInvite && <RegistrationInvite />}
+        {currentUser?.isSuperAdmin && <RegistrationInvite />}
         <ValidatedForm className="admin-tools" onSubmit={e => { e.preventDefault(); setPage(0); setQuery(search) }}><label className="admin-search"><span className="visually-hidden">搜索账号</span><input placeholder="账号、昵称或游戏名" value={search} onChange={e => setSearch(e.target.value)} /></label><button className="button secondary">搜索</button>{query && <button type="button" className="button quiet" onClick={() => { setSearch(''); setQuery(''); setPage(0) }}>清除筛选</button>}</ValidatedForm>
         {listing?.items?.length > 0 && <div className="admin-table-wrap"><table className="admin-table"><thead><tr><th>账号 / 昵称</th><th>游戏昵称与标签</th><th>状态</th><th>房间对局</th><th>最近登录</th><th>操作</th></tr></thead><tbody>{listing.items.map(u => <tr key={u.id}><td><strong>{u.nickname}</strong><small>{u.username}</small></td><td>{u.riotId ?? u.pendingRiotId ?? '未绑定'}</td><td>{u.isSuperAdmin ? '超级管理员' : u.isAdmin ? '授权管理员' : u.disabled ? '已停用' : '正常'}</td><td>{num(u.games)}</td><td>{date(u.lastLoginAt)}</td><td><button className="button quiet" onClick={() => setAccount(u)}>查看详情</button></td></tr>)}</tbody></table></div>}
         {listing && !listing.items?.length && <AdminEmpty title={query ? '没有找到匹配的账号' : page ? '这一页暂无账号' : '还没有注册账号'}>{query ? '换个关键词，或清除筛选后查看全部账号。' : '账号注册后会显示在这里。'}</AdminEmpty>}
@@ -186,6 +186,6 @@ function AdminPage({ currentUser, registrationRequiresInvite }) {
   </main>
 }
 
-export default function Admin({ currentUser, registrationRequiresInvite }) {
-  return <AdminBoundary><AdminPage currentUser={currentUser} registrationRequiresInvite={registrationRequiresInvite} /></AdminBoundary>
+export default function Admin({ currentUser }) {
+  return <AdminBoundary><AdminPage currentUser={currentUser} /></AdminBoundary>
 }

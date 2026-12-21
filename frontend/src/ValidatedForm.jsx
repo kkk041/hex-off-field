@@ -9,7 +9,8 @@ export default function ValidatedForm({ children, onSubmit, onInput, ...props })
       event.preventDefault()
       const field = form.querySelector(':invalid')
       const label = field.labels?.[0]?.textContent.trim() || field.placeholder || '这项内容'
-      setMessage(field.validity.valueMissing ? `请填写${label}。` : field.validationMessage)
+      const patternMessage = field.validity.patternMismatch && field.dataset.patternMessage
+      setMessage(field.validity.valueMissing ? `请填写${label}。` : patternMessage || field.validationMessage)
       field.focus()
       return
     }

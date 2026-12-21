@@ -864,6 +864,7 @@ impl Store {
             }
             let mut entrants = Vec::new();
             let mut extras = RoundExtras::default();
+            if let Some(round) = &round { extras.adventure = crate::adventure::load(&mut tx, round.id).await?; }
             for member in &members {
                 let Some(player) = report.players.iter()
                     .find(|p| p.puuid == member.puuid && p.team_id == owner_team) else { continue };

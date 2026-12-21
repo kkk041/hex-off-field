@@ -19,6 +19,23 @@ def fixture():
 
 
 class MatchEventTests(unittest.TestCase):
+    def test_revenge_consumes_one_prior_death_per_personal_kill(self):
+        report, timeline, _ = fixture()
+        events = []
+        for killer, victim in [(6, 1), (1, 6), (1, 6), (6, 1), (6, 1), (1, 6), (1, 6)]:
+            events.append({"type": "CHAMPION_KILL", "killerId": killer, "victimId": victim,
+                           "timestamp": 10000 * (len(events) + 1)})
+        timeline["frames"][0]["events"] = events
+        for player in report["players"]:
+            player["stats"]["kills"] = sum(e["killerId"] == player["participantId"] for e in events)
+            player["stats"]["deaths"] = sum(e["victimId"] == player["participantId"] for e in events)
+        enrich_report(report, timeline)
+        self.assertEqual(report["players"][0]["stats"]["hexRevengeCount"], 3)
+        report["players"][0]["stats"].pop("hexRevengeCount")
+        timeline["frames"][0]["events"].pop()
+        enrich_report(report, timeline)
+        self.assertNotIn("hexRevengeCount", report["players"][0]["stats"])
+
     def test_remaining_gold_comes_from_latest_valid_frame(self):
         report, timeline, _ = fixture()
         timeline["frames"][0].update(

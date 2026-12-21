@@ -62,6 +62,7 @@ pub(crate) fn deduct_prediction_damage(entrants: &[Entrant<'_>], rows: &mut [Res
                 continue;
             }
             deducted = deducted.saturating_add(amount);
+            if amount > 0 && row.adjusted_damage > 0 { crate::adventure::penalty(row, entrants[*source].user_id); }
             row.team_effects.push(format!("土块：{holder_name}达标，按你的原伤扣除 {amount}（{PREDICTION_RATE}%）。"));
         }
         if deducted > 0 {

@@ -154,6 +154,7 @@ pub struct StartDraft {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CardAction {
+    choice: Option<i64>,
     round_id: i64,
     slot: usize,
     card_id: String,
@@ -242,7 +243,7 @@ pub(crate) struct LockedHand {
     pub card_json: Option<String>,
 }
 
-const SELECT_LOCKED: &str = "SELECT h.user_id, COALESCE(h.binding_card_id, json_extract(h.cards, '$[' || (
+const SELECT_LOCKED: &str = "SELECT h.user_id, COALESCE(h.transferred_card_id, h.binding_card_id, json_extract(h.cards, '$[' || (
     CASE WHEN h.selected_slot = 3 THEN 6
          ELSE h.selected_slot + CASE WHEN h.refreshed & (1 << h.selected_slot) != 0 THEN 3 ELSE 0 END END
     ) || ']')) AS card_id, h.automatic, h.target_user_id, h.predicted_damage, h.puuid_at_deal
@@ -263,6 +264,7 @@ struct SelectionView {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DraftView {
+    adventure: serde_json::Value,
     id: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     city: Option<&'static str>,
@@ -362,7 +364,7 @@ pub(crate) async fn match_round(
     started_at: i64,
 ) -> Result<Option<MatchedRound>, sqlx::Error> {
     let round: Option<(i64, i64, bool, Option<i64>, bool, bool, Option<String>, bool, bool)> = sqlx::query_as(
-        "SELECT id, deadline_at, little_k, city_solo_user_id, reduced_city_bonus, isolated_city, COALESCE(finale_city, CASE WHEN burst_city=1 THEN 'quickRefine' ELSE shared_city END) AS shared_city, chaos_cap_enabled, cancelled FROM hex_rounds WHERE room_id = ? AND simulation=0 AND COALESCE(original_deadline_at, deadline_at) - 60000 <= ? ORDER BY id DESC LIMIT 1"
+        "SELECT id, deadline_at, little_k, city_solo_user_id, reduced_city_bonus, isolated_city, COALESCE(finale_city, event_city, CASE WHEN burst_city=1 THEN 'quickRefine' ELSE shared_city END) AS shared_city, chaos_cap_enabled, cancelled FROM hex_rounds WHERE room_id = ? AND simulation=0 AND COALESCE(original_deadline_at, deadline_at) - 60000 - CASE WHEN event_city='onePiece' THEN 12000 ELSE 0 END <= ? ORDER BY id DESC LIMIT 1"
     ).bind(room_id).bind(started_at).fetch_optional(&mut *connection).await?;
     let Some((round_id, deadline_at, little_k, solo, reduced, isolated, shared, chaos_cap_enabled, false)) = round else {
         return Ok(None);
@@ -383,7 +385,7 @@ pub(crate) async fn match_round(
     Ok(Some(MatchedRound { id: round_id, hands, city }))
 }
 
-async fn locked_hands(
+pub(crate) async fn locked_hands(
     connection: &mut SqliteConnection,
     round_id: i64,
 ) -> Result<Vec<LockedHand>, sqlx::Error> {
@@ -420,7 +422,7 @@ async fn latest_round(
     room_id: i64,
 ) -> Result<Option<Round>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT r.id, r.deadline_at, r.little_k, r.city_solo_user_id, r.original_deadline_at, r.target_pick_retry_used, r.party_confirmed, r.party_started, r.reduced_city_bonus, r.isolated_city, COALESCE(r.finale_city, CASE WHEN r.burst_city=1 THEN 'quickRefine' ELSE r.shared_city END) AS shared_city, r.chaos_cap_enabled, r.rebel_user_id, r.rebel_issuer_user_id, r.simulation,
+        "SELECT r.id, r.deadline_at, r.little_k, r.city_solo_user_id, r.original_deadline_at, r.target_pick_retry_used, r.party_confirmed, r.party_started, r.reduced_city_bonus, r.isolated_city, COALESCE(r.finale_city, r.event_city, CASE WHEN r.burst_city=1 THEN 'quickRefine' ELSE r.shared_city END) AS shared_city, r.chaos_cap_enabled, r.rebel_user_id, r.rebel_issuer_user_id, r.simulation,
             (SELECT MAX(locked_at) FROM hex_hands WHERE round_id = r.id AND binding_card_id IS NOT NULL) AS twin_bound_at, r.city_music_at,
             (SELECT COUNT(*) FROM hex_hands WHERE round_id = r.id) AS participants,
             (SELECT COUNT(*) FROM hex_hands WHERE round_id = r.id AND (selected_slot IS NOT NULL OR binding_card_id IS NOT NULL)) AS locked,
@@ -579,7 +581,7 @@ impl DraftView {
                     user_id: hand.user_id,
                     card: hand.card()?,
                     automatic: hand.automatic,
-                    target_user_id: hand.target_user_id,
+                    target_user_id: hand.target_user_id.filter(|_| hand.user_id == user_id || hand.card().ok().as_ref().and_then(crate::adventure::variant) != Some("undercover")),
                     predicted_damage: hand.predicted_damage.filter(|_| hand.user_id == user_id || can_supervise),
                 })
             })
@@ -591,7 +593,9 @@ impl DraftView {
             None
         };
         let city = City::for_round(round.little_k, round.city_solo_user_id, round.participants, round.reduced_city_bonus, round.isolated_city, round.shared_city.as_deref(), round.chaos_cap_enabled);
+        let adventure = crate::adventure::view(connection, round.id, user_id).await?;
         Ok(Some(Self {
+            adventure,
             id: round.id,
             city: city.map(City::id),
             city_solo_user_id: city.and_then(City::solo_user_id),
@@ -613,7 +617,7 @@ impl DraftView {
             dealt_user_ids,
             binding_invite,
             twin_bound_at: round.twin_bound_at.filter(|_| !round.settled),
-            city_music_at: round.city_music_at.filter(|_| !round.settled && matches!(city, Some(City::LittleK | City::Heartsteel | City::TotalMadness))),
+            city_music_at: round.city_music_at.filter(|_| !round.settled && matches!(city, Some(City::LittleK | City::Heartsteel | City::TotalMadness | City::Adventure(_)))),
             selected_slot: hand.as_ref().and_then(|hand| hand.selected_slot),
             automatic: hand.is_some_and(|hand| hand.automatic),
         }))
@@ -669,10 +673,11 @@ pub(crate) async fn deal_round(
 ) -> Result<i64, StoreError> {
     // Reopening keeps the city draw and uses the current rules for the new hand.
     let previous: Option<(i64, bool, Option<i64>, Option<String>, bool)> = sqlx::query_as(
-        "SELECT r.id, r.little_k, r.city_solo_user_id, COALESCE(r.finale_city, CASE WHEN r.burst_city=1 THEN 'quickRefine' ELSE r.shared_city END), r.chaos_cap_enabled FROM hex_rounds r WHERE r.room_id=?
+        "SELECT r.id, r.little_k, r.city_solo_user_id, COALESCE(r.finale_city, r.event_city, CASE WHEN r.burst_city=1 THEN 'quickRefine' ELSE r.shared_city END), r.chaos_cap_enabled FROM hex_rounds r WHERE r.room_id=?
           AND r.id=(SELECT max(id) FROM hex_rounds WHERE room_id=r.room_id)
           AND r.simulation=? AND r.party_started=0 AND r.cancelled=0 AND NOT EXISTS(SELECT 1 FROM room_match WHERE hex_round_id=r.id)",
     ).bind(room_id).bind(simulation).fetch_optional(&mut *connection).await?;
+    let mut adventure = crate::adventure::prepare(connection, room_id, &members, simulation).await?;
     let participants = members.len() as i64;
     let solo = if participants >= 4 { members.choose(&mut rand::rng()).copied() } else { None };
     let rebel = if !simulation && members.len() >= 2 {
@@ -682,6 +687,11 @@ pub(crate) async fn deal_round(
     } else {
         None
     };
+    adventure.pending_hunt = rebel.is_some();
+    if let Some((target, issuer)) = rebel {
+        adventure.rebel = Some(target);
+        adventure.emperor = Some(issuer);
+    }
     let can_hunt = |user_id| rebel.is_some_and(|(target, issuer)| user_id != target && user_id != issuer);
     let farewell_queued = if simulation {
         sqlx::query_scalar::<_, bool>(
@@ -720,9 +730,14 @@ pub(crate) async fn deal_round(
     // Retired rules can still appear on an existing round, but must not carry into a new deal.
     let city = city.filter(|city| *city != City::QuickRefineUnavailable);
     // These two cities replace individual rankings. Give the guaranteed rematch priority.
-    let city = city.filter(|city| rebel.is_none() || !matches!(city, City::LittleK | City::Isolated(..)));
+    let city = city.filter(|city| rebel.is_none() || !matches!(city, City::LittleK | City::Isolated(..) | City::Adventure(crate::adventure::Event::Shuffle)));
+    let city = city.filter(|city| match city {
+        City::Adventure(crate::adventure::Event::Emperor) => adventure.previous.iter().any(|(id,p)| p.top && members.contains(id)),
+        City::Adventure(crate::adventure::Event::Rebellion) => adventure.rebellion_ready && adventure.rebel.is_some() && adventure.emperor.is_some_and(|id| members.contains(&id)),
+        _ => true,
+    });
     let opened_at = now();
-    let city_music_at = if matches!(city, Some(City::LittleK | City::Heartsteel | City::TotalMadness)) {
+    let city_music_at = if matches!(city, Some(City::LittleK | City::Heartsteel | City::TotalMadness | City::Adventure(_))) {
         if forced.is_none() && previous.as_ref().is_some_and(|(_, little_k, _, shared, _)| {
             if city == Some(City::LittleK) { *little_k } else { shared.as_deref() == city.map(City::id) }
         }) {
@@ -736,10 +751,10 @@ pub(crate) async fn deal_round(
         None
     };
     let round_id: i64 = sqlx::query_scalar(
-        "INSERT INTO hex_rounds (room_id, deadline_at, little_k, city_solo_user_id, isolated_city, shared_city, chaos_cap_enabled, rebel_user_id, rebel_issuer_user_id, simulation, finale_city, city_music_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+        "INSERT INTO hex_rounds (room_id, deadline_at, little_k, city_solo_user_id, isolated_city, shared_city, chaos_cap_enabled, rebel_user_id, rebel_issuer_user_id, simulation, finale_city, city_music_at, event_city) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
     )
     .bind(room_id)
-    .bind(opened_at + ROUND_MS)
+    .bind(opened_at + ROUND_MS + if city == Some(City::Adventure(crate::adventure::Event::OnePiece)) { 12_000 } else { 0 })
     .bind(city == Some(City::LittleK))
     .bind(city.and_then(City::solo_user_id))
     .bind(matches!(city, Some(City::Isolated(..))))
@@ -750,8 +765,16 @@ pub(crate) async fn deal_round(
     .bind(simulation)
     .bind(city.and_then(City::finale_id))
     .bind(city_music_at)
+    .bind(city.filter(|c| matches!(c, City::Adventure(_))).map(City::id))
     .fetch_one(&mut *connection)
     .await?;
+    if city == Some(City::Adventure(crate::adventure::Event::Emperor)) {
+        adventure.emperor = adventure.previous.iter().find(|(_,p)| p.top).map(|(id,_)| *id);
+    }
+    adventure.round_id = round_id;
+    adventure.started_at = opened_at;
+    adventure.deadline_at = opened_at + ROUND_MS + if city == Some(City::Adventure(crate::adventure::Event::OnePiece)) { 12_000 } else { 0 };
+    crate::adventure::save(connection, &adventure).await?;
     let bodies: Vec<String> = sqlx::query_scalar(
         "SELECT body FROM hex_catalog WHERE enabled=1 AND current=1 ORDER BY id",
     )
@@ -784,23 +807,34 @@ pub(crate) async fn deal_round(
             }
         }
     }
+    for &member in &members {
+        if let Some(kind) = adventure.earned(member) {
+            if let Some(card) = pool.iter().find(|card| crate::adventure::variant(card) == Some(kind)) { earned_cards.insert(member, card); }
+        }
+    }
     let damage_pool: Vec<_> = pool.iter().filter(|card| {
         card.category == "增伤"
             && !matches!(crate::round_effects::variant(Some(card)), Some("lossStreak" | "winStreak"))
     }).collect();
-    let fun_pool: Vec<_> = pool.iter().filter(|card| card.category == "趣味").collect();
+    let fun_pool: Vec<_> = pool.iter().filter(|card| card.category == "趣味"
+        && !matches!(crate::adventure::variant(card), Some("loveHate" | "usurp" | "eradicate" | "amnesty"))
+        && (crate::adventure::variant(card) != Some("regent") || adventure.previous.iter().any(|(id,p)| p.top && members.contains(id)))
+        && (crate::adventure::variant(card) != Some("consorts") || members.len() >= 3)).collect();
     if damage_pool.iter().filter(|card| card.unique_key().is_none()).count() < FUN_INDEX {
         return Err(DraftError::CatalogSmall.into());
     }
     let mut reserved = std::collections::HashSet::new();
     if let Some(previous_round) = replace_round {
+        let restart_interactions = matches!(city, Some(City::Adventure(_)))
+            || sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM adventure_choices WHERE round_id=?)")
+                .bind(previous_round).fetch_one(&mut *connection).await?;
         let previous_hands: Vec<(i64, String, Option<i64>, Option<String>, bool)> = sqlx::query_as(
             "SELECT h.user_id,h.cards,h.target_user_id,h.binding_card_id,h.puuid_at_deal IS NOT u.puuid
              FROM hex_hands h JOIN users u ON u.id=h.user_id WHERE h.round_id=?",
         ).bind(previous_round).fetch_all(&mut *connection).await?;
         let mut retained = Vec::new();
         for (member, cards, target, bound, identity_changed) in previous_hands {
-            if identity_changed || !members.contains(&member) || target.is_some_and(|target| !members.contains(&target)) {
+            if restart_interactions || identity_changed || !members.contains(&member) || target.is_some_and(|target| !members.contains(&target)) {
                 continue;
             }
             // Keep existing offers and locks, including reserved replacements.
@@ -865,7 +899,7 @@ pub(crate) async fn deal_round(
         let earned_card = earned_cards.get(&member);
         let force_healing: bool = sqlx::query_scalar("SELECT username='admin' AND force_healing_card=1 FROM users WHERE id=?")
             .bind(member).fetch_one(&mut *connection).await?;
-        let healing = healing_card.as_deref().filter(|_| force_healing);
+        let healing = healing_card.as_deref().filter(|_| force_healing && city != Some(City::Adventure(crate::adventure::Event::Shuffle)));
         let mut available_damage = damage_pool.clone();
         available_damage.retain(|card| Some(card.id.as_str()) != healing);
         available_damage.shuffle(&mut rand::rng());
@@ -884,6 +918,7 @@ pub(crate) async fn deal_round(
             REBEL_HUNT_ID
         } else {
             let mut available_fun = fun_pool.clone();
+            available_fun.retain(|card| crate::adventure::variant(card) != Some("regent") || adventure.previous.iter().any(|(id,p)| *id != member && p.top && adventure.members.contains(id)));
             available_fun.shuffle(&mut rand::rng());
             available_fun.into_iter()
                 .find(|card| reserve_card(card, multiplayer, &mut reserved))
@@ -907,6 +942,7 @@ pub(crate) async fn deal_round(
 }
 
 fn reserve_card(card: &Card, multiplayer: bool, reserved: &mut std::collections::HashSet<String>) -> bool {
+    if !multiplayer && card.rule.as_ref().is_some_and(|rule| crate::adventure::description(rule).is_some()) && card.category == "趣味" { return false; }
     card.unique_key().is_none_or(|key| {
         (multiplayer || matches!(key, "underdog" | "previousHalf" | "noItemsEight"))
             && reserved.insert(key.to_owned())
@@ -1154,6 +1190,7 @@ impl Store {
         pick: bool,
     ) -> Result<(), StoreError> {
         let CardAction {
+            choice,
             round_id,
             slot,
             card_id,
@@ -1177,6 +1214,7 @@ impl Store {
             .await?
             .ok_or(DraftError::NotDealt)?;
         let locked_at = now();
+        if round.shared_city.as_deref() == Some("onePiece") && round.city_music_at.is_some_and(|at| locked_at < at + 12_000) { return Err(DraftError::Active.into()); }
         if hand.is_locked() || locked_at >= round.deadline_at {
             return Err(DraftError::Closed.into());
         }
@@ -1205,6 +1243,8 @@ impl Store {
                 return Err(DraftError::InvalidPrediction.into());
             }
             let is_rebel_hunt = card_id == REBEL_HUNT_ID;
+            if card_id == "adventure_softTarget" { check_target_timing(&mut tx, room.id).await?; }
+            crate::adventure::validate_pick(&mut tx, round_id, user_id, &card, target_user_id, choice).await?;
             let target_user_id = if is_rebel_hunt {
                 let rebel = round.rebel_user_id.filter(|id| *id != user_id)
                     .ok_or(DraftError::InvalidTarget)?;
@@ -1313,6 +1353,7 @@ impl Store {
             sqlx::query("DELETE FROM hex_binding_invites WHERE round_id=? AND sender_id=? AND slot=?")
                 .bind(round_id).bind(user_id).bind(slot as i64).execute(&mut *tx).await?;
         }
+        crate::adventure::shuffle(&mut tx, round_id).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -1395,6 +1436,10 @@ pub async fn settle_on_deadline(store: Store) {
     }
 }
 
+fn card_id_safe_to_auto_pick(card: &Card) -> bool {
+    !matches!(crate::adventure::variant(card), Some("softTarget" | "amnesty"))
+}
+
 pub(crate) async fn settle_expired(store: &Store) -> Result<(), sqlx::Error> {
     let deadline = now();
     let pending: bool = sqlx::query_scalar(
@@ -1427,6 +1472,7 @@ pub(crate) async fn settle_expired(store: &Store) -> Result<(), sqlx::Error> {
             for slot in visible_slots(ids.len()) {
                 let card = saved_card(&mut tx, &ids[hand.index(slot)]).await?;
                 if card.id != REBEL_HUNT_ID && !card.requires_target()
+                    && card_id_safe_to_auto_pick(&card)
                     && !card.rule.as_ref().is_some_and(crate::hex_rules::Rule::uses_damage_prediction)
                     && card.unique_key().is_none_or(|key| !used.contains(key))
                 {
@@ -1439,6 +1485,7 @@ pub(crate) async fn settle_expired(store: &Store) -> Result<(), sqlx::Error> {
             })?;
             sqlx::query("UPDATE hex_hands SET selected_slot=?,automatic=1,locked_at=?,target_user_id=NULL,predicted_damage=NULL WHERE round_id=? AND user_id=? AND selected_slot IS NULL AND binding_card_id IS NULL")
                 .bind(slot as i64).bind(locked_at).bind(round_id).bind(user_id).execute(&mut *tx).await?;
+            crate::adventure::shuffle(&mut tx, round_id).await?;
         }
         tx.commit().await?;
     }
@@ -1471,6 +1518,7 @@ mod unique_tests {
             .bind(round_id).execute(&mut *tx).await.unwrap();
         tx.commit().await.unwrap();
         let pick = |predicted_damage| CardAction {
+            choice: None,
             round_id, slot: FUN_SLOT, card_id: "damage_prediction".into(), target_user_id: None, predicted_damage,
         };
         for forecast in [None, Some(-1)] {
@@ -1639,7 +1687,7 @@ mod unique_tests {
         sqlx::query("UPDATE hex_hands SET cards=json_set(cards,'$[6]',?) WHERE round_id=? AND user_id=?")
             .bind(REBEL_HUNT_ID).bind(round_id).bind(owner).execute(&mut *tx).await.unwrap();
         tx.commit().await.unwrap();
-        let pick = || CardAction { round_id, slot: FUN_SLOT, card_id: REBEL_HUNT_ID.into(), target_user_id: None, predicted_damage: None };
+        let pick = || CardAction { choice: None, round_id, slot: FUN_SLOT, card_id: REBEL_HUNT_ID.into(), target_user_id: None, predicted_damage: None };
         assert!(matches!(store.update_draft(owner, pick(), true).await, Err(StoreError::Draft(DraftError::InvalidTarget))));
         store.update_draft(hunter, pick(), true).await.unwrap();
         let mut conn = store.0.acquire().await.unwrap();
@@ -1725,7 +1773,7 @@ mod unique_tests {
         }
         sqlx::query("INSERT INTO city_test_draws (room_id) VALUES (?)")
             .bind(room_id).execute(&mut *tx).await.unwrap();
-        let flow = Gameflow {
+        let flow = Gameflow { champions: Default::default(),
             phase: GamePhase::ChampSelect,
             game_id: None,
             party_puuids: None,
@@ -2091,6 +2139,7 @@ mod unique_tests {
             .await
             .unwrap();
         let pick = |target| CardAction {
+            choice: None,
             round_id: round,
             slot: 0,
             card_id: "v5_team_duel".into(),
@@ -2289,6 +2338,7 @@ mod unique_tests {
             .await
             .unwrap();
         let pick = || CardAction {
+            choice: None,
             round_id,
             slot: 0,
             card_id: card_id.into(),

@@ -522,7 +522,7 @@ async fn room_host_can_deal_without_a_lol_roster_and_auto_deal_reuses_the_round(
     };
     assert!(matches!(store.start_draft(guest, request(None)).await, Err(StoreError::Draft(DraftError::OwnerOnly))));
     assert!(matches!(store.start_draft(viewer, request(None)).await, Err(StoreError::RoomMissing)));
-    let champ_select = |party_puuids| Some(Gameflow {
+    let champ_select = |party_puuids| Some(Gameflow { champions: Default::default(),
         phase: GamePhase::ChampSelect, game_id: None, party_puuids, champ_select_id: Some("90210".into()),
     });
     store.collector_heartbeat("manual-token", LcuStatus::Ready, champ_select(None)).await.unwrap();
@@ -539,7 +539,7 @@ async fn room_host_can_deal_without_a_lol_roster_and_auto_deal_reuses_the_round(
     let reused: Vec<(i64, i64, String)> = sqlx::query_as("SELECT round_id,user_id,cards FROM hex_hands ORDER BY user_id")
         .fetch_all(&store.0).await.unwrap();
     assert_eq!(reused, hands);
-    store.collector_heartbeat("manual-token", LcuStatus::Ready, Some(Gameflow {
+    store.collector_heartbeat("manual-token", LcuStatus::Ready, Some(Gameflow { champions: Default::default(),
         phase: GamePhase::InProgress, game_id: Some("90210".into()), party_puuids: None, champ_select_id: None,
     })).await.unwrap();
     assert!(matches!(store.start_draft(host, request(Some(round))).await, Err(StoreError::Draft(DraftError::GameStarted))));
@@ -585,7 +585,7 @@ async fn champ_select_deals_once_for_the_owner_room_and_reuses_prepared_hands() 
             .unwrap();
     }
     let champ = || {
-        Some(Gameflow {
+        Some(Gameflow { champions: Default::default(),
             phase: GamePhase::ChampSelect,
             game_id: None,
             party_puuids: Some(vec!["owner-puuid".into(), "guest-puuid".into()]),
@@ -659,7 +659,7 @@ async fn champ_select_deals_once_for_the_owner_room_and_reuses_prepared_hands() 
         .collector_heartbeat(
             "owner-token",
             LcuStatus::Ready,
-            Some(Gameflow {
+            Some(Gameflow { champions: Default::default(),
                 phase: GamePhase::Lobby,
                 game_id: None,
                 party_puuids: None,
@@ -696,7 +696,7 @@ async fn champ_select_deals_once_for_the_owner_room_and_reuses_prepared_hands() 
     let heartbeat = |phase, party: Option<Vec<String>>, attempt: Option<&str>| {
         store.collector_heartbeat(
             "owner-token", LcuStatus::Ready,
-            Some(Gameflow { phase, game_id: None, party_puuids: party, champ_select_id: attempt.map(str::to_owned) }),
+            Some(Gameflow { champions: Default::default(), phase, game_id: None, party_puuids: party, champ_select_id: attempt.map(str::to_owned) }),
         )
     };
     let host_only = || Some(vec!["owner-puuid".into()]);
@@ -865,6 +865,22 @@ async fn only_the_unique_super_admin_can_delegate_and_revoke_access() {
 }
 
 #[tokio::test]
+async fn local_registration_checks_supplied_invite() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("registration.sqlite")).await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = Api { client: Client::new(), url: format!("http://{}", listener.local_addr().unwrap()) };
+    tokio::spawn(async move {
+        axum::serve(listener, api::router(store, false, false)).await.unwrap()
+    });
+    assert_eq!(api.state("").await["registrationRequiresInvite"], false);
+    let mut body = json!({"username":"guest","nickname":"朋友","password":"long-password","inviteCode":"012345"});
+    assert_eq!(api.post("/auth/register", body.clone(), "").await.status(), 403);
+    body["inviteCode"] = json!("");
+    assert_eq!(api.post("/auth/register", body, "").await.status(), 201);
+}
+
+#[tokio::test]
 async fn production_origin_invitation_cookie_flags_and_login_rate_limits() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("secure.sqlite"))
@@ -954,6 +970,16 @@ async fn production_origin_invitation_cookie_flags_and_login_rate_limits() {
     assert_eq!(client.post(format!("{url}/api/auth/register"))
         .header("Origin", "https://play.example.com").json(&replay)
         .send().await.unwrap().status(), 403);
+    for registration in [
+        json!({"username":"no_code","nickname":"朋友","password":"long-password"}),
+        json!({"username":"blank_code","nickname":"朋友","password":"long-password","inviteCode":"  "}),
+    ] {
+        let response = client.post(format!("{url}/api/auth/register"))
+            .header("Origin", "https://play.example.com")
+            .json(&registration).send().await.unwrap();
+        assert_eq!(response.status(), 201);
+        assert!(response.headers()["set-cookie"].to_str().unwrap().contains("Secure"));
+    }
     assert!(matches!(store.register_with_invite("late", "朋友", "hash", "expired").await,
         Err(crate::store::StoreError::InvalidRegistrationInvite)));
     assert!(store.save_registration_invite("expired", now()).await.unwrap());

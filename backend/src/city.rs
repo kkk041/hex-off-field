@@ -50,11 +50,13 @@ pub(crate) enum City {
     QuickRefineUnavailable,
     PerfectFarewell,
     TotalMadness,
+    Adventure(crate::adventure::Event),
 }
 
 impl City {
     pub(crate) fn for_round(little_k: bool, solo_user_id: Option<i64>, participants: i64, reduced: bool, isolated: bool, shared: Option<&str>, chaos_cap_enabled: bool) -> Option<Self> {
         match shared {
+            Some(id) if crate::adventure::Event::parse(id).is_some() => return crate::adventure::Event::parse(id).map(Self::Adventure),
             Some(PERFECT_FAREWELL_ID) => return Some(Self::PerfectFarewell),
             Some(TOTAL_MADNESS_ID) => return Some(Self::TotalMadness),
             Some(QUICK_REFINE_ID) => return Some(Self::QuickRefineUnavailable),
@@ -90,6 +92,7 @@ impl City {
             Self::QuickRefine | Self::QuickRefineUnavailable => QUICK_REFINE_ID,
             Self::PerfectFarewell => PERFECT_FAREWELL_ID,
             Self::TotalMadness => TOTAL_MADNESS_ID,
+            Self::Adventure(event) => event.id(),
             Self::Chaos | Self::ChaosUncapped => CHAOS_ID,
             Self::DormVsSolo(..) | Self::DormVsSoloReduced(..) | Self::Isolated(..) => DORM_VS_SOLO_ID,
         }
@@ -113,12 +116,22 @@ impl City {
 
     pub(crate) fn solo_user_id(self) -> Option<i64> {
         match self {
-            Self::LittleK | Self::Heartsteel | Self::Chaos | Self::ChaosUncapped | Self::QuickRefine | Self::QuickRefineUnavailable | Self::PerfectFarewell | Self::TotalMadness => None,
+            Self::Adventure(_) | Self::LittleK | Self::Heartsteel | Self::Chaos | Self::ChaosUncapped | Self::QuickRefine | Self::QuickRefineUnavailable | Self::PerfectFarewell | Self::TotalMadness => None,
             Self::DormVsSolo(id, _) | Self::DormVsSoloReduced(id, _) | Self::Isolated(id, _) => Some(id),
         }
     }
 
     pub(crate) fn allows_card(self, card: &Card) -> bool {
+        if let Self::Adventure(event) = self {
+            let kind = crate::adventure::variant(card);
+            if event == crate::adventure::Event::Shuffle {
+                return !card.requires_target() && !matches!(card.rule, Some(Rule::PostGame { .. }))
+                    && !card.rule.as_ref().is_some_and(|rule| rule.requires_enchanter() || rule.uses_previous_half())
+                    && !matches!(kind, Some("damageLoan" | "lossStreak" | "winStreak" | "oldEnemies" | "softTarget"));
+            }
+            if matches!(event, crate::adventure::Event::Emperor | crate::adventure::Event::Rebellion)
+                && matches!(kind, Some("twin" | "scratch" | "imperialBrand" | "consorts" | "regent" | "amnesty")) { return false; }
+        }
         match (self, &card.rule) {
             // Removing someone from the comparison also removes them from Little K's kill ranking.
             (Self::LittleK, Some(Rule::PostGame { variant })) => variant != "scratch",
@@ -165,7 +178,7 @@ pub(crate) async fn draw<'e>(
                 TOTAL_MADNESS_ID => Some(City::TotalMadness),
                 HEARTSTEEL_ID => Some(City::Heartsteel),
                 CHAOS_ID => Some(City::chaos(damage_cap_enabled)),
-                _ => None,
+                _ => crate::adventure::Event::parse(&id).filter(|event| event.eligible(participants)).map(City::Adventure),
             });
         }
     }
@@ -193,6 +206,7 @@ pub(crate) struct CityComparison {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub(crate) enum CityAdjustment {
+    Adventure { text: String },
     PerfectFarewell { previous_games: usize, previous_damage: i128 },
     TotalMadness { reversed_digits: String },
     Heartsteel { equipped: Option<bool>, percent: i64 },

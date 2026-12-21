@@ -130,6 +130,7 @@ pub async fn missing_settlement(
         });
     }
     let mut extras = crate::round_effects::RoundExtras::default();
+    extras.adventure = crate::adventure::load(&mut tx, round.id).await?;
     if round.city == Some(crate::city::City::PerfectFarewell) && report.game_duration >= 300 {
         extras.farewell = crate::city::farewell_history(&mut tx, &saved.room_key, crate::city::FarewellMatches::RealBefore(report.started_at)).await?;
     }

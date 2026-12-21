@@ -13,6 +13,30 @@ pub struct GameAccount {
 }
 
 impl Store {
+    pub async fn delete_game_account(&self, user_id: i64, account_id: i64) -> Result<(), StoreError> {
+        let mut tx = self.room_write().await?;
+        let active: bool = sqlx::query_scalar(
+            "SELECT COALESCE(a.puuid=u.puuid OR (u.puuid IS NULL AND lower(a.riot_id)=lower(u.riot_id)
+                AND lower(a.tag_line)=lower(u.tag_line)),0)
+             FROM user_game_accounts a JOIN users u ON u.id=a.user_id WHERE a.id=? AND a.user_id=?",
+        ).bind(account_id).bind(user_id).fetch_optional(&mut *tx).await?
+            .ok_or(StoreError::IdentityChanged)?;
+        if active {
+            sqlx::query("UPDATE users SET puuid=NULL,riot_id=NULL,tag_line=NULL,
+                pending_name=NULL,pending_tag=NULL,pending_request=NULL,binding_error=NULL,
+                account_status='unselected' WHERE id=?")
+                .bind(user_id).execute(&mut *tx).await?;
+            sqlx::query("DELETE FROM collector_pairings WHERE user_id=?")
+                .bind(user_id).execute(&mut *tx).await?;
+            sqlx::query("DELETE FROM collectors WHERE user_id=?")
+                .bind(user_id).execute(&mut *tx).await?;
+        }
+        sqlx::query("DELETE FROM user_game_accounts WHERE id=? AND user_id=?")
+            .bind(account_id).bind(user_id).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     pub async fn select_game_account(&self, user_id: i64, account_id: i64) -> Result<(), StoreError> {
         let mut tx = self.room_write().await?;
         let account: Option<(Option<String>, String, String)> = sqlx::query_as("SELECT puuid,riot_id,tag_line FROM user_game_accounts WHERE id=? AND user_id=?")
@@ -150,6 +174,41 @@ mod tests {
             assert!(!member["nickname"].as_str().unwrap().is_empty());
             assert!(member.get("puuid").is_none());
         }
+    }
+
+    #[tokio::test]
+    async fn deleting_accounts_respects_ownership_and_stops_automatic_rebinding() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("delete.sqlite")).await.unwrap();
+        let user = store.register("user", "队友", "unused").await.unwrap().id;
+        let other = store.register("other", "房主", "unused").await.unwrap().id;
+        let a = remember(&store, user, "A").await;
+        let b = remember(&store, user, "B").await;
+        store.select_game_account(user, a).await.unwrap();
+        assert!(matches!(store.delete_game_account(other, a).await, Err(StoreError::IdentityChanged)));
+        store.delete_game_account(user, b).await.unwrap();
+        assert_eq!(selected(&store, user).await.as_deref(), Some("A"));
+        let c = remember(&store, user, "C").await;
+        store.create_pairing(user, "pair", now()+60_000, PairScope::Desktop).await.unwrap();
+        store.pair_collector("pair", "token", &identity("A")).await.unwrap();
+        store.create_pairing(user, "old", now()+60_000, PairScope::History).await.unwrap();
+        store.delete_game_account(user, a).await.unwrap();
+        assert!(selected(&store, user).await.is_none());
+        assert!(store.pair_collector("old", "late", &identity("A")).await.is_err());
+        assert!(store.collector_heartbeat_with_identity("token", LcuStatus::Ready, None, Some(identity("A"))).await.is_err());
+        for scope in [PairScope::Desktop, PairScope::Room, PairScope::History] {
+            assert!(matches!(store.create_pairing(user, "new", now()+60_000, scope).await, Err(StoreError::IdentityChanged)));
+        }
+        store.select_game_account(user, c).await.unwrap();
+        store.create_pairing(user, "new", now()+60_000, PairScope::Desktop).await.unwrap();
+        store.delete_game_account(user, c).await.unwrap();
+        assert!(store.game_accounts(user).await.unwrap().is_empty());
+        store.add_session("session", user, now()+60_000).await.unwrap();
+        store.request_identity("session", "D", "CN1").await.unwrap();
+        let pending = &store.game_accounts(user).await.unwrap()[0];
+        assert!(pending.active);
+        store.delete_game_account(user, pending.id).await.unwrap();
+        assert!(store.game_accounts(user).await.unwrap().is_empty());
     }
 
     #[tokio::test]

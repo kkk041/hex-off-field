@@ -1,16 +1,20 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
-import { AudioLines, Play, VolumeX } from 'lucide-react'
+import { Play, Volume1, Volume2, VolumeX } from 'lucide-react'
+import backgroundTrack from './assets/urf.mp3'
+import arrivalSound from './assets/ocean-arrival.wav'
 import { requestMusic } from './music-client.js'
 import { timeoutSignal } from './request-timeout.js'
-import './result-music.css'
 
 const preferenceKey = 'hexofffield.room-music'
+const volumeKey = `${preferenceKey}.volume`
 const playedKey = 'hexofffield.last-room-music'
+const cueDuration = 60_000
 const cues = {
-  littleK: { provider: 'netease', id: '4878122', label: '小K子', offset: 0 },
-  twin: { provider: 'netease', id: '1992106814', label: '双生花', offset: 0 },
-  heartsteel: { provider: 'netease', id: '531925', label: '强行钢', offset: 0 },
-  totalMadness: { provider: 'netease', id: '3459352425', label: '彻底疯狂', offset: 20 },
+  onePiece: { provider: 'netease', id: '456063', offset: 0, arrival: true },
+  littleK: { provider: 'netease', id: '4878122', offset: 0 },
+  twin: { provider: 'netease', id: '1992106814', offset: 0 },
+  heartsteel: { provider: 'netease', id: '531925', offset: 0 },
+  totalMadness: { provider: 'netease', id: '3459352425', offset: 20 },
 }
 const RoomMusic = createContext(null)
 
@@ -18,138 +22,233 @@ function readPreference() {
   try { return localStorage.getItem(preferenceKey) !== 'off' } catch { return true }
 }
 
+function readVolume() {
+  try {
+    const saved = Number(localStorage.getItem(volumeKey))
+    if (Number.isInteger(saved) && saved > 0 && saved <= 100) return saved
+  } catch { /* Storage may be disabled. */ }
+  return 10
+}
+
 export function RoomMusicProvider({ room, children }) {
   const [enabled, setEnabled] = useState(readPreference)
-  const [status, setStatus] = useState('')
-  const [playing, setPlaying] = useState(false)
-  const [cueLabel, setCueLabel] = useState('')
-  const cueOffset = useRef(0)
+  const [volume, setVolume] = useState(readVolume)
+  const [blocked, setBlocked] = useState(false)
+  const [cuePlaying, setCuePlaying] = useState(false)
+  const preferences = useRef({ enabled, volume })
+  preferences.current = { enabled, volume }
+  const background = useRef(null)
   const audio = useRef(null)
-  const loading = useRef(null)
+  const arrival = useRef(null)
+  const activeCue = useRef(null)
   const lastSeen = useRef(new Map())
-  const pausePersonal = useRef(null)
   const code = room?.code
   const boundAt = room?.draft?.twinBoundAt
   const serverNow = room?.draft?.serverNow
   const city = room?.draft?.city
   const cityAt = room?.draft?.cityMusicAt
 
-  const registerPlayer = useCallback(pause => {
-    pausePersonal.current = pause
-    return () => { if (pausePersonal.current === pause) pausePersonal.current = null }
-  }, [])
-
-  const stop = useCallback(() => {
-    loading.current?.abort()
-    loading.current = null
+  const clearCue = useCallback(() => {
+    const cue = activeCue.current
+    if (!cue) return
+    activeCue.current = null
+    clearTimeout(cue.timer)
+    clearTimeout(cue.startTimer)
+    clearInterval(cue.fadeTimer)
+    arrival.current?.pause()
+    if (background.current) background.current.volume = preferences.current.volume / 100
+    cue.controller.abort()
+    setCuePlaying(false)
     const media = audio.current
     if (media?.hasAttribute('src')) {
       media.pause()
       media.removeAttribute('src')
       media.load()
     }
-    setPlaying(false)
-    setStatus('')
-    setCueLabel('')
-    cueOffset.current = 0
   }, [])
 
-  const start = useCallback(() => {
-    const media = audio.current
-    const source = media.getAttribute('src')
-    if (!source) return
+  const playBackground = useCallback(() => {
+    const media = background.current
+    if (!media || !media.paused || activeCue.current) return
     void media.play().catch(error => {
-      if (media.getAttribute('src') !== source || error.name === 'AbortError') return
-      setStatus(error.name === 'NotAllowedError' ? 'blocked' : 'unavailable')
+      if (error.name !== 'AbortError' && media.paused) setBlocked(true)
     })
   }, [])
 
+  const finishCue = useCallback(() => {
+    clearCue()
+    if (preferences.current.enabled) playBackground()
+    else setBlocked(false)
+  }, [clearCue, playBackground])
+
+  const playCue = useCallback(async () => {
+    const cue = activeCue.current
+    if (!cue) return
+    if (performance.now() < cue.introEndsAt) {
+      void arrival.current.play().then(() => setBlocked(false)).catch(() => setBlocked(true))
+      clearTimeout(cue.startTimer)
+      cue.startTimer = setTimeout(() => void playCue(), Math.ceil(cue.introEndsAt - performance.now()))
+      return
+    }
+    background.current.pause()
+    arrival.current.pause()
+    try {
+      await audio.current.play()
+    } catch (error) {
+      if (activeCue.current !== cue) return
+      if (error.name === 'NotAllowedError') setBlocked(true)
+      else finishCue()
+    }
+  }, [finishCue])
+
   useEffect(() => {
-    stop()
-    return () => loading.current?.abort()
-  }, [code, stop])
+    background.current.volume = audio.current.volume = arrival.current.volume = volume / 100
+  }, [volume])
+
+  useEffect(() => {
+    if (enabled) playBackground()
+    else {
+      background.current.pause()
+      setBlocked(false)
+    }
+  }, [code, enabled, playBackground])
+
+  useEffect(() => () => clearCue(), [code, clearCue])
+
+  useEffect(() => {
+    if (!blocked) return
+    function retry(event) {
+      if (event.target.closest?.('.music-controls')) return
+      if (audio.current.hasAttribute('src')) void playCue()
+      else if (enabled) playBackground()
+    }
+    window.addEventListener('click', retry, true)
+    window.addEventListener('keydown', retry, true)
+    return () => {
+      window.removeEventListener('click', retry, true)
+      window.removeEventListener('keydown', retry, true)
+    }
+  }, [blocked, enabled, playBackground, playCue])
 
   useEffect(() => {
     if (!code || !Number.isFinite(serverNow)) return
     const events = [{ kind: 'twin', at: boundAt }]
-    if (city === 'littleK' || city === 'heartsteel' || city === 'totalMadness') events.push({ kind: city, at: cityAt })
+    if (['littleK', 'heartsteel', 'totalMadness', 'onePiece'].includes(city)) events.push({ kind: city, at: cityAt })
     const fresh = events.filter(({ kind, at }) => {
       if (!Number.isFinite(at) || serverNow - at > 30_000) return false
       const key = `${code}:${at}`
       if (lastSeen.current.get(kind) === key) return false
       lastSeen.current.set(kind, key)
+      const storageKey = kind === 'twin' ? playedKey : `${playedKey}.${kind}`
       try {
-        const storageKey = kind === 'twin' ? playedKey : `${playedKey}.${kind}`
         if (sessionStorage.getItem(storageKey) === key) return false
         sessionStorage.setItem(storageKey, key)
       } catch { /* The current page still remembers the event. */ }
       return true
     }).sort((a, b) => b.at - a.at)
-    if (!enabled || !fresh.length) return
-    const cue = cues[fresh[0].kind]
-    stop()
-    setCueLabel(cue.label)
-    const controller = new AbortController()
-    loading.current = controller
-    const signal = timeoutSignal(12_000, controller.signal)
-    requestMusic('stream', { provider: cue.provider, id: cue.id }, signal).then(({ src }) => {
-      if (controller.signal.aborted) return
+    if (!fresh.length) return
+    clearCue()
+    const { provider, id, offset, arrival: hasArrival } = cues[fresh[0].kind]
+    if (hasArrival && !preferences.current.enabled) return
+    // 插播仅临时接管音频，保留主曲的开关和播放位置。
+    const arrivalRemaining = hasArrival ? Math.max(0, 12_000 - (serverNow - fresh[0].at)) : 0
+    const cue = { controller: new AbortController(), offset, started: false, introEndsAt: performance.now() + arrivalRemaining }
+    activeCue.current = cue
+    cue.timer = setTimeout(finishCue, Math.max(0, cueDuration - (serverNow - fresh[0].at)))
+    setCuePlaying(true)
+    if (arrivalRemaining > 0) {
+      arrival.current.currentTime = Math.max(0, (12_000 - arrivalRemaining) / 1000)
+      void arrival.current.play().catch(() => setBlocked(true))
+      const started = performance.now()
+      cue.fadeTimer = setInterval(() => {
+        const progress = Math.min(1, (performance.now() - started) / 2000)
+        background.current.volume = preferences.current.volume / 100 * (1 - progress)
+        if (progress === 1) {
+          background.current.pause()
+          clearInterval(cue.fadeTimer)
+        }
+      }, 50)
+    }
+    const signal = timeoutSignal(12_000, cue.controller.signal)
+    const requestedAt = performance.now()
+    requestMusic('stream', { provider, id }, signal).then(({ src }) => {
+      if (activeCue.current !== cue) return
+      if (signal.aborted || !src) return finishCue()
       const media = audio.current
-      cueOffset.current = cue.offset
-      media.volume = .10
       media.src = src
-      if (cue.offset > 0) media.currentTime = cue.offset
-      start()
+      if (offset > 0) media.currentTime = offset
+      if (arrivalRemaining > 0) cue.startTimer = setTimeout(() => void playCue(), Math.max(0, arrivalRemaining - (performance.now() - requestedAt)))
+      else void playCue()
     }).catch(() => {
-      if (!controller.signal.aborted) setStatus('unavailable')
+      if (activeCue.current === cue) finishCue()
     })
-  }, [boundAt, cityAt, city, code, enabled, serverNow, start, stop])
+  }, [boundAt, cityAt, city, code, serverNow, clearCue, finishCue, playCue])
 
-  function toggle() {
-    const next = !enabled
-    if (!next) stop()
+  function changeEnabled(next) {
+    if (next && activeCue.current) {
+      if (audio.current.hasAttribute('src')) void playCue()
+      return
+    }
+    if (!next) {
+      clearCue()
+      background.current.pause()
+      setBlocked(false)
+    }
     setEnabled(next)
+    if (next) playBackground()
     try { localStorage.setItem(preferenceKey, next ? 'on' : 'off') } catch { /* Keep the current setting in memory. */ }
   }
 
-  return <RoomMusic.Provider value={{ enabled, toggle, playing, status, start, registerPlayer, cueLabel }}>
+  function changeVolume(value) {
+    if (!value) return changeEnabled(false)
+    setVolume(value)
+    if (!cuePlaying && (!enabled || blocked)) changeEnabled(true)
+    try { localStorage.setItem(volumeKey, String(value)) } catch { /* Keep the current setting in memory. */ }
+  }
+
+  return <RoomMusic.Provider value={{ enabled: enabled || cuePlaying, blocked, changeEnabled, volume, changeVolume }}>
+    <audio ref={arrival} src={arrivalSound} hidden preload="none" />
+    <audio ref={background} src={backgroundTrack} hidden loop preload="none" onPlaying={() => setBlocked(false)} />
     <audio ref={audio} hidden preload="none" onLoadedMetadata={event => {
-      if (cueOffset.current > 0 && event.currentTarget.currentTime < cueOffset.current) {
-        event.currentTarget.currentTime = Math.min(cueOffset.current, event.currentTarget.duration)
+      const offset = activeCue.current?.offset
+      if (offset > 0 && event.currentTarget.currentTime < offset) {
+        event.currentTarget.currentTime = Math.min(offset, event.currentTarget.duration)
       }
     }} onPlaying={event => {
-      if (!event.currentTarget.hasAttribute('src') || event.currentTarget.paused) return
-      pausePersonal.current?.()
-      setPlaying(true)
-      setStatus('')
-    }} onEnded={stop} onError={event => {
-      if (!event.currentTarget.hasAttribute('src')) return
-      setPlaying(false)
-      setStatus('unavailable')
+      const cue = activeCue.current
+      if (!cue || cue.started || event.currentTarget.paused) return
+      cue.started = true
+      setCuePlaying(true)
+      setBlocked(false)
+    }} onTimeUpdate={event => {
+      const cue = activeCue.current
+      if (cue?.started && event.currentTarget.currentTime - cue.offset >= cueDuration / 1000) finishCue()
+    }} onEnded={event => {
+      if (event.currentTarget.ended) finishCue()
+    }} onError={event => {
+      if (event.currentTarget.error && event.currentTarget.hasAttribute('src')) finishCue()
     }} />
     {children}
   </RoomMusic.Provider>
 }
 
-export function useRoomMusic() {
-  return useContext(RoomMusic)
-}
-
-export function RoomMusicSwitch() {
-  const music = useRoomMusic()
-  if (!music) return null
-  const label = music.enabled ? '关闭背景音乐' : '开启背景音乐'
-  const Icon = music.enabled ? AudioLines : VolumeX
-  return <button type="button" className="rm-bg-toggle" aria-label={label} title={label} data-on={music.enabled} onClick={music.toggle}>
-    <Icon aria-hidden="true" /><span>{label}</span>
-  </button>
-}
-
-export function RoomMusicNotice() {
-  const music = useRoomMusic()
-  if (music?.status === 'blocked') return <div className="rm-bg-notice" role="status">
-    <span>{music.cueLabel}已触发</span><button type="button" onClick={music.start}><Play aria-hidden="true" />播放背景音乐</button>
+export function MusicControls({ compact = false }) {
+  const { enabled, blocked, changeEnabled, volume, changeVolume } = useContext(RoomMusic)
+  const playing = enabled && !blocked
+  const level = enabled ? volume : 0
+  const label = playing ? '关闭背景音乐' : '播放背景音乐'
+  const Speaker = level > 50 ? Volume2 : Volume1
+  const Icon = playing ? Speaker : blocked && !compact ? Play : VolumeX
+  return <div className={`music-controls${compact ? ' music-compact' : ''}`} role="group" aria-label="背景音乐">
+    <button type="button" className="music-toggle" title={label} aria-label={label} aria-pressed={playing}
+      onClick={() => changeEnabled(!playing)}>
+      <Icon aria-hidden="true" />
+    </button>
+    {!compact && <div className="music-volume">
+      <input type="range" aria-label="背景音乐音量" min="0" max="100" value={level}
+        aria-valuetext={`${level}%`} title={`音量 ${level}%`} style={{ '--volume': `${level}%` }}
+        onChange={event => changeVolume(event.currentTarget.valueAsNumber)} />
+      <span aria-hidden="true">{level}</span>
+    </div>}
   </div>
-  if (music?.status === 'unavailable') return <p className="rm-bg-notice" role="status">{music.cueLabel}背景音乐暂不可用。</p>
-  return null
 }

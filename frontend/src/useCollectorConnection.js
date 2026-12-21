@@ -49,7 +49,7 @@ export function useCollectorConnection(roomCode, serverStatus, history = false, 
 
 export function useDesktopCollector(user, serverStatus) {
   const [localStatus, setLocalStatus] = useState(null)
-  const userId = desktop && (user?.riotId || user?.pendingRiotId || user?.gameAccounts?.length) ? user.id : null
+  const userId = desktop && user?.accountStatus !== 'unselected' && (user?.riotId || user?.pendingRiotId || user?.gameAccounts?.length) ? user.id : null
 
   useEffect(() => {
     if (!userId) return

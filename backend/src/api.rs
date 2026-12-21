@@ -107,7 +107,7 @@ impl From<StoreError> for ApiError {
                 Self::new(StatusCode::CONFLICT, "这个账号已被注册，请换一个账号。")
             }
             StoreError::InvalidRegistrationInvite => Self::new(
-                StatusCode::FORBIDDEN, "邀请码无效、已用过或已过期，请向超级管理员索取新码。",
+                StatusCode::FORBIDDEN, "邀请码无效、已用过或已过期。请换一个，或留空注册。",
             ),
             StoreError::RiotIdTaken => {
                 Self { status: StatusCode::CONFLICT, message: "房间里已有队友使用这个游戏账号，请到个人中心选择其他账号。", code: Some("ROOM_GAME_ACCOUNT_CONFLICT") }
@@ -300,6 +300,7 @@ pub(crate) fn router_with_release(
         .route("/auth/logout", post(logout))
         .route("/profile/riot-id", post(bind_riot))
         .route("/profile/game-account", post(select_game_account))
+        .route("/profile/game-account/delete", post(delete_game_account))
         .route("/collector/pair-code", post(create_pairing))
         .route("/collector/auto-pair-code", post(create_auto_pairing))
         .route("/collector/revoke", post(revoke_collector))
@@ -329,6 +330,7 @@ pub(crate) fn router_with_release(
         .route("/rooms/cities/perfect-farewell", post(enable_farewell))
         .route("/rooms/draft/refresh", post(refresh_card))
         .route("/rooms/draft/pick", post(pick_card))
+        .route("/rooms/draft/adventure", post(adventure_action))
         .route("/rooms/draft/binding", post(respond_to_binding));
     let api = if simulation_enabled {
         api.route("/rooms/matches/simulate", post(simulate_match))
@@ -454,7 +456,7 @@ async fn snapshot(app: &App, user: Option<User>) -> ApiResult<Json<Snapshot>> {
         room,
         collector_status,
         simulation_enabled: app.simulation_enabled,
-        registration_requires_invite: app.secure_cookie,
+        registration_requires_invite: false,
     }))
 }
 
@@ -580,8 +582,8 @@ async fn register(
         ));
     }
 
-    let invite_hash = if app.secure_cookie {
-        let code = invite_code.trim();
+    let code = invite_code.trim();
+    let invite_hash = if !code.is_empty() {
         if code.len() != 6 || !code.bytes().all(|digit| digit.is_ascii_digit()) {
             return Err(StoreError::InvalidRegistrationInvite.into());
         }
@@ -847,6 +849,15 @@ async fn select_game_account(
     state(State(app), headers).await
 }
 
+async fn delete_game_account(
+    State(app): State<App>, headers: HeaderMap,
+    body: Result<Json<SelectGameAccount>, JsonRejection>,
+) -> ApiResult<Json<Snapshot>> {
+    let user = require_user(&app, &headers).await?;
+    app.store.delete_game_account(user.id, json_body(body)?.account_id).await?;
+    state(State(app), headers).await
+}
+
 async fn create_room(
     State(app): State<App>,
     headers: HeaderMap,
@@ -969,6 +980,12 @@ async fn refresh_card(
     let request = json_body(body)?;
     let user = require_user(&app, &headers).await?;
     app.store.update_draft(user.id, request, false).await?;
+    snapshot(&app, Some(user)).await
+}
+
+async fn adventure_action(State(app): State<App>, headers: HeaderMap, body: Result<Json<crate::adventure::Action>, JsonRejection>) -> ApiResult<Json<Snapshot>> {
+    let user = require_user(&app, &headers).await?;
+    app.store.adventure_action(user.id, json_body(body)?).await?;
     snapshot(&app, Some(user)).await
 }
 
@@ -1563,6 +1580,14 @@ async fn admin_game(
 }
 fn admin_city_id(path: &str) -> ApiResult<&'static str> {
     match path {
+        "onePiece" => Ok("onePiece"),
+        "banquet" => Ok("banquet"),
+        "treasury" => Ok("treasury"),
+        "tournament" => Ok("tournament"),
+        "emperor" => Ok("emperor"),
+        "deathBook" => Ok("deathBook"),
+        "shuffle" => Ok("shuffle"),
+        "rebellion" => Ok("rebellion"),
         "little-k" => Ok(crate::city::LITTLE_K_ID),
         "dorm-vs-solo" => Ok(crate::city::DORM_VS_SOLO_ID),
         "heartsteel" => Ok(crate::city::HEARTSTEEL_ID),

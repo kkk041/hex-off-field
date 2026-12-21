@@ -41,6 +41,8 @@ impl GamePhase {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Gameflow {
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub champions: std::collections::BTreeMap<String, i64>,
     pub phase: GamePhase,
     pub game_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -57,7 +59,8 @@ impl Gameflow {
                 && !id.starts_with('0')
                 && id.bytes().all(|byte| byte.is_ascii_digit())
         };
-        self.game_id.as_ref().is_none_or(valid_id)
+        self.champions.len() <= 10 && self.champions.iter().all(|(puuid, champion)| valid_puuid(puuid) && *champion > 0 && *champion < 10000)
+            && self.game_id.as_ref().is_none_or(valid_id)
             && self.champ_select_id.as_ref().is_none_or(|id| {
                 matches!(self.phase, GamePhase::ChampSelect) && valid_id(id)
             })
@@ -265,6 +268,13 @@ impl Store {
         scope: PairScope,
     ) -> Result<(), StoreError> {
         let mut tx = self.room_write().await?;
+        // An explicit removal must not be undone by a collector reconnecting.
+        let unselected: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM users WHERE id=? AND account_status='unselected')",
+        ).bind(user_id).fetch_one(&mut *tx).await?;
+        if unselected {
+            return Err(StoreError::IdentityChanged);
+        }
         let room_key: Option<String> = if matches!(scope, PairScope::Room) {
             Some(
                 sqlx::query_scalar("SELECT r.room_key FROM rooms r JOIN members m ON m.room_id=r.id WHERE m.user_id = ?")

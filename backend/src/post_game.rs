@@ -12,6 +12,12 @@ use serde::Serialize;
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Outcome {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub late_bonus: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub story: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub penalty_sources: Vec<i64>,
     pub extra_penalty: bool,
     #[serde(skip_serializing_if = "is_false")]
     pub double_penalty: bool,
@@ -96,6 +102,7 @@ fn apply_twin(entrants: &[Entrant<'_>], rows: &mut [ResultRow]) -> Option<(usize
     );
     for i in [holder, target] {
         let row = &mut rows[i];
+        if i != holder && row.adjusted_damage > average { crate::adventure::penalty(row, entrants[holder].user_id); }
         row.adjusted_damage = average;
         if row.display_damage.is_some() {
             row.display_damage = Some(average.to_string().chars().rev().collect());
@@ -115,6 +122,7 @@ fn apply_rebel_hunt(entrants: &[Entrant<'_>], rows: &mut [ResultRow]) {
         });
         Some((index, target.map(|target| (target, rows[target].adjusted_damage))))
     }).collect::<Vec<_>>();
+    let mut failed_hunters = BTreeMap::<usize, i64>::new();
     for (index, target) in comparisons {
         let row = &mut rows[index];
         let Some((target, target_damage)) = target else {
@@ -130,6 +138,7 @@ fn apply_rebel_hunt(entrants: &[Entrant<'_>], rows: &mut [ResultRow]) {
                 outcome.reward_access = Some("restored");
             }
         } else {
+            *failed_hunters.entry(target).or_default() += 1;
             row.adjusted_damage -= own_damage / 10;
             if row.display_damage.is_some() {
                 row.display_damage = Some(row.adjusted_damage.to_string().chars().rev().collect());
@@ -137,6 +146,7 @@ fn apply_rebel_hunt(entrants: &[Entrant<'_>], rows: &mut [ResultRow]) {
             note(row, format!("讨伐失败 · {own_damage} 未超过 {target_name} 的 {target_damage}，扣除 {} 伤害。", own_damage / 10));
         }
     }
+    for (target, count) in failed_hunters { crate::adventure::story(&mut rows[target], "failedHunters", serde_json::json!(count)); }
 }
 
 pub(crate) fn apply(report: &MatchReport, entrants: &[Entrant<'_>], rows: &mut [ResultRow], city: Option<City>, decisions: &BTreeMap<i64, bool>, extras: &crate::round_effects::RoundExtras) -> Option<CityComparison> {
@@ -146,7 +156,15 @@ pub(crate) fn apply(report: &MatchReport, entrants: &[Entrant<'_>], rows: &mut [
         return city.and_then(|city| city::award(city, report, entrants, rows));
     }
     crate::round_effects::repay(extras, entrants, rows);
+    crate::adventure::settle(report, entrants, rows, city, &extras.adventure);
     let city_comparison = city.and_then(|city| city::award(city, report, entrants, rows));
+    if rows.iter().any(|row| !row.card_disabled && row.card.as_ref().is_some_and(|card| card.id == crate::draft::REBEL_HUNT_ID)) {
+        if let Some((rebel, emperor)) = extras.adventure.rebel.zip(extras.adventure.emperor) {
+            if let Some(index) = entrants.iter().position(|entrant| entrant.user_id == rebel) {
+                crate::adventure::story(&mut rows[index], "rebelAgainst", serde_json::json!(emperor));
+            }
+        }
+    }
     apply_rebel_hunt(entrants, rows);
     if let Some(city) = city.filter(|city| city.finale_id().is_some()) {
         city::apply_finale(city, entrants, rows, &extras.farewell);
@@ -296,5 +314,6 @@ pub(crate) fn apply(report: &MatchReport, entrants: &[Entrant<'_>], rows: &mut [
             }
         }
     }
+    crate::adventure::regent_bonus(entrants, rows, &extras.adventure);
     city_comparison
 }
