@@ -287,7 +287,7 @@ function LiveApp({ showHistory, historySelection, showAdmin, showLibrary, showPr
     inFlight.current = null
     setPending(action)
     clearError()
-    const draftAction = action === 'draft-binding' || action.startsWith('draft-pick-') || action.startsWith('draft-refresh-')
+    const draftAction = action === 'draft-binding' || action.startsWith('adventure-packet-') || action.startsWith('draft-pick-') || action.startsWith('draft-refresh-')
     let syncDraft = false
     try {
       const result = await request(path, body, draftAction ? timeoutSignal(5000) : undefined)

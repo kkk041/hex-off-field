@@ -5,7 +5,7 @@ import ThemeIcon from './ThemeIcons.jsx'
 import Avatar from './Avatar.jsx'
 import MemberActions from './MemberActions.jsx'
 import HexDraft from './HexDraft.jsx'
-import { AdventurePanel } from './Adventure.jsx'
+import { AdventurePanel, RedPacketInbox } from './Adventure.jsx'
 import HexCardBadge from './HexCardBadge.jsx'
 import { requiresConsent, targetSelectionClosed } from './card-constraints.js'
 import GameflowStatus from './GameflowStatus.jsx'
@@ -216,6 +216,7 @@ export default function Room({ room, user, pending, error: actionError, syncErro
   const [copyStatus, setCopyStatus] = useState('')
   const [roomTransparency, setRoomTransparency] = useState(readRoomTransparency)
   const [modalOpen, setModalOpen] = useState(false)
+  const [packetSender, setPacketSender] = useState(null)
   const [confirmLeave, setConfirmLeave] = useState(false)
   const [confirmFarewell, setConfirmFarewell] = useState(false)
   const farewellDialog = useRef(null)
@@ -401,7 +402,7 @@ export default function Room({ room, user, pending, error: actionError, syncErro
         </header>
         {choosing && <div className="room-team-flow">{progress}</div>}
         {targets}
-        <AdventurePanel room={room} userId={user.id} act={act} pending={pending} error={error} />
+        <AdventurePanel room={room} userId={user.id} act={act} pending={pending} error={error} onPacket={setPacketSender} />
         {roster}
         <RoomJourney room={room} syncError={syncError} />
       </section>
@@ -472,7 +473,10 @@ export default function Room({ room, user, pending, error: actionError, syncErro
       </div>
     </dialog>}
     {!spectating && <DraftDialog open={draftVisible} close={() => setModalOpen(false)}>
-      <HexDraft room={room} userId={user.id} isOwner={owner} pending={pending} error={draftError} act={act} visible={draftVisible} onClose={() => setModalOpen(false)} />
+      <HexDraft room={room} userId={user.id} isOwner={owner} pending={pending} error={draftError} act={act} visible={draftVisible} onPacket={setPacketSender} onClose={() => setModalOpen(false)} />
     </DraftDialog>}
+    {!spectating && <RedPacketInbox key={draft?.id} room={room} userId={user.id} senderId={packetSender} select={setPacketSender}
+      onClose={() => setPacketSender(null)} blocked={!!(incomingBinding || confirmLeave || confirmFarewell || memberToKick)}
+      pending={pending} error={error} act={act} />}
   </main>
 }

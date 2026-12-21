@@ -530,6 +530,9 @@ impl Store {
                         crate::draft::sync_party_draft(&mut tx, room_id, user_id, flow, party).await?;
                     }
                 }
+                if matches!(flow.phase, GamePhase::ChampSelect | GamePhase::GameStart | GamePhase::InProgress | GamePhase::InGame | GamePhase::Reconnect) {
+                    crate::adventure::publish_room_tasks(&mut tx, room_id).await?;
+                }
             }
         }
         tx.commit().await?;

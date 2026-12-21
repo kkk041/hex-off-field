@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Anchor, BookOpen, Check, Compass, Crown, Gift, LockKeyhole, Swords, Wine, X } from 'lucide-react'
+import Avatar from './Avatar.jsx'
 import useSecondsRemaining from './useSecondsRemaining.js'
 import { cityEvents } from './city-events.js'
 import './adventure.css'
 
-const tasks = { allOnce: '亲手击杀敌方每人一次 · +10%', triple: '完成一次三杀 · +15%', assists: '达到30次助攻 · +12%', spree: '连续击杀五人 · +12%', firsts: '参与一血和一塔 · +15%', allTwice: '亲手击杀敌方每人两次 · +18%' }
+const damage = new Intl.NumberFormat('zh-CN')
 const sports = { kills: '击杀数', assists: '助攻数', totalDamageTaken: '承受伤害', totalHeal: '治疗量', timeCCingOthers: '控制得分', goldEarned: '获得金币', largestCriticalStrike: '最高暴击伤害' }
 const cityIcons = { onePiece: Anchor, banquet: Wine, treasury: Crown, tournament: Swords, emperor: Crown, deathBook: BookOpen, shuffle: Compass, rebellion: Swords }
 
-export function AdventurePanel({ room, userId, act, pending, error }) {
+export function AdventurePanel({ room, userId, act, pending, error, onPacket }) {
   const draft = room.draft
   const state = draft?.adventure
   const seconds = useSecondsRemaining(state?.deadlineAt, draft?.serverNow, !draft?.settled)
@@ -21,7 +22,7 @@ export function AdventurePanel({ room, userId, act, pending, error }) {
   const own = state.own ?? {}
   const eligible = draft.dealtUserIds.includes(userId)
   const name = id => room.members.find(member => member.id === id)?.nickname ?? '离开的队友'
-  const packets = draft.selections.filter(selection => selection.card.rule?.variant === 'redPacket' && selection.userId !== userId)
+  const packets = state.packets ?? []
   if (!Icon && !packets.length) return null
   function choose(action, choice) {
     void act(`adventure-${action}`, '/rooms/draft/adventure', { roundId: draft.id, action, choice })
@@ -48,20 +49,102 @@ export function AdventurePanel({ room, userId, act, pending, error }) {
     </>}
     {draft.city === 'emperor' && <p className="adventure-task"><Crown size={16} />本局皇帝 · {name(state.emperor)}</p>}
     {draft.city === 'tournament' && <div className="adventure-sports">{state.sports?.map(sport => <span key={sport}>{sports[sport]}</span>)}</div>}
-    {draft.city === 'deathBook' && <p className="adventure-task"><LockKeyhole size={16} />{eligible ? tasks[state.task] ?? '英雄锁定后，你的秘密任务会出现在这里。' : '每位参赛者持有不同的秘密任务。'}</p>}
+    {draft.city === 'deathBook' && <DeathBookTasks tasks={state.tasks} room={room} userId={userId} />}
     {draft.city === 'shuffle' && <p>{state.shuffled ? `海克斯已经向${state.direction === 'left' ? '左' : '右'}传递，看看你收到的牌。` : '大家全部锁牌后，海克斯会向左或向右传递一位。'}</p>}
     {draft.city === 'rebellion' && <>
       <p>皇帝 {name(state.emperor)} <Swords size={14} /> 反贼 {name(state.rebel)}</p>
       {[state.emperor, state.rebel].includes(userId) ? <p>你是阵营首领，这局不能换边。</p> : options('faction', [`拥护${name(state.emperor)}`, `拥护${name(state.rebel)}`])}
     </>}
-    {!!packets.length && <div className="adventure-packets">{packets.map(packet => <div key={packet.userId}>
-      <Gift aria-hidden="true" /><span>{name(packet.userId)}发来拼手气红包</span>
-      <button type="button" className="button secondary" disabled={!eligible || !!pending || !seconds || own[`packet-${packet.userId}`] != null}
-        onClick={() => choose(`packet-${packet.userId}`, 1)}>{own[`packet-${packet.userId}`] ? '已领取，等待开奖' : '领取红包'}</button>
-    </div>)}</div>}
-    {error?.action?.startsWith('adventure-') && <p className="error" role="alert">{error.message}</p>}
+    {!!packets.length && <div className="adventure-packets" aria-label="伤害红包">
+      {packets.map(({ senderId, claims, deadlineAt }) => {
+        const opened = Object.hasOwn(claims, userId)
+        const expired = deadlineAt <= draft.serverNow
+        return <div key={senderId}>
+          <Gift aria-hidden="true" /><span>{senderId === userId ? '你发出的伤害红包' : name(senderId) + '的伤害红包'}</span>
+          <button type="button" className="button secondary" onClick={() => onPacket(senderId)}>
+            {opened || senderId === userId ? '查看领取' : expired ? '查看红包' : '打开红包'}
+          </button>
+        </div>
+      })}
+    </div>}
+    {error?.action?.startsWith('adventure-') && !error.action.startsWith('adventure-packet-') && <p className="error" role="alert">{error.message}</p>}
     {seconds === 0 && <p className="adventure-private">选择已封存，比赛结束后揭晓。</p>}
   </section>
+}
+
+function DeathBookTasks({ tasks = {}, room, userId }) {
+  const rows = Object.entries(tasks).sort(([a], [b]) => Number(b === String(userId)) - Number(a === String(userId)))
+  if (!rows.length) return <p className="adventure-task" role="status"><BookOpen size={16} />正在分配任务，马上公开。</p>
+  return <ul className="deathbook-tasks" aria-label="生死簿任务与奖励">
+    {rows.map(([id, task]) => <li key={id} data-own={String(userId) === id || undefined}>
+      <span>{String(userId) === id ? '我的任务' : room.members.find(member => String(member.id) === id)?.nickname ?? '离开的队友'}</span>
+      <strong>{task.name}</strong><b>+{task.bonus}%</b>
+    </li>)}
+  </ul>
+}
+
+export function RedPacketInbox({ room, userId, senderId, select, onClose, blocked, pending, error, act }) {
+  const draft = room.draft
+  const packets = draft?.adventure?.packets ?? []
+  const selected = packets.find(packet => packet.senderId === senderId)
+  const active = useRef(null)
+  const shown = useRef(new Set())
+  const roundKey = room.code + ':' + draft?.id
+  const introDeadline = draft?.city === 'onePiece' ? draft?.adventure?.startedAt + 12_000 : null
+  const intro = useSecondsRemaining(introDeadline, draft?.serverNow)
+  const seconds = useSecondsRemaining(selected?.deadlineAt, draft?.serverNow)
+  const canShow = !blocked && !intro
+  const incoming = packets.find(packet => packet.senderId !== userId && packet.deadlineAt > draft.serverNow &&
+    !Object.hasOwn(packet.claims, userId) && !shown.current.has(roundKey + ':' + packet.senderId))
+  useEffect(() => {
+    if (canShow && senderId == null && incoming) {
+      shown.current.add(roundKey + ':' + incoming.senderId)
+      select(incoming.senderId)
+    }
+  }, [canShow, senderId, incoming, roundKey, select])
+  useEffect(() => { if (senderId != null && !selected) onClose() }, [selected, senderId, onClose])
+  const show = !!selected && canShow
+  useEffect(() => {
+    if (!show) return
+    const dialog = active.current
+    const frame = requestAnimationFrame(() => { if (!dialog.open) dialog.showModal() })
+    return () => {
+      cancelAnimationFrame(frame)
+      if (dialog.open) dialog.close()
+    }
+  }, [show, senderId])
+  if (!selected || !canShow) return null
+
+  const sender = room.members.find(member => member.id === senderId)
+  const claimed = Object.hasOwn(selected.claims, userId)
+  const canOpen = senderId !== userId && !claimed && seconds > 0
+  const action = 'packet-' + senderId
+  const dismiss = () => { shown.current.add(roundKey + ':' + senderId); onClose() }
+  return createPortal(<dialog ref={active} className="hex-packet-dialog" data-opened={!canOpen || undefined} aria-labelledby="hex-packet-title"
+    onCancel={event => { event.preventDefault(); dismiss() }}>
+    <button type="button" className="hex-packet-close" aria-label="关闭红包" onClick={dismiss}><X size={20} /></button>
+    <div className="hex-packet-face">
+      {sender ? <Avatar person={sender} /> : <Gift size={24} aria-hidden="true" />}
+      <p>{sender?.nickname ?? '队友'}发出的</p>
+      <h2 id="hex-packet-title">拼手气伤害红包</h2>
+      {canOpen ? <><span>还可领取 {seconds} 秒</span>
+        <button type="button" className="hex-packet-open" aria-label="开红包" disabled={!!pending}
+          onClick={() => void act('adventure-' + action, '/rooms/draft/adventure', { roundId: draft.id, action, choice: 1 })}>
+          {pending === 'adventure-' + action ? '…' : '开'}
+        </button></> : <div className="hex-packet-result" role="status">
+        {claimed && selected.claims[userId] != null ? <><strong>+{damage.format(selected.claims[userId])}</strong><span>领取的伤害</span></>
+          : <span>{claimed ? '已领取，等待赛后开奖' : senderId === userId ? '每位队友领取，你加 4,000 伤害' : '这个红包已过期'}</span>}
+      </div>}
+    </div>
+    {!canOpen && <div className="hex-packet-receipts">
+      <p>已领取 {Object.keys(selected.claims).length} / {draft.dealtUserIds.length - 1}</p>
+      <ul>{Object.entries(selected.claims).map(([id, amount]) => {
+        const member = room.members.find(player => String(player.id) === id)
+        return <li key={id}>{member && <Avatar person={member} />}<span>{member?.nickname ?? '离开的队友'}</span><b>{amount == null ? '已领取' : '+' + damage.format(amount)}</b></li>
+      })}</ul>
+    </div>}
+    {error?.action === 'adventure-' + action && <p className="hex-packet-error" role="alert">{error.message}</p>}
+  </dialog>, document.body)
 }
 
 export function OnePieceArrival({ room }) {

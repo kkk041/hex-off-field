@@ -593,7 +593,7 @@ impl DraftView {
             None
         };
         let city = City::for_round(round.little_k, round.city_solo_user_id, round.participants, round.reduced_city_bonus, round.isolated_city, round.shared_city.as_deref(), round.chaos_cap_enabled);
-        let adventure = crate::adventure::view(connection, round.id, user_id).await?;
+        let adventure = crate::adventure::view(connection, round.id, user_id, !round.settled).await?;
         Ok(Some(Self {
             adventure,
             id: round.id,
@@ -956,14 +956,16 @@ async fn consume_test_draw(
     participants: i64,
 ) -> Result<Option<City>, sqlx::Error> {
     let id: Option<String> = sqlx::query_scalar(
-        "DELETE FROM city_test_draws WHERE room_id=? AND (city_id='heartsteel' OR ?) RETURNING city_id",
+        "DELETE FROM city_test_draws WHERE room_id=? AND (city_id='heartsteel' OR (city_id='onePiece' AND ?) OR (city_id='dormVsSolo' AND ?)) RETURNING city_id",
     )
     .bind(room_id)
+    .bind(participants >= 3)
     .bind(solo.is_some())
     .fetch_optional(connection)
     .await?;
     Ok(match id.as_deref() {
         Some(city::HEARTSTEEL_ID) => Some(City::Heartsteel),
+        Some("onePiece") => Some(City::Adventure(crate::adventure::Event::OnePiece)),
         Some(city::DORM_VS_SOLO_ID) => solo.map(|id| City::Isolated(id, participants)),
         _ => None,
     })
@@ -1045,8 +1047,8 @@ pub(crate) async fn sync_party_draft(
         let dealt: Vec<i64> = sqlx::query_scalar("SELECT user_id FROM hex_hands WHERE round_id=? ORDER BY user_id")
             .bind(old_round_id).fetch_all(&mut *connection).await?;
         let test_draw_pending = selecting && sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT 1 FROM city_test_draws WHERE room_id=? AND (city_id='heartsteel' OR ?))",
-        ).bind(room_id).bind(members.len() >= 4).fetch_one(&mut *connection).await?;
+            "SELECT EXISTS(SELECT 1 FROM city_test_draws WHERE room_id=? AND (city_id='heartsteel' OR (city_id='onePiece' AND ?) OR (city_id='dormVsSolo' AND ?)))",
+        ).bind(room_id).bind(members.len() >= 3).bind(members.len() >= 4).fetch_one(&mut *connection).await?;
         let identity_changed: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM hex_hands h JOIN users u ON u.id=h.user_id WHERE h.round_id=? AND h.puuid_at_deal IS NOT u.puuid)")
             .bind(old_round_id).fetch_one(&mut *connection).await?;
         if members == dealt && !identity_changed && !test_draw_pending {
@@ -1430,6 +1432,9 @@ pub async fn settle_on_deadline(store: Store) {
         if let Err(error) = settle_expired(&store).await {
             eprintln!("海克斯补选失败: {error}");
         }
+        if let Err(error) = crate::adventure::publish_due_tasks(&store).await {
+            eprintln!("生死簿任务发放失败: {error:?}");
+        }
         if let Err(error) = store.finalize_due_claims().await {
             eprintln!("邀功小子结算失败: {error}");
         }
@@ -1437,7 +1442,7 @@ pub async fn settle_on_deadline(store: Store) {
 }
 
 fn card_id_safe_to_auto_pick(card: &Card) -> bool {
-    !matches!(crate::adventure::variant(card), Some("softTarget" | "amnesty"))
+    !matches!(crate::adventure::variant(card), Some("softTarget" | "amnesty" | "redPacket"))
 }
 
 pub(crate) async fn settle_expired(store: &Store) -> Result<(), sqlx::Error> {

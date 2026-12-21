@@ -109,7 +109,7 @@ function DraftCard({ option, slot, refreshing, picking, disabled, teammates, tar
   )
 }
 
-export default function HexDraft({ room, userId, isOwner, pending, error, act, visible, onClose }) {
+export default function HexDraft({ room, userId, isOwner, pending, error, act, visible, onClose, onPacket }) {
   const draft = room.draft
   const city = cityEvents[draft?.city]
   const solo = room.members.find(member => member.id === draft?.citySoloUserId)
@@ -142,7 +142,7 @@ export default function HexDraft({ room, userId, isOwner, pending, error, act, v
 
   return (
     <section className="hex-draft" aria-labelledby="hex-title" data-state={selected ? 'locked' : draft ? 'dealt' : 'waiting'}>
-      <AdventurePanel room={room} userId={userId} act={act} pending={pending} error={error} />
+      <AdventurePanel room={room} userId={userId} act={act} pending={pending} error={error} onPacket={onPacket} />
       <header className="hex-header">
         <div>
           <h2 id="hex-title">{draft && !selected && !roundComplete && draft.options.length ? '选一张局外海克斯' : '局外海克斯'}</h2>
@@ -156,7 +156,7 @@ export default function HexDraft({ room, userId, isOwner, pending, error, act, v
         </span>}
         <button type="button" className="button quiet icon-button" onClick={onClose} aria-label="暂时收起选牌" title="暂时收起选牌"><X aria-hidden="true" /></button>
       </header>
-      {city && draft.city !== 'onePiece' && (solo ? <aside className="hex-city-versus-banner" aria-label={`${cityLabel}：${city.name}`}>
+      {city && !['onePiece', 'deathBook'].includes(draft.city) && (solo ? <aside className="hex-city-versus-banner" aria-label={`${cityLabel}：${city.name}`}>
         <h2>{city.name}</h2>
         <div className="hex-city-teams">
           <section className="hex-city-faction hex-city-faction-team" aria-label="团队阵营">

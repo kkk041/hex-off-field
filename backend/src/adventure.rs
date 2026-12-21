@@ -5,7 +5,7 @@ use crate::{
     settlement::{Entrant, ResultRow},
     store::{now, Store, StoreError},
 };
-use rand::seq::SliceRandom;
+use rand::{Rng, SeedableRng, rngs::StdRng, seq::SliceRandom};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sqlx::SqliteConnection;
@@ -33,7 +33,7 @@ pub(crate) fn description(rule: &Rule) -> Option<(&'static str, &'static str)> {
         "consorts" => ("指定两名妃子比原始伤害。胜者获得你12%的原伤，败者扣12%原伤，贬入冷宫。", "两人必须不同且同队参赛。并列不赏不罚。冷宫妃子在本房间下一场获得「因爱生恨」的选取机会。"),
         "loveHate" => ("窃取上一轮皇帝15%的原始伤害。", "仅上局被贬入冷宫的人可选，且皇帝须继续同队参赛。按皇帝本局原始伤害计算，实际转移不超过其可扣伤害。"),
         "prophecy" => ("指定一名队友，预言他本局原伤第一。猜中加20%，猜错扣5%。", "全房公开预言。只比较同队参赛的房间成员，并列第一也算成功。队友未参赛则不加不扣。"),
-        "redPacket" => ("发出10000伤害的拼手气红包。每有一位队友领取，你增加4000伤害。", "其他同队房间成员可在选牌结束前领取一次。赛后随机分配10000伤害，至少领取1点，分配总额恰好10000。无人领取则不发放。"),
+        "redPacket" => ("发出10000伤害的拼手气红包。每有一位队友领取，你增加4000伤害。", "参赛队友点击「开」立即看到随机分到的伤害，每人可领一次。最少有20秒可领，未领取的份额过期，已领伤害在赛后结算。"),
         "undercover" => ("秘密指定一名接头人。你们的助攻相差不超过3次，双方伤害加15%。", "结算时才公开接头人。只比较同队参赛者，按各自原始伤害增加。"),
         "regent" => ("上局伤害第一成为天子。他每次击杀，你加0.8%，再次夺冠再加5%。", "天子须是同房间上局独占结算第一的队友，且本局仍参赛。额外5%以发放此奖励前的最终排名判断，击杀加成无上限。"),
         "reckoning" => ("清算上局扣过你伤害的队友。原伤每超过其中一人，你加10%。", "只追溯本房间上一场有效对局，按实际扣伤来源去重。目标须本局同队参赛，无上限。"),
@@ -299,37 +299,6 @@ pub(crate) async fn load(
         .await?;
     let mut state: State =
         serde_json::from_str(&body).map_err(|e| sqlx::Error::Decode(Box::new(e)))?;
-    let (room, event, started): (i64, Option<String>, bool) =
-        sqlx::query_as("SELECT room_id,event_city,party_started FROM hex_rounds WHERE id=?")
-            .bind(round)
-            .fetch_one(&mut *connection)
-            .await?;
-    if event.as_deref() == Some("deathBook")
-        && (!started || state.tasks.is_empty() && now() <= state.deadline_at)
-    {
-        if let Ok(Some(source)) = crate::collector_coordination::source(connection, room).await {
-            let flow: Value = serde_json::from_str(&source.gameflow).unwrap_or_default();
-            let roster: Vec<(i64,String)> = sqlx::query_as("SELECT h.user_id,COALESCE(h.puuid_at_deal,u.puuid,'') FROM hex_hands h JOIN users u ON u.id=h.user_id WHERE h.round_id=? ORDER BY h.user_id")
-                .bind(round).fetch_all(&mut *connection).await?;
-            let champions: BTreeMap<i64, i64> = roster
-                .iter()
-                .filter_map(|(user, puuid)| {
-                    flow["champions"][puuid]
-                        .as_i64()
-                        .map(|champion| (*user, champion))
-                })
-                .collect();
-            if matches!(flow["phase"].as_str(), Some("ChampSelect" | "GameStart" | "InProgress" | "InGame" | "Reconnect"))
-                && champions.len() == state.members.len() && !champions.is_empty() {
-                let tasks = assign_tasks(&champions, state.seed);
-                if tasks != state.tasks {
-                    state.tasks = tasks;
-                    sqlx::query("UPDATE hex_rounds SET adventure_state=json_set(adventure_state,'$.tasks',json(?)) WHERE id=?")
-                        .bind(serde_json::to_string(&state.tasks).expect("tasks")).bind(round).execute(&mut *connection).await?;
-                }
-            }
-        }
-    }
     let choices: Vec<(i64, String, i64)> =
         sqlx::query_as("SELECT user_id,action,choice FROM adventure_choices WHERE round_id=?")
             .bind(round)
@@ -345,10 +314,93 @@ pub(crate) async fn load(
     Ok(state)
 }
 
+const TASK_SYNC_GRACE_MS: i64 = 8_000;
+const PACKET_CLAIM_MS: i64 = 20_000;
+const PACKET_DAMAGE: i64 = 10_000;
+
+pub(crate) async fn publish_due_tasks(store: &Store) -> Result<(), StoreError> {
+    let rooms: Vec<i64> = sqlx::query_scalar(
+        "SELECT room_id FROM hex_rounds h WHERE h.event_city='deathBook' AND h.cancelled=0
+         AND h.id=(SELECT max(id) FROM hex_rounds WHERE room_id=h.room_id)
+         AND h.deadline_at>? AND COALESCE(json_extract(h.adventure_state,'$.tasks'),'{}')='{}'
+         AND NOT EXISTS(SELECT 1 FROM room_match WHERE hex_round_id=h.id)",
+    ).bind(now()).fetch_all(&store.0).await?;
+    if rooms.is_empty() { return Ok(()); }
+    let mut tx = store.room_write().await?;
+    for room in rooms {
+        publish_room_tasks(&mut tx, room).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+pub(crate) async fn publish_room_tasks(
+    connection: &mut SqliteConnection,
+    room: i64,
+) -> Result<(), StoreError> {
+    let body: Option<String> = sqlx::query_scalar(
+        "SELECT adventure_state FROM hex_rounds h WHERE room_id=?
+         AND id=(SELECT max(id) FROM hex_rounds WHERE room_id=h.room_id)
+         AND event_city='deathBook' AND cancelled=0 AND deadline_at>?
+         AND COALESCE(json_extract(adventure_state,'$.tasks'),'{}')='{}'
+         AND NOT EXISTS(SELECT 1 FROM room_match WHERE hex_round_id=h.id)",
+    ).bind(room).bind(now()).fetch_optional(&mut *connection).await?;
+    let Some(body) = body else { return Ok(()) };
+    let state: State = serde_json::from_str(&body).map_err(|e| sqlx::Error::Decode(Box::new(e)))?;
+    let flow = crate::collector_coordination::source(connection, room).await?
+        .and_then(|source| serde_json::from_str::<Value>(&source.gameflow).ok())
+        .filter(|flow| matches!(flow["phase"].as_str(), Some("ChampSelect" | "GameStart" | "InProgress" | "InGame" | "Reconnect")));
+    let roster: Vec<(i64, String)> = sqlx::query_as(
+        "SELECT h.user_id,COALESCE(h.puuid_at_deal,u.puuid,'') FROM hex_hands h
+         JOIN users u ON u.id=h.user_id WHERE h.round_id=?",
+    ).bind(state.round_id).fetch_all(&mut *connection).await?;
+    let champions: BTreeMap<_, _> = roster.into_iter().map(|(user, puuid)| {
+        let champion = flow.as_ref().and_then(|flow| flow["champions"][&puuid].as_i64()).unwrap_or(0);
+        (user, champion)
+    }).collect();
+    if champions.is_empty() || (now() < state.started_at + TASK_SYNC_GRACE_MS && champions.values().any(|id| *id == 0)) {
+        return Ok(());
+    }
+    let tasks = assign_tasks(&champions, state.seed);
+    sqlx::query("UPDATE hex_rounds SET adventure_state=json_set(adventure_state,'$.tasks',json(?))
+        WHERE id=? AND COALESCE(json_extract(adventure_state,'$.tasks'),'{}')='{}'")
+        .bind(serde_json::to_string(&tasks).expect("tasks")).bind(state.round_id).execute(connection).await?;
+    Ok(())
+}
+
+fn packet_shares(state: &State, sender: i64) -> BTreeMap<i64, i64> {
+    let mut recipients: Vec<_> = state.members.iter().copied().filter(|id| *id != sender).collect();
+    let mut rng = StdRng::seed_from_u64((u64::from(state.seed) << 32) ^ sender as u64);
+    recipients.shuffle(&mut rng);
+    let mut remaining = PACKET_DAMAGE;
+    let count = recipients.len();
+    recipients.into_iter().enumerate().map(|(index, user)| {
+        let left = (count - index) as i64;
+        let amount = if left == 1 { remaining } else {
+            rng.random_range(1..=(2 * remaining / left).min(remaining - left + 1))
+        };
+        remaining -= amount;
+        (user, amount)
+    }).collect()
+}
+
+fn packet_amount(choice: i64) -> Option<i64> {
+    (-PACKET_DAMAGE..=-1).contains(&choice).then(|| -choice)
+}
+
+async fn packet_deadline(connection: &mut SqliteConnection, round: i64, sender: i64) -> Result<Option<i64>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT MAX(h.locked_at + ?,r.deadline_at) FROM hex_hands h
+         JOIN hex_rounds r ON r.id=h.round_id JOIN members m ON m.room_id=r.room_id AND m.user_id=h.user_id
+         WHERE h.round_id=? AND h.user_id=? AND h.locked_at IS NOT NULL AND h.automatic=0",
+    ).bind(PACKET_CLAIM_MS).bind(round).bind(sender).fetch_optional(connection).await
+}
+
 pub(crate) async fn view(
     connection: &mut SqliteConnection,
     round: i64,
     user: i64,
+    active: bool,
 ) -> Result<Value, sqlx::Error> {
     let state = load(connection, round).await?;
     let hands = crate::draft::locked_hands(connection, round).await?;
@@ -361,11 +413,28 @@ pub(crate) async fn view(
                 .map(|target| (h.user_id, target))
         })
         .collect();
-    // Only the viewer's secret is serialized, including for administrators and spectators.
+    let mut packets = Vec::new();
+    if active && state.members.contains(&user) {
+        for hand in &hands {
+            if hand.card().ok().as_ref().and_then(variant) != Some("redPacket") { continue; }
+            if let Some(deadline) = packet_deadline(connection, round, hand.user_id).await? {
+                let key = format!("packet-{}", hand.user_id);
+                let claims: BTreeMap<_, _> = state.choices.iter().filter_map(|(&recipient, choices)| {
+                    choices.get(&key).map(|&choice| (recipient, packet_amount(choice)))
+                }).collect();
+                packets.push(json!({"senderId": hand.user_id, "deadlineAt": deadline, "claims": claims}));
+            }
+        }
+    }
+    let tasks: BTreeMap<_, _> = state.tasks.iter().filter_map(|(&user, key)| {
+        let (name, bonus) = task_details(key)?;
+        Some((user, json!({"name": name, "bonus": bonus})))
+    }).collect();
+    // Other players' secret choices stay private.
     Ok(
         json!({"startedAt": state.started_at, "deadlineAt": state.deadline_at, "own": state.choices.get(&user),
         "toastTarget": state.ring_next(user), "ring": state.ring, "emperor": state.emperor, "rebel": state.rebel,
-        "task": state.tasks.get(&user), "sports": state.sports, "shuffled": state.shuffled, "secondTargets": second_targets,
+        "task": state.tasks.get(&user), "tasks": tasks, "packets": packets, "sports": state.sports, "shuffled": state.shuffled, "secondTargets": second_targets,
         "direction": state.shuffled.then_some(if state.seed % 2 == 0 { "left" } else { "right" })}),
     )
 }
@@ -395,9 +464,11 @@ impl Store {
             return Err(DraftError::Stale.into());
         };
         let state = load(&mut tx, action.round_id).await?;
-        if now() >= deadline.min(state.deadline_at) {
+        let packet_action = action.action.starts_with("packet-");
+        if !packet_action && now() >= deadline.min(state.deadline_at) {
             return Err(DraftError::Closed.into());
         }
+        let mut saved_choice = action.choice;
         let allowed = match action.action.as_str() {
             "treasure" => {
                 city.as_deref() == Some("onePiece")
@@ -421,23 +492,26 @@ impl Store {
                     && Some(user) != state.rebel
                     && (0..=1).contains(&action.choice)
             }
-            key if key.starts_with("packet-") => {
-                let holder = key
-                    .strip_prefix("packet-")
-                    .and_then(|s| s.parse::<i64>().ok());
-                if action.choice != 1 || holder == Some(user) {
-                    false
-                } else if let Some(holder) = holder {
-                    crate::draft::locked_hands(&mut tx, action.round_id)
-                        .await?
-                        .iter()
-                        .any(|h| {
-                            h.user_id == holder
-                                && h.card().ok().as_ref().and_then(variant) == Some("redPacket")
-                        })
-                } else {
-                    false
+            key if packet_action => {
+                let sender = key.strip_prefix("packet-").and_then(|id| id.parse::<i64>().ok());
+                let Some(sender) = sender.filter(|&id| key == format!("packet-{id}") && id != user && action.choice == 1) else {
+                    return Err(DraftError::InvalidTarget.into());
+                };
+                let Some(deadline_at) = packet_deadline(&mut tx, action.round_id, sender).await? else {
+                    return Err(DraftError::InvalidTarget.into());
+                };
+                let is_packet = crate::draft::locked_hands(&mut tx, action.round_id).await?.iter()
+                    .any(|hand| hand.user_id == sender && hand.card().ok().as_ref().and_then(variant) == Some("redPacket"));
+                let Some(amount) = packet_shares(&state, sender).get(&user).copied().filter(|_| is_packet) else {
+                    return Err(DraftError::InvalidTarget.into());
+                };
+                if state.choice(user, key).is_some() { return Ok(()); }
+                if now() >= deadline_at { return Err(DraftError::Closed.into()); }
+                // Positive 1 marks a claim made with the original, post-match drawing rules.
+                if !state.members.iter().any(|&recipient| state.choice(recipient, key) == Some(1)) {
+                    saved_choice = -amount;
                 }
+                true
             }
             _ => false,
         };
@@ -445,7 +519,7 @@ impl Store {
             return Err(DraftError::InvalidTarget.into());
         }
         sqlx::query("INSERT INTO adventure_choices(round_id,user_id,action,choice) VALUES (?,?,?,?) ON CONFLICT DO NOTHING")
-            .bind(action.round_id).bind(user).bind(action.action).bind(action.choice).execute(&mut *tx).await?;
+            .bind(action.round_id).bind(user).bind(action.action).bind(saved_choice).execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -530,10 +604,12 @@ pub(crate) fn assign_tasks(champions: &BTreeMap<i64, i64>, seed: u32) -> BTreeMa
     let mut used = Vec::new();
     let mut result = BTreeMap::new();
     let mut members: Vec<_> = champions.iter().collect();
-    members.sort_by_key(|(user, _)| (**user as u64).wrapping_mul(u64::from(seed) | 1));
+    members.sort_by_key(|(user, champion)| (!tags.contains_key(*champion), (**user as u64).wrapping_mul(u64::from(seed) | 1)));
     for (&user, &champion) in members {
         let roles = tags.get(&champion).cloned().unwrap_or_default();
-        let preferred = if roles.iter().any(|r| r == "Support") {
+        let preferred = if roles.is_empty() {
+            vec!["assists", "spree", "triple"]
+        } else if roles.iter().any(|r| r == "Support") {
             vec!["assists", "firsts"]
         } else if roles.iter().any(|r| r == "Tank") {
             vec!["firsts", "assists", "spree"]
@@ -851,7 +927,7 @@ pub(crate) fn settle(
                         *j != i
                             && e.player.team_id == entrants[i].player.team_id
                             && !fixed_scores[*j]
-                            && state.choice(e.user_id, &key) == Some(1)
+                            && state.choice(e.user_id, &key).is_some()
                     })
                     .map(|(j, _)| j)
                     .collect();
@@ -863,10 +939,13 @@ pub(crate) fn settle(
                         "packet-order",
                     )
                 });
-                let mut remaining = 10000;
+                let mut remaining = PACKET_DAMAGE;
                 for (position, &j) in recipients.iter().enumerate() {
                     let left = (recipients.len() - position) as i64;
-                    let amount = if left == 1 {
+                    let stored = state.choice(entrants[j].user_id, &key).and_then(packet_amount);
+                    let amount = if let Some(amount) = stored {
+                        amount
+                    } else if left == 1 {
                         remaining
                     } else {
                         1 + (crate::hex_interactions::fixed_roll(
@@ -876,7 +955,7 @@ pub(crate) fn settle(
                             "packet-amount",
                         ) % (2 * remaining / left).max(1) as u64) as i64
                     };
-                    let amount = amount.min(remaining - left + 1);
+                    let amount = if stored.is_some() { amount } else { amount.min(remaining - left + 1) };
                     remaining -= amount;
                     changes[j] = changes[j].saturating_add(amount);
                     crate::post_game::note(
@@ -1247,7 +1326,7 @@ fn settle_city(
         Event::DeathBook => {
             for (i, e) in entrants.iter().enumerate() {
                 let Some(task) = state.tasks.get(&e.user_id).map(String::as_str) else {
-                    messages[i] = "赛前未取得英雄信息，未发放秘密任务，本局不加不扣。".into();
+                    messages[i] = "本局未记录生死簿任务，不计算城邦加成。".into();
                     continue;
                 };
                 let stat = |key: &str| e.player.stats.get(key).copied().unwrap_or(0);
@@ -1258,29 +1337,23 @@ fn settle_city(
                     .map(|p| stat(&format!("hexKillsAgainst{}", p.participant_id)))
                     .collect();
                 let complete = stat("hexKillBreakdownVerified") == 1 && counts.len() == 5;
-                let (success, rate) = match task {
-                    "allOnce" => (complete && counts.iter().all(|&c| c >= 1), 10),
-                    "triple" => (
-                        ["tripleKills", "quadraKills", "pentaKills"]
-                            .iter()
-                            .any(|key| stat(key) > 0),
-                        15,
-                    ),
-                    "spree" => (stat("largestKillingSpree") >= 5, 12),
-                    "firsts" => (
-                        (stat("firstBloodKill") > 0 || stat("firstBloodAssist") > 0)
-                            && (stat("firstTowerKill") > 0 || stat("firstTowerAssist") > 0),
-                        15,
-                    ),
-                    "allTwice" => (complete && counts.iter().all(|&c| c >= 2), 18),
-                    _ => (stat("assists") >= 30, 12),
+                let Some((name, rate)) = task_details(task) else { continue };
+                let success = match task {
+                    "allOnce" => complete && counts.iter().all(|&c| c >= 1),
+                    "triple" => ["tripleKills", "quadraKills", "pentaKills"].iter().any(|key| stat(key) > 0),
+                    "spree" => stat("largestKillingSpree") >= 5,
+                    "firsts" => (stat("firstBloodKill") > 0 || stat("firstBloodAssist") > 0)
+                        && (stat("firstTowerKill") > 0 || stat("firstTowerAssist") > 0),
+                    "allTwice" => complete && counts.iter().all(|&c| c >= 2),
+                    "assists" => stat("assists") >= 30,
+                    _ => false,
                 };
                 if success {
                     changes[i] = pct(before[i], rate);
                 }
                 messages[i] = format!(
-                    "秘密任务「{}」{}，加{}%。",
-                    task_name(task),
+                    "任务「{}」{}，加{}%。",
+                    name,
                     if success {
                         "完成"
                     } else {
@@ -1316,15 +1389,16 @@ fn metric(key: &str) -> &str {
         _ => key,
     }
 }
-pub(crate) fn task_name(key: &str) -> &str {
-    match key {
-        "allOnce" => "亲手击杀敌方每人一次",
-        "triple" => "完成一次三杀",
-        "spree" => "连续击杀五人",
-        "firsts" => "参与一血和一塔",
-        "allTwice" => "亲手击杀敌方每人两次",
-        _ => "达到30次助攻",
-    }
+fn task_details(key: &str) -> Option<(&'static str, i64)> {
+    Some(match key {
+        "allOnce" => ("亲手击杀敌方每人一次", 10),
+        "triple" => ("完成一次三杀", 15),
+        "spree" => ("连续击杀五人", 12),
+        "firsts" => ("参与一血和一塔", 15),
+        "allTwice" => ("亲手击杀敌方每人两次", 18),
+        "assists" => ("达到30次助攻", 12),
+        _ => return None,
+    })
 }
 
 impl Event {
@@ -1574,8 +1648,8 @@ mod tests {
     }
 
     #[test]
-    fn secret_tasks_are_distinct_and_deterministic() {
-        let champions = BTreeMap::from([(1, 16), (2, 22), (3, 54), (4, 238), (5, 103)]);
+    fn tasks_are_distinct_and_deterministic() {
+        let champions = BTreeMap::from([(1, 16), (2, 22), (3, 54), (4, 0), (5, 103)]);
         let tasks = assign_tasks(&champions, 21);
         assert_eq!(tasks, assign_tasks(&champions, 21));
         assert_eq!(
@@ -1633,10 +1707,10 @@ mod tests {
         assert!(store.adventure_action(users[3], action(1)).await.is_err());
         let mut connection = store.0.acquire().await.unwrap();
         assert_eq!(
-            view(&mut connection, round, users[0]).await.unwrap()["own"]["treasure"],
+            view(&mut connection, round, users[0], true).await.unwrap()["own"]["treasure"],
             1
         );
-        assert!(view(&mut connection, round, users[1]).await.unwrap()["own"].is_null());
+        assert!(view(&mut connection, round, users[1], true).await.unwrap()["own"].is_null());
         sqlx::query("UPDATE hex_rounds SET deadline_at=? WHERE id=?")
             .bind(now() - 1)
             .bind(round)
@@ -1645,6 +1719,68 @@ mod tests {
             .unwrap();
         drop(connection);
         assert!(store.adventure_action(users[1], action(1)).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn missing_champions_still_publish_tasks_and_packet_claims_are_final() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("adventure-live.sqlite")).await.unwrap();
+        let mut users = Vec::new();
+        for index in 1..=4 {
+            let name = format!("task_player_{index}");
+            users.push(store.register(&name, &name, "test").await.unwrap().id);
+        }
+        let (sender, teammate, late, outsider) = (users[0], users[1], users[2], users[3]);
+        store.create_room(sender).await.unwrap();
+        let (room, code): (i64, String) = sqlx::query_as("SELECT id,code FROM rooms WHERE owner_id=?")
+            .bind(sender).fetch_one(&store.0).await.unwrap();
+        store.join_room(teammate, &code).await.unwrap();
+        store.join_room(late, &code).await.unwrap();
+        let mut tx = store.room_write().await.unwrap();
+        sqlx::query("UPDATE city_settings SET enabled=(id='deathBook'),probability=100 WHERE id='deathBook' OR enabled=1")
+            .execute(&mut *tx).await.unwrap();
+        let round = crate::draft::deal_round(&mut tx, room, users[..3].to_vec(), None, false).await.unwrap();
+        let mut state = load(&mut tx, round).await.unwrap();
+        publish_room_tasks(&mut tx, room).await.unwrap();
+        assert!(load(&mut tx, round).await.unwrap().tasks.is_empty());
+        state.started_at -= TASK_SYNC_GRACE_MS;
+        save(&mut tx, &state).await.unwrap();
+        tx.commit().await.unwrap();
+        publish_due_tasks(&store).await.unwrap();
+        let mut tx = store.room_write().await.unwrap();
+        let visible = view(&mut tx, round, sender, true).await.unwrap();
+        assert_eq!(visible["tasks"].as_object().unwrap().len(), 3);
+        assert_eq!(visible["tasks"], view(&mut tx, round, teammate, true).await.unwrap()["tasks"]);
+        let lock = now();
+        sqlx::query("UPDATE hex_hands SET cards=json_set(cards,'$[6]','adventure_redPacket'),selected_slot=3,locked_at=? WHERE round_id=? AND user_id=?")
+            .bind(lock).bind(round).bind(sender).execute(&mut *tx).await.unwrap();
+        sqlx::query("UPDATE hex_rounds SET deadline_at=? WHERE id=?")
+            .bind(lock - 1).bind(round).execute(&mut *tx).await.unwrap();
+        assert!(view(&mut tx, round, outsider, true).await.unwrap()["packets"].as_array().unwrap().is_empty());
+        tx.commit().await.unwrap();
+        let claim = || Action { round_id: round, action: format!("packet-{sender}"), choice: 1 };
+        assert!(store.adventure_action(sender, claim()).await.is_err());
+        assert!(store.adventure_action(outsider, claim()).await.is_err());
+        store.adventure_action(teammate, claim()).await.unwrap();
+        store.adventure_action(teammate, claim()).await.unwrap();
+        let mut tx = store.room_write().await.unwrap();
+        let visible = view(&mut tx, round, teammate, true).await.unwrap();
+        let claims = visible["packets"][0]["claims"].as_object().unwrap();
+        assert_eq!(claims.len(), 1);
+        let amount = claims[&teammate.to_string()].as_i64().unwrap();
+        let state = load(&mut tx, round).await.unwrap();
+        let shares = packet_shares(&state, sender);
+        assert_eq!(shares.values().sum::<i64>(), PACKET_DAMAGE);
+        assert_eq!(shares[&teammate], amount);
+        let mut scoring = State::default();
+        scoring.choices.insert(2, BTreeMap::from([("packet-1".to_owned(), -amount)]));
+        let result = score(&report(), 3, None, scoring, &[(1, "redPacket", None)]);
+        assert_eq!(result["players"][0]["adjustedDamage"], 14_000);
+        assert_eq!(result["players"][1]["adjustedDamage"], 20_000 + amount);
+        sqlx::query("UPDATE hex_hands SET locked_at=? WHERE round_id=? AND user_id=?")
+            .bind(lock - PACKET_CLAIM_MS - 1).bind(round).bind(sender).execute(&mut *tx).await.unwrap();
+        tx.commit().await.unwrap();
+        assert!(store.adventure_action(late, claim()).await.is_err());
     }
 
     #[test]
@@ -1682,7 +1818,7 @@ mod tests {
         assert!(result["players"][0]["cityAdjustment"]["text"]
             .as_str()
             .unwrap()
-            .contains("未发放秘密任务"));
+            .contains("未记录生死簿任务"));
     }
 
     #[tokio::test]
