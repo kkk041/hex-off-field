@@ -254,7 +254,7 @@ function CityMatchNotice({ settlement, pendingReview, expanded, setExpanded, det
       </div>
     </section>
   }
-  if (['heartsteel', 'chaos', 'quickRefine', 'perfectFarewell', 'totalMadness'].includes(settlement.city)) {
+  if (cityEvents[settlement.city] && settlement.city !== 'littleK') {
     const city = cityEvents[settlement.city]
     const adjusted = settlement.players.filter(player => player.cityAdjustment)
     return <section ref={detailsRef} className="history-city-result history-city-comparison" aria-label="城邦结算">
@@ -269,7 +269,7 @@ function CityMatchNotice({ settlement, pendingReview, expanded, setExpanded, det
         {adjusted.length ? <ul className="city-player-changes" aria-label="队友伤害变化">
           {adjusted.map(player => <li key={player.participantId}><details>
             <summary><strong>{player.nickname}</strong><span>{cityAdjustmentText(player.cityAdjustment)}</span>
-              <b>{display(player.preCityDamage)} → {display(player.adjustedDamage)}</b><ChevronDown aria-hidden="true" /></summary>
+              <b>{display(player.preCityDamage)} → {display(player.adjustedDamage - (player.postGame?.lateBonus ?? 0))}</b><ChevronDown aria-hidden="true" /></summary>
             <p>{cityAdjustmentText(player.cityAdjustment)}</p>
           </details></li>)}
         </ul> : <p>本局城邦未生效，大家按各自的伤害结算。</p>}
