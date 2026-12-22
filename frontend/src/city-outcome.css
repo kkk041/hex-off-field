@@ -1,0 +1,27 @@
+.city-outcome { display: grid; gap: 12px; padding: 14px 0 5px; color: var(--ink); }
+.city-outcome p { margin: 0; font-size: 14px; line-height: 1.65; }
+.city-outcome small, .city-outcome-unavailable { color: var(--muted); font-size: 12px; line-height: 1.7; }
+.city-outcome-facts { display: flex; flex-wrap: wrap; gap: 18px 34px; }
+.city-outcome-facts > div { display: grid; gap: 4px; }
+.city-outcome-facts > div > span { color: var(--muted); font-size: 12px; }
+.city-outcome-facts strong { font-size: 20px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.city-outcome-total { display: flex; align-items: center; gap: 8px; color: var(--accent); font-size: 16px; font-variant-numeric: tabular-nums; }
+.city-contests-scroll { max-width: 100%; overflow-x: auto; }
+.city-contests { width: 100%; border-collapse: collapse; font-size: 13px; text-align: left; }
+.city-contests th, .city-contests td { padding: 10px 12px; border-bottom: 1px solid var(--ui-border); font-weight: 400; }
+.city-contests th { color: var(--muted); }
+.city-contests td:last-child { color: var(--accent); white-space: nowrap; }
+.city-wine-cups { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.city-wine-cups > section { display: grid; gap: 9px; padding: 13px; border: 1px solid var(--ui-border); border-radius: 10px; background: var(--ui-panel); }
+.city-wine-cups strong { display: flex; gap: 15px; font-size: 18px; font-weight: 500; color: var(--accent); }
+.city-wine-cups [data-wine='poison'] strong { color: var(--danger); }
+.city-wine-cups > section > span { font-size: 13px; }
+.banquet-phase { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0; color: var(--accent); }
+.banquet-phase small { color: var(--muted); }
+.banquet-route { display: flex; flex-wrap: wrap; gap: 9px; align-items: center; font-size: 14px; margin: 12px 0; }
+.banquet-route > span { padding: 7px 11px; border-radius: 7px; background: var(--ui-panel); border: 1px solid var(--ui-border); }
+.banquet-route svg { color: var(--accent); width: 18px; }
+.adventure-thresholds { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.adventure-thresholds span { display: inline-flex; gap: 12px; padding: 8px 12px; border: 1px solid var(--ui-border); border-radius: 8px; font-size: 13px; }
+.adventure-thresholds b { font-weight: 400; color: var(--accent); }
+@media(max-width:600px){.city-wine-cups{grid-template-columns:1fr}.city-contests{min-width:460px}.city-outcome-facts{gap:14px}}

@@ -1,0 +1,12 @@
+const numbers = new Intl.NumberFormat('zh-CN')
+export const cityNumber = value => Number.isFinite(value) ? numbers.format(value) : '未提供'
+export const signedPercent = value => (value > 0 ? '+' : '') + value + '%'
+export function cityOutcomeHeadline(result) {
+  if (!result) return ''
+  if (result.complete === false) return '条件或数据不足 · 本局不加不扣'
+  if (result.kind === 'tournament') return '比赛奖励 +' + cityNumber(result.change)
+  if (result.kind === 'emperor') return (result.role === 'emperor' ? '皇帝' : '挑战者') + ' · ' + signedPercent(result.percent)
+  if (result.kind === 'treasury') return '国库 ' + signedPercent(result.percent) + (result.prize ? ' · 首富 +' + cityNumber(result.prize) : '')
+  if (result.kind === 'banquet') return (result.cups ?? []).map(cup => cup.wine).join(' + ') + ' · ' + signedPercent(result.percent)
+  return result.summary ?? ''
+}

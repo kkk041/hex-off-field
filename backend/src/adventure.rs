@@ -1177,6 +1177,7 @@ fn settle_city(
     let before: Vec<_> = rows.iter().map(|r| r.adjusted_damage).collect();
     let mut changes = vec![0_i64; rows.len()];
     let mut messages = vec![String::new(); rows.len()];
+    let mut details = vec![Value::Null; rows.len()];
     match event {
         Event::OnePiece => {
             let greedy: Vec<_> = entrants
@@ -1219,115 +1220,109 @@ fn settle_city(
             }
         }
         Event::Banquet => {
-            let mut rates = vec![0; rows.len()];
-            for (i, entrant) in entrants.iter().enumerate() {
-                let Some(j) = state.ring_next(entrant.user_id).and_then(index) else {
-                    continue;
-                };
-                let offered = state
-                    .choice(entrant.user_id, "toast")
-                    .unwrap_or_else(|| state.random_bit(entrant.user_id, 10));
-                let swap = state
-                    .choice(entrants[j].user_id, "swap")
-                    .unwrap_or_else(|| state.random_bit(entrants[j].user_id, 20));
-                let received = if swap == 1 { 1 - offered } else { offered };
-                rates[j] += if received == 1 { 8 } else { -4 };
-                rates[i] += if received == 0 { 8 } else { -4 };
-                let text = format!(
-                    "{}敬{}，{}{}。",
-                    rows[i].nickname,
-                    rows[j].nickname,
-                    if offered == 1 { "美酒" } else { "毒酒" },
-                    if swap == 1 { "，换杯" } else { "，饮下" }
-                );
-                messages[i].push_str(&text);
-                messages[j].push_str(&text);
-            }
-            for i in 0..rows.len() {
-                changes[i] = pct(before[i], rates[i]);
-                messages[i].push_str(&format!("两杯酒合计{:+}%。", rates[i]));
+            let complete = state.ring.len() >= 3 && state.ring.len() == rows.len()
+                && state.ring.iter().collect::<std::collections::BTreeSet<_>>().len() == rows.len()
+                && state.ring.iter().all(|id| index(*id).is_some());
+            if !complete {
+                messages.fill("敬酒成员未完整同队参赛，本局酒杯不加不扣。".into());
+                details.fill(json!({"kind":"banquet","complete":false}));
+            } else {
+                let mut rates = vec![0; rows.len()];
+                let mut cups = vec![Vec::new(); rows.len()];
+                for (i, entrant) in entrants.iter().enumerate() {
+                    let j = index(state.ring_next(entrant.user_id).expect("complete ring")).expect("complete participants");
+                    let offered = state.choice(entrant.user_id,"toast").unwrap_or_else(||state.random_bit(entrant.user_id,10));
+                    let swap = state.choice(entrants[j].user_id,"swap").unwrap_or_else(||state.random_bit(entrants[j].user_id,20));
+                    let received = if swap == 1 { 1-offered } else { offered };
+                    for (who,wine,label) in [(j,received,format!("收到{}的酒",rows[i].nickname)),(i,1-received,format!("敬给{}后留下的酒",rows[j].nickname))] {
+                        let rate=if wine==1 {8}else{-4};rates[who]+=rate;
+                        cups[who].push(json!({"label":label,"wine":if wine==1 {"美酒"}else{"毒酒"},"percent":rate,
+                            "offeredWine":if offered==1 {"美酒"}else{"毒酒"},"swapped":swap==1,"decisionBy":rows[j].nickname,
+                            "toastAutomatic":state.choice(entrant.user_id,"toast").is_none(),"swapAutomatic":state.choice(entrants[j].user_id,"swap").is_none()}));
+                    }
+                }
+                for i in 0..rows.len() {
+                    changes[i]=pct(before[i],rates[i]);
+                    let good=cups[i].iter().filter(|cup|cup["wine"]=="美酒").count();
+                    messages[i]=format!("喝到{good}杯美酒、{}杯毒酒，合计{:+}%，本次{:+}伤害。",2-good,rates[i],changes[i]);
+                    details[i]=json!({"kind":"banquet","complete":true,"cups":cups[i],"percent":rates[i]});
+                }
             }
         }
         Event::Treasury => {
-            let gold: Option<Vec<i64>> = entrants
-                .iter()
-                .map(|e| e.player.stats.get("goldEarned").copied())
-                .collect();
-            if let Some(gold) = gold {
-                let average =
-                    gold.iter().map(|&v| i128::from(v)).sum::<i128>() / gold.len() as i128;
-                let rate = if average >= 18000 {
-                    15
-                } else if average >= 15000 {
-                    10
-                } else if average >= 12000 {
-                    5
-                } else {
-                    0
-                };
-                let max = gold.iter().max();
-                let count = gold.iter().filter(|v| Some(*v) == max).count() as i64;
+            let gold: Option<Vec<i64>>=entrants.iter().map(|e|e.player.stats.get("goldEarned").copied()).collect();
+            if let Some(gold)=gold {
+                let average=gold.iter().map(|&v|i128::from(v)).sum::<i128>()/gold.len() as i128;
+                let rate=if average>=18000 {15}else if average>=15000 {10}else if average>=12000 {5}else{0};
+                let max=gold.iter().max();
+                let richest:Vec<_>=(0..gold.len()).filter(|&i|gold.get(i)==max).collect();
+                let names:Vec<_>=richest.iter().map(|&i|rows[i].nickname.clone()).collect();
                 for i in 0..rows.len() {
-                    let prize = if gold.get(i) == max { 6000 / count } else { 0 };
-                    changes[i] = pct(before[i], rate).saturating_add(prize);
-                    messages[i] = format!(
-                        "国库人均{average}金币，全员+{rate}%，首富赏赐{prize}伤害（并列平分）。"
-                    );
+                    let prize=if richest.contains(&i){6000/richest.len() as i64}else{0};
+                    changes[i]=pct(before[i],rate).saturating_add(prize);
+                    messages[i]=format!("人均{average}金币，全员+{rate}%；{}。本次{:+}伤害。",if prize>0 {format!("首富赏赐+{prize}")}else{"本次没有首富赏赐".to_owned()},changes[i]);
+                    details[i]=json!({"kind":"treasury","complete":true,"averageGold":average as i64,"gold":gold[i],"percent":rate,"richest":names,"prize":prize});
                 }
             } else {
-                messages.fill("金币数据不全，国库暂无法结算。".into());
+                messages.fill("金币数据不全，本局国库增伤与首富赏赐均未结算。".into());
+                details.fill(json!({"kind":"treasury","complete":false}));
             }
         }
         Event::Tournament => {
-            let mut wins = vec![0; rows.len()];
+            let mut wins=vec![0;rows.len()];
+            let mut contests=vec![Vec::new();rows.len()];
             for field in &state.sports {
-                let values: Option<Vec<i64>> = entrants
-                    .iter()
-                    .map(|e| e.player.stats.get(field).copied())
-                    .collect();
-                let Some(values) = values else { continue };
-                let max = values.iter().max();
-                let winners: Vec<_> = (0..values.len())
-                    .filter(|&i| values.get(i) == max)
-                    .collect();
-                for &i in &winners {
-                    changes[i] += 4000 / winners.len() as i64;
-                    if winners.len() == 1 {
-                        wins[i] += 1;
+                let values:Option<Vec<i64>>=entrants.iter().map(|e|e.player.stats.get(field).copied()).collect();
+                let Some(values)=values else {
+                    for i in 0..rows.len(){
+                        messages[i].push_str(&format!("{}数据不全，该项不发奖。",metric(field)));
+                        contests[i].push(json!({"metric":field,"label":metric(field),"status":"missing","value":entrants[i].player.stats.get(field),"prize":0}));
                     }
-                    messages[i].push_str(&format!(
-                        "{}冠军，+{}。",
-                        metric(field),
-                        4000 / winners.len() as i64
-                    ));
+                    continue;
+                };
+                let highest=*values.iter().max().expect("nonempty entrants");
+                let mut winners:Vec<_>=(0..values.len()).filter(|&i|values[i]==highest).collect();
+                // Preserve all 4,000 points; a tied remainder goes by stable match seat.
+                winners.sort_by_key(|&i|entrants[i].player.participant_id);
+                let names:Vec<_>=winners.iter().map(|&i|rows[i].nickname.clone()).collect();
+                for i in 0..rows.len(){
+                    let place=winners.iter().position(|&winner|winner==i);
+                    let prize=place.map(|position|4000/winners.len() as i64+i64::from(position<4000%winners.len())).unwrap_or(0);
+                    changes[i]+=prize;
+                    if place.is_some()&&winners.len()==1{wins[i]+=1;}
+                    let status=if place.is_none(){"notWinner"}else if winners.len()==1{"winner"}else{"tied"};
+                    contests[i].push(json!({"metric":field,"label":metric(field),"value":values[i],"highest":highest,"winners":names,"prize":prize,"status":status}));
                 }
             }
-            for i in 0..rows.len() {
-                if wins[i] == 3 {
-                    changes[i] += 4000;
-                    messages[i].push_str("包揽三项，额外+4000。");
-                }
+            for i in 0..rows.len(){
+                let sweep=if wins[i]==3 {4000}else{0};
+                changes[i]+=sweep;
+                let prizes=contests[i].iter().filter(|c|c["prize"].as_i64().unwrap_or(0)>0).count();
+                let missing=contests[i].iter().filter(|c|c["status"]=="missing").count();
+                messages[i]=format!("{}项获奖，比赛奖励共+{}伤害。",prizes,changes[i]);
+                if sweep>0{messages[i].push_str("含独占三冠奖励4000。");}
+                if missing>0{messages[i].push_str(&format!("{missing}项数据不全未发奖。"));}
+                if state.sports.is_empty(){messages[i]="未记录比赛项目，本局不发奖。".into();}
+                details[i]=json!({"kind":"tournament","contests":contests[i],"sweepBonus":sweep});
             }
         }
         Event::Emperor => {
-            if let Some(emperor) = state
-                .previous
-                .iter()
-                .find(|(_, p)| p.top)
-                .and_then(|(id, _)| index(*id))
-            {
-                let challengers: Vec<_> = (0..rows.len())
-                    .filter(|&i| {
-                        i != emperor && rows[i].original_damage > rows[emperor].original_damage
-                    })
-                    .collect();
-                let rate = 15 - challengers.len() as i64 * 5;
-                changes[emperor] = pct(before[emperor], rate);
-                messages[emperor] = format!("{}人原伤超过皇帝，皇帝{rate:+}%。", challengers.len());
-                for i in challengers {
-                    changes[i] = pct(before[i], 8);
-                    messages[i] = "原伤超过皇帝，加8%。".into();
+            let emperor_id=state.emperor.or_else(||state.previous.iter().find(|(_,p)|p.top).map(|(&id,_)|id));
+            if let Some(emperor)=emperor_id.and_then(index){
+                let challengers:Vec<_>=(0..rows.len()).filter(|&i|i!=emperor&&rows[i].original_damage>rows[emperor].original_damage).collect();
+                let names:Vec<_>=challengers.iter().map(|&i|rows[i].nickname.clone()).collect();
+                for i in 0..rows.len(){
+                    let rate=if i==emperor{15-challengers.len() as i64*5}else if challengers.contains(&i){8}else{0};
+                    changes[i]=pct(before[i],rate);
+                    messages[i]=if i==emperor{format!("{}人原伤超过你，皇帝加成 15% − {} × 5% = {rate:+}%。",challengers.len(),challengers.len())}
+                        else{format!("你的原伤 {}，皇帝{}原伤 {}；{}。",rows[i].original_damage,rows[emperor].nickname,rows[emperor].original_damage,
+                            if rate==8{"超过皇帝，增加8%"}else if rows[i].original_damage==rows[emperor].original_damage{"与皇帝持平，不加不扣"}else{"未超过皇帝，不加不扣"})};
+                    details[i]=json!({"kind":"emperor","complete":true,"emperorNickname":rows[emperor].nickname,"emperorRaw":rows[emperor].original_damage,
+                        "raw":rows[i].original_damage,"percent":rate,"role":if i==emperor{"emperor"}else{"challenger"},"challengers":names});
                 }
+            }else{
+                messages.fill("皇帝未同队参赛，本局功高震主不加不扣。".into());
+                details.fill(json!({"kind":"emperor","complete":false}));
             }
         }
         Event::Rebellion => {
@@ -1431,6 +1426,12 @@ fn settle_city(
         rows[i].city_adjustment = Some(crate::city::CityAdjustment::Adventure {
             text: messages[i].clone(),
         });
+        if details[i].is_object() {
+            details[i]["summary"]=json!(messages[i]);
+            details[i]["beforeDamage"]=json!(before[i]);
+            details[i]["change"]=json!(changes[i]);
+            story(&mut rows[i],"cityResult",details[i].clone());
+        }
         add(&mut rows[i], changes[i], messages[i].clone());
     }
 }
@@ -2178,4 +2179,146 @@ mod tests {
         .unwrap();
         assert_eq!(remaining, 0);
     }
+    #[test]
+    fn treasury_thresholds_ties_and_missing_gold_are_explicit() {
+        for count in 2..=5 {
+            for (gold, rate) in [(11999,0),(12000,5),(14999,5),(15000,10),(17999,10),(18000,15)] {
+                let mut game=report();
+                for p in &mut game.players {p.stats.insert("goldEarned".into(),gold);p.stats.insert(DAMAGE.into(),10000);}
+                let result=score(&game,count,Some(Event::Treasury),State::default(),&[]);
+                let total:i64=result["players"].as_array().unwrap().iter().map(|r|r["adjustedDamage"].as_i64().unwrap()-10000).sum();
+                assert_eq!(total,count as i64*rate*100+6000);
+                game.players[0].stats.remove("goldEarned");
+                let missing=score(&game,count,Some(Event::Treasury),State::default(),&[]);
+                for row in missing["players"].as_array().unwrap(){assert_eq!(row["adjustedDamage"],10000);assert!(row["cityAdjustment"]["text"].as_str().unwrap().contains("数据不全"));}
+            }
+        }
+    }
+
+    #[test]
+    fn tournament_awards_exact_pools_and_explains_losses_and_missing_metrics() {
+        for count in 2..=5 {
+            let mut game=report();
+            let state=State{sports:vec!["kills".into(),"assists".into(),"totalHeal".into()],..Default::default()};
+            for p in &mut game.players {p.stats.insert(DAMAGE.into(),10000);}
+            let result=score(&game,count,Some(Event::Tournament),state.clone(),&[]);
+            let total:i64=result["players"].as_array().unwrap().iter().map(|r|r["adjustedDamage"].as_i64().unwrap()-10000).sum();
+            assert_eq!(total,12000,"three prize pools must not lose points for {count} players");
+            for field in &state.sports {game.players[0].stats.insert(field.clone(),100000);}
+            let result=score(&game,count,Some(Event::Tournament),state.clone(),&[]);
+            assert_eq!(result["players"][0]["adjustedDamage"],26000);
+            assert!(!result["players"][1]["cityAdjustment"]["text"].as_str().unwrap().is_empty());
+            game.players[1].stats.remove("assists");
+            let result=score(&game,count,Some(Event::Tournament),state,&[]);
+            assert_eq!(result["players"][0]["adjustedDamage"],18000);
+            assert!(result["players"][1]["cityAdjustment"]["text"].as_str().unwrap().contains("数据不全"));
+        }
+    }
+
+    #[test]
+    fn emperor_compares_raw_damage_and_explains_every_outcome() {
+        for challengers in 0..=4 {
+            let mut game=report();
+            for (i,p) in game.players.iter_mut().enumerate(){p.stats.insert(DAMAGE.into(),if i>0&&i<=challengers {10001}else{10000});}
+            let state=State{emperor:Some(1),previous:BTreeMap::from([(1,Previous{top:true,..Default::default()})]),..Default::default()};
+            let result=score(&game,5,Some(Event::Emperor),state,&[]);
+            assert_eq!(result["players"][0]["adjustedDamage"],10000+100*(15-challengers as i64*5));
+            for (i,row) in result["players"].as_array().unwrap().iter().enumerate(){
+                assert!(!row["cityAdjustment"]["text"].as_str().unwrap().is_empty());
+                if i>0{assert_eq!(row["adjustedDamage"],if i<=challengers {10801}else{10000});}
+            }
+        }
+        let result=score(&report(),3,Some(Event::Emperor),State{emperor:Some(9),..Default::default()},&[]);
+        assert!(result["players"][0]["cityAdjustment"]["text"].as_str().unwrap().contains("未同队参赛"));
+    }
+
+    #[tokio::test]
+    async fn banquet_actions_respect_both_phases_privacy_and_membership() {
+        let dir=tempfile::tempdir().unwrap();let store=Store::open(&dir.path().join("banquet.sqlite")).await.unwrap();
+        let mut users=Vec::new();for i in 0..4{users.push(store.register(&format!("guest{i}"),"客人","test").await.unwrap().id);}
+        store.create_room(users[0]).await.unwrap();
+        let (room,code):(i64,String)=sqlx::query_as("SELECT id,code FROM rooms WHERE owner_id=?").bind(users[0]).fetch_one(&store.0).await.unwrap();
+        for id in &users[1..3]{store.join_room(*id,&code).await.unwrap();}
+        let mut tx=store.room_write().await.unwrap();sqlx::query("UPDATE city_settings SET enabled=(id='banquet'),probability=100").execute(&mut *tx).await.unwrap();
+        let round=crate::draft::deal_round(&mut tx,room,users[..3].to_vec(),None,false).await.unwrap();tx.commit().await.unwrap();
+        let action=|kind:&str,choice|Action{round_id:round,action:kind.into(),choice};
+        assert!(store.adventure_action(users[0],action("swap",1)).await.is_err());
+        assert!(store.adventure_action(users[3],action("toast",1)).await.is_err());
+        assert!(store.adventure_action(users[0],action("toast",2)).await.is_err());
+        store.adventure_action(users[0],action("toast",1)).await.unwrap();store.adventure_action(users[0],action("toast",0)).await.unwrap();
+        let mut tx=store.room_write().await.unwrap();let mut state=load(&mut tx,round).await.unwrap();
+        assert_eq!(state.choice(users[0],"toast"),Some(1));
+        let other=view(&mut tx,round,users[1],true).await.unwrap();assert!(other["own"].is_null());assert!(other.get("choices").is_none());
+        state.started_at=now()-31000;state.deadline_at=state.started_at+60000;save(&mut tx,&state).await.unwrap();tx.commit().await.unwrap();
+        assert!(store.adventure_action(users[1],action("toast",0)).await.is_err());
+        store.adventure_action(users[1],action("swap",1)).await.unwrap();
+        let mut tx=store.room_write().await.unwrap();let mut state=load(&mut tx,round).await.unwrap();state.started_at=now()-61000;state.deadline_at=state.started_at+60000;save(&mut tx,&state).await.unwrap();tx.commit().await.unwrap();
+        assert!(store.adventure_action(users[2],action("swap",1)).await.is_err());
+    }
+
+    #[test]
+    fn banquet_three_to_five_players_timeouts_and_incomplete_rosters() {
+        let mut game=report();for p in &mut game.players{p.stats.insert(DAMAGE.into(),10000);}
+        for count in 3..=5 {
+            for mask in 0..(1 << (count * 2)) {
+                let mut state=State{members:(1..=count as i64).collect(),ring:(1..=count as i64).rev().collect(),..Default::default()};
+                for i in 0..count {state.choices.insert(i as i64+1,BTreeMap::from([("toast".into(),(mask >> i)&1),("swap".into(),(mask >> (i+count))&1)]));}
+                let result=score(&game,count,Some(Event::Banquet),state,&[]);
+                let rows=result["players"].as_array().unwrap();
+                assert_eq!(rows.iter().map(|r|r["adjustedDamage"].as_i64().unwrap()).sum::<i64>(),10400*count as i64);
+                for row in rows {let cups=row["postGame"]["story"]["cityResult"]["cups"].as_array().unwrap();assert_eq!(cups.len(),2);assert!(cups.iter().all(|cup|cup["toastAutomatic"]==false&&cup["swapAutomatic"]==false));}
+            }
+            let state=State{seed:42,members:(1..=count as i64).collect(),ring:(1..=count as i64).collect(),..Default::default()};
+            let saved:State=serde_json::from_value(serde_json::to_value(&state).unwrap()).unwrap();
+            let automatic=score(&game,count,Some(Event::Banquet),state.clone(),&[]);
+            assert_eq!(automatic,score(&game,count,Some(Event::Banquet),saved,&[]));
+            assert_eq!(automatic["players"][0]["postGame"]["story"]["cityResult"]["cups"][0]["swapAutomatic"],true);
+            let incomplete=score(&game,count-1,Some(Event::Banquet),state,&[]);
+            for row in incomplete["players"].as_array().unwrap(){assert_eq!(row["adjustedDamage"],10000);assert_eq!(row["postGame"]["story"]["cityResult"]["complete"],false);}
+        }
+    }
+
+    #[test]
+    fn city_percentages_apply_after_cards_and_use_raw_for_emperor_comparison() {
+        let mut game=report();game.players[0].stats.insert(DAMAGE.into(),10000);game.players[1].stats.insert(DAMAGE.into(),9000);
+        let mut strong=crate::draft::catalog_card("v10_fun_strong_r2").unwrap().clone();
+        strong.rule=Some(serde_json::from_value(json!({"kind":"boost","condition":"always","rate":0.5})).unwrap());
+        let hand=LockedHand{user_id:2,card_id:strong.id.clone(),card_json:Some(serde_json::to_string(&strong).unwrap()),automatic:false,target_user_id:None,predicted_damage:None,puuid_at_deal:None};
+        let entrants:Vec<_>=game.players.iter().take(2).map(|p|Entrant{user_id:p.participant_id,player:p,nickname:p.game_name.clone(),hand:(p.participant_id==2).then_some(&hand),previous_damage:None}).collect();
+        let extras=RoundExtras{adventure:State{emperor:Some(1),previous:BTreeMap::from([(1,Previous{top:true,..Default::default()})]),..Default::default()},..Default::default()};
+        let result=settle_with_extras(&game,&entrants,&Default::default(),Some(City::Adventure(Event::Emperor)),&extras).unwrap();
+        let json=serde_json::to_value(result).unwrap();
+        assert_eq!(json["players"][0]["adjustedDamage"],11500);
+        assert_eq!(json["players"][1]["preCityDamage"],13500);
+        assert_eq!(json["players"][1]["adjustedDamage"],13500,"higher hex damage must not count as higher raw damage");
+        game.players[0].stats.insert("goldEarned".into(),12000);game.players[1].stats.insert("goldEarned".into(),12000);
+        let entrants:Vec<_>=game.players.iter().take(2).map(|p|Entrant{user_id:p.participant_id,player:p,nickname:p.game_name.clone(),hand:(p.participant_id==2).then_some(&hand),previous_damage:None}).collect();
+        let result=serde_json::to_value(settle_with_extras(&game,&entrants,&Default::default(),Some(City::Adventure(Event::Treasury)),&Default::default()).unwrap()).unwrap();
+        assert_eq!(result["players"][1]["adjustedDamage"],17175);
+    }
+
+    #[tokio::test]
+    async fn emperor_needs_unique_previous_leader_still_in_room() {
+        let dir=tempfile::tempdir().unwrap();let store=Store::open(&dir.path().join("emperor-trigger.sqlite")).await.unwrap();
+        let mut users=Vec::new();for i in 0..3{users.push(store.register(&format!("crown{i}"),"成员","test").await.unwrap().id);}
+        store.create_room(users[0]).await.unwrap();let (room,code,key):(i64,String,String)=sqlx::query_as("SELECT id,code,room_key FROM rooms WHERE owner_id=?").bind(users[0]).fetch_one(&store.0).await.unwrap();
+        for &user in &users[1..]{store.join_room(user,&code).await.unwrap();}
+        let mut tx=store.room_write().await.unwrap();sqlx::query("UPDATE city_settings SET enabled=(id='emperor'),probability=100").execute(&mut *tx).await.unwrap();
+        let no_history=crate::draft::deal_round(&mut tx,room,users.clone(),None,false).await.unwrap();
+        assert!(sqlx::query_scalar::<_,Option<String>>("SELECT event_city FROM hex_rounds WHERE id=?").bind(no_history).fetch_one(&mut *tx).await.unwrap().is_none());
+        sqlx::query("INSERT INTO match(platform_id,game_id,started_at,duration_seconds,game_mode,map_id) VALUES('HN1','crown',100,900,'ARAM',12)").execute(&mut *tx).await.unwrap();
+        for i in 0..3 {sqlx::query("INSERT INTO match_player(platform_id,game_id,puuid,participant_id,game_name,champion_id,team_id,champion_damage,stats_json) VALUES('HN1','crown',?,?,'玩家',1,100,10000,'{}')").bind(format!("crown-{i}")).bind(i+1).execute(&mut *tx).await.unwrap();}
+        let snapshot:Vec<_>=users.iter().enumerate().map(|(i,user)|json!({"userId":user,"puuid":format!("crown-{i}")})).collect();
+        sqlx::query("INSERT INTO room_match(room_key,room_code,platform_id,game_id,owner_player_team_id,member_snapshot,hex_result) VALUES(?,?,'HN1','crown',100,?,?)")
+            .bind(&key).bind(&code).bind(serde_json::to_string(&snapshot).unwrap()).bind(json!({"players":[{"participantId":1,"adjustedDamage":20000},{"participantId":2,"adjustedDamage":20000},{"participantId":3,"adjustedDamage":10000}]}).to_string()).execute(&mut *tx).await.unwrap();
+        let tied=prepare(&mut tx,room,&users,false).await.unwrap();assert!(!tied.previous.values().any(|p|p.top));
+        sqlx::query("UPDATE room_match SET hex_result=json_set(hex_result,'$.players[0].adjustedDamage',21000) WHERE room_key=?").bind(&key).execute(&mut *tx).await.unwrap();
+        let unique=prepare(&mut tx,room,&users,false).await.unwrap();assert!(unique.previous[&users[0]].top);
+        sqlx::query("UPDATE hex_rounds SET cancelled=1 WHERE room_id=?").bind(room).execute(&mut *tx).await.unwrap();
+        let dealt=crate::draft::deal_round(&mut tx,room,users.clone(),None,false).await.unwrap();assert_eq!(load(&mut tx,dealt).await.unwrap().emperor,Some(users[0]));
+        sqlx::query("UPDATE hex_rounds SET cancelled=1 WHERE room_id=?").bind(room).execute(&mut *tx).await.unwrap();
+        let absent=crate::draft::deal_round(&mut tx,room,users[1..].to_vec(),None,false).await.unwrap();
+        assert!(sqlx::query_scalar::<_,Option<String>>("SELECT event_city FROM hex_rounds WHERE id=?").bind(absent).fetch_one(&mut *tx).await.unwrap().is_none());
+    }
+
 }

@@ -1,0 +1,11 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { cityOutcomeHeadline } from './city-outcomes.js'
+test('city summaries distinguish no change, penalties, incomplete data and tied prizes',()=>{
+ assert.equal(cityOutcomeHeadline({kind:'emperor',role:'emperor',percent:-5}),'皇帝 · -5%')
+ assert.equal(cityOutcomeHeadline({kind:'emperor',role:'challenger',percent:0}),'挑战者 · 0%')
+ assert.equal(cityOutcomeHeadline({kind:'treasury',percent:0,prize:2000}),'国库 0% · 首富 +2,000')
+ assert.equal(cityOutcomeHeadline({kind:'tournament',change:1334}),'比赛奖励 +1,334')
+ assert.equal(cityOutcomeHeadline({kind:'banquet',complete:false}),'条件或数据不足 · 本局不加不扣')
+ assert.equal(cityOutcomeHeadline({kind:'banquet',cups:[{wine:'美酒'},{wine:'毒酒'}],percent:4}),'美酒 + 毒酒 · +4%')
+})

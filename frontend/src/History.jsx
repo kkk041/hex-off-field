@@ -10,6 +10,8 @@ import SettlementBoard from './Settlement.jsx'
 import Pagination from './Pagination.jsx'
 import PostGameOutcome from './PostGameOutcome.jsx'
 import ShuffleTransfers from './ShuffleTransfer.jsx'
+import CityOutcome from './CityOutcome.jsx'
+import { cityOutcomeHeadline } from './city-outcomes.js'
 import { cityAdjustmentText, cityEvents, isCityTie } from './city-events.js'
 import matchAssets from './match-art/catalog.json'
 import './history.css'
@@ -285,9 +287,9 @@ function CityMatchNotice({ settlement, pendingReview, expanded, setExpanded, det
       <div id={detailsId} className="history-city-detail city-calculation" hidden={!expanded}>
         {adjusted.length ? <ul className="city-player-changes" aria-label="队友伤害变化">
           {adjusted.map(player => <li key={player.participantId}><details>
-            <summary><strong>{player.nickname}</strong><span>{cityAdjustmentText(player.cityAdjustment)}</span>
+            <summary><strong>{player.nickname}</strong><span>{cityOutcomeHeadline(player.postGame?.story?.cityResult) || cityAdjustmentText(player.cityAdjustment)}</span>
               <b>{display(player.preCityDamage)} → {display(player.adjustedDamage - (player.postGame?.lateBonus ?? 0))}</b><ChevronDown aria-hidden="true" /></summary>
-            <p>{cityAdjustmentText(player.cityAdjustment)}</p>
+            <CityOutcome result={player.postGame?.story?.cityResult} />{!player.postGame?.story?.cityResult && <p>{cityAdjustmentText(player.cityAdjustment)}</p>}
           </details></li>)}
         </ul> : <p>本局城邦未生效，大家按各自的伤害结算。</p>}
       </div>

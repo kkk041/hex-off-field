@@ -1,0 +1,34 @@
+import ChangeDirection from './ChangeDirection.jsx'
+import { cityNumber as number, signedPercent } from './city-outcomes.js'
+import './city-outcome.css'
+
+export default function CityOutcome({ result }) {
+  if (!result) return null
+  if (result.complete === false) return <p className="city-outcome-unavailable">{result.summary}</p>
+  return <div className="city-outcome" aria-label="城邦结算明细">
+    {result.kind === 'banquet' && <div className="city-wine-cups">{result.cups.map((cup, i) => <section key={i} data-wine={cup.wine === '美酒' ? 'good' : 'poison'}>
+      <span>{cup.label}</span><strong>{cup.wine}<span>{signedPercent(cup.percent)}</span></strong>
+      <small>原敬{cup.offeredWine} · {cup.decisionBy}{cup.swapped ? '选择换杯' : '直接饮下'}{cup.toastAutomatic || cup.swapAutomatic ? ' · 含超时随机选择' : ''}</small>
+    </section>)}</div>}
+    {result.kind === 'tournament' && <>
+      <div className="city-contests-scroll"><table className="city-contests"><thead><tr><th>项目</th><th>你的成绩</th><th>房间最高</th><th>获奖者</th><th>你的奖励</th></tr></thead>
+        <tbody>{result.contests.map((contest, i) => <tr key={contest.metric + i}>
+          <th>{contest.label}</th><td>{number(contest.value)}</td><td>{number(contest.highest)}</td>
+          <td>{contest.status === 'missing' ? '数据不全，本项不发奖' : contest.winners.join('、')}</td><td>{contest.prize ? '+' + number(contest.prize) : '—'}</td>
+        </tr>)}</tbody></table></div>
+      <p>{result.sweepBonus ? '独占三冠，额外 +4,000 伤害' : '未独占三冠，没有额外奖励'}</p>
+      <small>并列时平分该项 4,000；除不尽的余数按对局席位顺序补齐。</small>
+    </>}
+    {result.kind === 'treasury' && <>
+      <div className="city-outcome-facts"><div><span>房间人均金币</span><strong>{number(result.averageGold)}</strong></div><div><span>国库增伤</span><strong>{signedPercent(result.percent)}</strong></div><div><span>你的首富赏赐</span><strong>+{number(result.prize)}</strong></div></div>
+      <p>首富：{result.richest.join('、')}{result.richest.length > 1 ? ' · 平分 6,000 伤害' : ' · 获得 6,000 伤害'}</p><small>你的金币 {number(result.gold)}；人均 12,000 / 15,000 / 18,000 对应 +5% / +10% / +15%。</small>
+    </>}
+    {result.kind === 'emperor' && <>
+      <div className="city-outcome-facts"><div><span>皇帝 · {result.emperorNickname}</span><strong>{number(result.emperorRaw)}</strong><small>原始伤害</small></div><div><span>你的原始伤害</span><strong>{number(result.raw)}</strong></div><div><span>你的城邦增幅</span><strong>{signedPercent(result.percent)}</strong></div></div>
+      <p>超过皇帝：{result.challengers.length ? result.challengers.join('、') : '无人'}</p>
+      <small>{result.role === 'emperor' ? '15% − ' + result.challengers.length + ' × 5% = ' + signedPercent(result.percent) : '原伤必须高于皇帝才加8%，相同不算超过。'}</small>
+    </>}
+    <div className="city-outcome-total"><span>城邦加减伤</span><ChangeDirection direction={result.change > 0 ? 'up' : result.change < 0 ? 'down' : 'same'} /><span>{result.change > 0 ? '+' : ''}{number(result.change)}</span></div>
+    {result.kind !== 'tournament' && <small>先算海克斯，再以 {number(result.beforeDamage)} 伤害计算城邦增幅。{result.kind === 'treasury' && '首富赏赐最后加上。'}</small>}
+  </div>
+}

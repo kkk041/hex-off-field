@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Anchor, BookOpen, Check, Compass, Crown, Gift, LockKeyhole, Swords, Wine, X } from 'lucide-react'
+import { Anchor, ArrowRight, BookOpen, Check, Compass, Crown, Gift, LockKeyhole, Swords, Wine, X } from 'lucide-react'
 import Avatar from './Avatar.jsx'
 import ShuffleTransfers from './ShuffleTransfer.jsx'
 import useSecondsRemaining from './useSecondsRemaining.js'
 import { cityEvents } from './city-events.js'
 import './adventure.css'
+import './city-outcome.css'
+
 
 const damage = new Intl.NumberFormat('zh-CN')
 const sports = { kills: '击杀数', assists: '助攻数', totalDamageTaken: '承受伤害', totalHeal: '治疗量', timeCCingOthers: '控制得分', goldEarned: '获得金币', largestCriticalStrike: '最高暴击伤害' }
@@ -16,6 +18,7 @@ export function AdventurePanel({ room, userId, act, pending, error, onPacket }) 
   const state = draft?.adventure
   const seconds = useSecondsRemaining(state?.deadlineAt, draft?.serverNow, !draft?.settled)
   const toastSeconds = useSecondsRemaining(state?.startedAt + 30_000, draft?.serverNow, draft?.city === 'banquet' && !draft?.settled)
+  const banquetSeconds = useSecondsRemaining(Math.min(state?.startedAt + 60_000, state?.deadlineAt), draft?.serverNow, draft?.city === 'banquet' && !draft?.settled)
   const introSeconds = useSecondsRemaining(state?.startedAt + 12_000, draft?.serverNow, draft?.city === 'onePiece' && !draft?.settled)
   if (!draft || draft.settled || !state) return null
   const event = cityEvents[draft.city]
@@ -24,6 +27,9 @@ export function AdventurePanel({ room, userId, act, pending, error, onPacket }) 
   const eligible = draft.dealtUserIds.includes(userId)
   const name = id => room.members.find(member => member.id === id)?.nickname ?? '离开的队友'
   const packets = state.packets ?? []
+  const interactive = ['onePiece', 'banquet', 'rebellion'].includes(draft.city)
+  const banquetStage = banquetSeconds === 0 ? 'closed' : toastSeconds > 0 ? 'toast' : 'swap'
+  const toastSource = state.ring?.[(state.ring.indexOf(userId) + state.ring.length - 1) % state.ring.length]
   if (!Icon && !packets.length) return null
   function choose(action, choice) {
     void act(`adventure-${action}`, '/rooms/draft/adventure', { roundId: draft.id, action, choice })
@@ -31,25 +37,28 @@ export function AdventurePanel({ room, userId, act, pending, error, onPacket }) 
   function options(action, labels) {
     return <div className="adventure-options" role="group" aria-label="你的秘密选择">
       {labels.map((label, value) => <button key={label} type="button" className="button secondary" aria-pressed={own[action] === value}
-        disabled={!eligible || !!pending || seconds === 0 || own[action] != null || (action === 'treasure' && introSeconds > 0)}
+        disabled={!eligible || !!pending || seconds === 0 || (draft.city === 'banquet' && banquetStage === 'closed') || own[action] != null || (action === 'treasure' && introSeconds > 0)}
         onClick={() => choose(action, value)}>{own[action] === value && <Check size={16} />}{label}</button>)}
-      <span className="adventure-private"><LockKeyhole size={14} />{own[action] != null ? '已封存，结算揭晓' : '只有你能看见选择'}</span>
+      <span className="adventure-private"><LockKeyhole size={14} />{!eligible ? '观众可查看进度，不参与选择' : own[action] != null ? `已选：${labels[own[action]]} · 结算揭晓` : seconds === 0 ? '未操作，将按超时规则结算' : '只有你能看见选择'}</span>
     </div>
   }
   return <section className="adventure-panel" aria-label="本轮城邦互动" data-city={draft.city}>
-    {Icon && <header><Icon aria-hidden="true" /><div><h3>{event.name}</h3><p>{event.effect}</p></div>{eligible && seconds > 0 && !(draft.city === 'shuffle' && state.shuffled) && <time aria-label="互动剩余时间">{draft.city === 'banquet' ? toastSeconds || seconds : Math.min(seconds, 60)} 秒</time>}</header>}
+    {Icon && <header><Icon aria-hidden="true" /><div><h3>{event.name}</h3><p>{event.effect}</p></div>{interactive && eligible && seconds > 0 && (draft.city !== 'banquet' || banquetStage !== 'closed') && <time aria-label="互动剩余时间">{draft.city === 'banquet' ? Math.min(toastSeconds || banquetSeconds, banquetSeconds) : Math.min(seconds, 60)} 秒</time>}</header>}
     {draft.city === 'onePiece' && <div className="adventure-treasure">
       <div><strong>20,000</strong><span>伤害宝藏</span></div>
       {options('treasure', ['一起分', '我全都要'])}
       <p>{introSeconds > 0 ? '大航海即将开始' : '无人独吞就平分，一人全拿，两人各拿一万。三人以上，宝藏沉海，独吞者各扣5%。超时默认一起分。'}</p>
     </div>}
     {draft.city === 'banquet' && <>
-      <p className="adventure-ring">{state.ring?.map(name).join(' → ')}{state.ring?.length ? ` → ${name(state.ring[0])}` : ''}</p>
-      <p>{toastSeconds > 0 ? `你向${name(state.toastTarget)}敬酒，另一杯留给自己。` : '轮到你赴宴。喝下收到的酒，还是与敬酒人换杯？'}</p>
-      {toastSeconds > 0 ? options('toast', ['敬毒酒', '敬美酒']) : options('swap', ['直接饮下', '换杯'])}
+      <div className="banquet-phase"><span>{banquetStage === 'toast' ? '第1轮 · 敬酒' : banquetStage === 'swap' ? '第2轮 · 决定换杯' : '互动结束'}</span><small>每轮30秒 · 未操作的选择会随机决定</small></div>
+      {eligible ? <div className="banquet-route" aria-label="你的敬酒关系"><span>{name(toastSource)}</span><ArrowRight aria-label="敬酒给" /><span>你</span><ArrowRight aria-label="敬酒给" /><span>{name(state.toastTarget)}</span></div> : <p className="adventure-ring">敬酒顺序：{state.ring?.map(name).join(' → ')} → {name(state.ring?.[0])}</p>}
+      {banquetStage === 'toast' ? <><p>{eligible ? '你送出一杯，留下一杯。选毒酒送出，就留下美酒；反之亦然。' : '大家正在秘密决定送出哪杯酒。'}</p>{options('toast', ['敬毒酒', '敬美酒'])}</>
+        : banquetStage === 'swap' ? <><p>{eligible ? '对收到的这组酒，你要直接喝，还是和敬酒人换杯？选择不会提前公开。' : '大家正在决定是否换杯。'}</p>{options('swap', ['直接饮下', '换杯'])}</>
+        : <p>敬酒与换杯已结束。赛后公开两杯酒的来源、是否换杯和最终加减伤。</p>}
     </>}
-    {draft.city === 'emperor' && <p className="adventure-task"><Crown size={16} />本局皇帝 · {name(state.emperor)}</p>}
-    {draft.city === 'tournament' && <div className="adventure-sports">{state.sports?.map(sport => <span key={sport}>{sports[sport]}</span>)}</div>}
+    {draft.city === 'emperor' && <><p className="adventure-task"><Crown size={16} />本局皇帝 · {name(state.emperor)}</p><p>原始伤害超过皇帝：你加8%，皇帝少5个百分点。持平不算超过；皇帝最多从+15%降到−5%。</p></>}
+    {draft.city === 'tournament' && <><div className="adventure-sports">{state.sports?.map(sport => <span key={sport}>{sports[sport]} · 4,000</span>)}</div><p>每项冠军瓜分4,000伤害，独占全部三项再加4,000。赛后公开每项成绩和获奖者。</p></>}
+    {draft.city === 'treasury' && <><div className="adventure-thresholds">{[[12000,5],[15000,10],[18000,15]].map(([gold,rate]) => <span key={gold}>人均 {damage.format(gold)} 金币<b>+{rate}%</b></span>)}</div><p>只计算本局同队参赛的房间成员。首富额外分6,000伤害，并列就平分。</p></>}
     {draft.city === 'deathBook' && <DeathBookTasks tasks={state.tasks} room={room} userId={userId} />}
     {draft.city === 'shuffle' && (state.shuffled ? <ShuffleTransfers transfers={state.transfers} userId={userId} /> : <p role="status">等待大家锁牌 · {draft.locked} / {draft.participants} 人，全部锁定后立即公布换牌结果。</p>)}
     {draft.city === 'rebellion' && <>
@@ -69,7 +78,7 @@ export function AdventurePanel({ room, userId, act, pending, error, onPacket }) 
       })}
     </div>}
     {error?.action?.startsWith('adventure-') && !error.action.startsWith('adventure-packet-') && <p className="error" role="alert">{error.message}</p>}
-    {seconds === 0 && draft.city !== 'shuffle' && <p className="adventure-private">选择已封存，比赛结束后揭晓。</p>}
+    {seconds === 0 && interactive && draft.city !== 'banquet' && <p className="adventure-private">选择已封存，比赛结束后揭晓。</p>}
   </section>
 }
 
