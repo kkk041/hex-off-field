@@ -68,6 +68,19 @@ pub(crate) struct Previous {
     pub champion: i64,
 }
 
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ShuffleTransfer {
+    pub user_id: i64,
+    pub nickname: String,
+    pub from_user_id: i64,
+    pub from_nickname: String,
+    pub to_user_id: i64,
+    pub to_nickname: String,
+    pub original_card: Card,
+    pub received_card: Card,
+}
+
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub(crate) struct State {
@@ -84,6 +97,7 @@ pub(crate) struct State {
     pub pending_hunt: bool,
     pub rebellion_ready: bool,
     pub shuffled: bool,
+    pub transfers: Vec<ShuffleTransfer>,
     pub tasks: BTreeMap<i64, String>,
     pub sports: Vec<String>,
 }
@@ -302,7 +316,7 @@ pub(crate) async fn load(
     let choices: Vec<(i64, String, i64)> =
         sqlx::query_as("SELECT user_id,action,choice FROM adventure_choices WHERE round_id=?")
             .bind(round)
-            .fetch_all(connection)
+            .fetch_all(&mut *connection)
             .await?;
     for (user, action, choice) in choices {
         state
@@ -311,7 +325,39 @@ pub(crate) async fn load(
             .or_default()
             .insert(action, choice);
     }
+    // Older rounds retained both the picked and transferred IDs. Recover display
+    // metadata only when the entire recorded rotation agrees; never recalculate scores.
+    if state.shuffled && state.transfers.is_empty() {
+        state.transfers = shuffle_transfers(connection, round, &state).await?;
+    }
     Ok(state)
+}
+
+async fn shuffle_transfers(connection: &mut SqliteConnection, round: i64, state: &State) -> Result<Vec<ShuffleTransfer>, sqlx::Error> {
+    let hands: Vec<(i64, String, String, Option<String>)> = sqlx::query_as(
+        "SELECT h.user_id,u.nickname,COALESCE(h.binding_card_id,json_extract(h.cards,'$[' ||
+         (CASE WHEN h.selected_slot=3 THEN 6 ELSE h.selected_slot + CASE WHEN h.refreshed & (1 << h.selected_slot) != 0 THEN 3 ELSE 0 END END) || ']')),h.transferred_card_id
+         FROM hex_hands h JOIN users u ON u.id=h.user_id WHERE h.round_id=? AND (h.selected_slot IS NOT NULL OR h.binding_card_id IS NOT NULL)"
+    ).bind(round).fetch_all(&mut *connection).await?;
+    let count = state.members.len();
+    if count < 2 || hands.len() != count { return Ok(Vec::new()); }
+    let offset = if state.seed % 2 == 0 { 1 } else { count - 1 };
+    let mut result = Vec::new();
+    for (index, user) in state.members.iter().enumerate() {
+        let source = state.members[(index + offset) % count];
+        let target = state.members[(index + count - offset) % count];
+        let (Some(own), Some(from), Some(to)) = (
+            hands.iter().find(|h| h.0 == *user), hands.iter().find(|h| h.0 == source), hands.iter().find(|h| h.0 == target)
+        ) else { return Ok(Vec::new()); };
+        if own.3.as_deref() != Some(from.2.as_str()) { return Ok(Vec::new()); }
+        result.push(ShuffleTransfer {
+            user_id: *user, nickname: own.1.clone(), from_user_id: source, from_nickname: from.1.clone(),
+            to_user_id: target, to_nickname: to.1.clone(),
+            original_card: crate::draft::saved_card(connection, &own.2).await?,
+            received_card: crate::draft::saved_card(connection, &from.2).await?,
+        });
+    }
+    Ok(result)
 }
 
 const TASK_SYNC_GRACE_MS: i64 = 8_000;
@@ -435,6 +481,7 @@ pub(crate) async fn view(
         json!({"startedAt": state.started_at, "deadlineAt": state.deadline_at, "own": state.choices.get(&user),
         "toastTarget": state.ring_next(user), "ring": state.ring, "emperor": state.emperor, "rebel": state.rebel,
         "task": state.tasks.get(&user), "tasks": tasks, "packets": packets, "sports": state.sports, "shuffled": state.shuffled, "secondTargets": second_targets,
+        "transfers": state.transfers,
         "direction": state.shuffled.then_some(if state.seed % 2 == 0 { "left" } else { "right" })}),
     )
 }
@@ -661,6 +708,7 @@ pub(crate) async fn shuffle(
             .bind(&hand.card_id).bind(round).bind(user).execute(&mut *connection).await?;
     }
     state.shuffled = true;
+    state.transfers = shuffle_transfers(connection, round, &state).await?;
     save(connection, &state).await
 }
 
@@ -1363,10 +1411,20 @@ fn settle_city(
                 );
             }
         }
-        Event::Shuffle => messages.fill(format!(
-            "所有人的海克斯已向{}传递一位。",
-            if state.seed % 2 == 0 { "左" } else { "右" }
-        )),
+        Event::Shuffle => {
+            for (i, entrant) in entrants.iter().enumerate() {
+                if let Some(transfer) = state.transfers.iter().find(|t| t.user_id == entrant.user_id) {
+                    messages[i] = format!("换牌已生效：{} → {}，按收到的海克斯结算。", transfer.original_card.name, transfer.received_card.name);
+                    story(&mut rows[i], "shuffleTransfer", json!(transfer));
+                } else {
+                    messages[i] = if state.shuffled {
+                        "已完成换牌，按收到的海克斯结算；旧记录缺少传递明细。".to_owned()
+                    } else {
+                        "本局未完成换牌，按原选海克斯结算。".to_owned()
+                    };
+                }
+            }
+        },
     }
     for i in 0..rows.len() {
         rows[i].pre_city_damage = Some(before[i]);
@@ -1823,6 +1881,7 @@ mod tests {
 
     #[tokio::test]
     async fn shuffle_is_atomic_once_and_never_creates_a_twin_binding() {
+        for seed in [0, 1] {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("shuffle.sqlite"))
             .await
@@ -1857,7 +1916,10 @@ mod tests {
         let round = crate::draft::deal_round(&mut tx, room, users.clone(), None, false)
             .await
             .unwrap();
-        let state = load(&mut tx, round).await.unwrap();
+        let mut state = load(&mut tx, round).await.unwrap();
+        state.seed = seed;
+        save(&mut tx, &state).await.unwrap();
+        assert!(view(&mut tx, round, users[0], true).await.unwrap()["transfers"].as_array().unwrap().is_empty());
         let mut cards = Vec::new();
         for &user in &users {
             let body: String =
@@ -1909,7 +1971,55 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(bindings, 0);
-        assert!(load(&mut tx, round).await.unwrap().shuffled);
+        let saved = load(&mut tx, round).await.unwrap();
+        assert!(saved.shuffled);
+        assert_eq!(saved.transfers.len(), users.len());
+        for (i, transfer) in saved.transfers.iter().enumerate() {
+            let offset = if seed == 0 { 1 } else { users.len() - 1 };
+            assert_eq!(transfer.original_card.id, cards[i]);
+            assert_eq!(transfer.received_card.id, cards[(i + offset) % users.len()]);
+            assert_eq!(transfer.from_user_id, users[(i + offset) % users.len()]);
+            assert_eq!(transfer.to_user_id, users[(i + users.len() - offset) % users.len()]);
+        }
+        // A pre-upgrade round can recover the same transfer facts without writes.
+        sqlx::query("UPDATE hex_rounds SET adventure_state=json_remove(adventure_state,'$.transfers') WHERE id=?").bind(round).execute(&mut *tx).await.unwrap();
+        let recovered = load(&mut tx, round).await.unwrap();
+        assert_eq!(serde_json::to_value(&saved.transfers).unwrap(), serde_json::to_value(&recovered.transfers).unwrap());
+        let persisted: Option<String> = sqlx::query_scalar("SELECT json_extract(adventure_state,'$.transfers') FROM hex_rounds WHERE id=?").bind(round).fetch_one(&mut *tx).await.unwrap();
+        assert!(persisted.is_none());
+        let result = score(&report(), 3, Some(Event::Shuffle), recovered, &[]);
+        assert_eq!(result["players"][0]["postGame"]["story"]["shuffleTransfer"]["originalCard"]["id"], cards[0]);
+        assert_eq!(result["players"][0]["adjustedDamage"], 10000);
+        // Missing or contradictory hand records must not invent a successful rotation.
+        sqlx::query("UPDATE hex_hands SET transferred_card_id=NULL WHERE round_id=? AND user_id=?").bind(round).bind(users[0]).execute(&mut *tx).await.unwrap();
+        assert!(load(&mut tx, round).await.unwrap().transfers.is_empty());
+        sqlx::query("UPDATE hex_hands SET transferred_card_id=? WHERE round_id=? AND user_id=?").bind(&saved.transfers[0].received_card.id).bind(round).bind(users[0]).execute(&mut *tx).await.unwrap();
+        // The history endpoint augments old results, without changing any saved score.
+        let mut old_result = result.clone();
+        for row in old_result["players"].as_array_mut().unwrap() {
+            row["postGame"].as_object_mut().unwrap().remove("story");
+        }
+        let old_body = serde_json::to_string(&old_result).unwrap();
+        let game = report();
+        sqlx::query("INSERT INTO match(platform_id,game_id,started_at,duration_seconds,game_mode,map_id) VALUES('HN1','991',1000000,900,'KIWI',12)").execute(&mut *tx).await.unwrap();
+        for player in game.players.iter().take(3) {
+            sqlx::query("INSERT INTO match_player(platform_id,game_id,puuid,participant_id,game_name,champion_id,team_id,champion_damage,stats_json) VALUES('HN1','991',?,?,?,?,100,?,?)")
+                .bind(&player.puuid).bind(player.participant_id).bind(&player.game_name).bind(player.champion_id).bind(player.participant_id * 10000).bind(serde_json::to_string(&player.stats).unwrap()).execute(&mut *tx).await.unwrap();
+        }
+        let snapshot: Vec<_> = users.iter().enumerate().map(|(i,user)| json!({"userId":user,"nickname":format!("旧昵称{i}"),"riotId":format!("玩家{}",i+1),"puuid":format!("puuid-{}",i+1)})).collect();
+        let key: String = sqlx::query_scalar("SELECT room_key FROM rooms WHERE id=?").bind(room).fetch_one(&mut *tx).await.unwrap();
+        sqlx::query("INSERT INTO room_match(room_key,room_code,platform_id,game_id,owner_player_team_id,member_snapshot,hex_round_id,hex_result) VALUES(?,?,'HN1','991',100,?,?,?)")
+            .bind(&key).bind(&code).bind(serde_json::to_string(&snapshot).unwrap()).bind(round).bind(&old_body).execute(&mut *tx).await.unwrap();
+        tx.commit().await.unwrap();
+        let detail = serde_json::to_value(store.room_game(users[0], "HN1", "991").await.unwrap().unwrap()).unwrap();
+        let shown = &detail["settlement"]["players"];
+        for i in 0..3 {
+            assert_eq!(shown[i]["adjustedDamage"], old_result["players"][i]["adjustedDamage"]);
+            assert_eq!(shown[i]["postGame"]["story"]["shuffleTransfer"]["nickname"], format!("旧昵称{i}"));
+        }
+        let unchanged: String = sqlx::query_scalar("SELECT hex_result FROM room_match WHERE room_key=?").bind(&key).fetch_one(&store.0).await.unwrap();
+        assert_eq!(unchanged, old_body);
+        }
     }
 
     #[tokio::test]

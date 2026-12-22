@@ -9,6 +9,7 @@ import ClientMatchChart from './ClientMatchChart.jsx'
 import SettlementBoard from './Settlement.jsx'
 import Pagination from './Pagination.jsx'
 import PostGameOutcome from './PostGameOutcome.jsx'
+import ShuffleTransfers from './ShuffleTransfer.jsx'
 import { cityAdjustmentText, cityEvents, isCityTie } from './city-events.js'
 import matchAssets from './match-art/catalog.json'
 import './history.css'
@@ -251,6 +252,22 @@ function CityMatchNotice({ settlement, pendingReview, expanded, setExpanded, det
             <p className="history-city-footnote">名单中的伤害已计入海克斯，城邦结果四舍五入到整数。</p>
           </details>
         </> : <p>本局城邦未生效，大家按各自的伤害结算。</p>}
+      </div>
+    </section>
+  }
+  if (settlement.city === 'shuffle') {
+    const transfers = settlement.players.map(player => player.postGame?.story?.shuffleTransfer).filter(Boolean)
+    const applied = transfers.length > 0 || settlement.players.some(player => /已向|已完成换牌/.test(player.cityAdjustment?.text ?? ''))
+    return <section ref={detailsRef} className="history-city-result history-city-comparison" aria-label="乾坤未定换牌结果">
+      <div className="history-city-heading">
+        <strong><Castle aria-hidden="true" />城邦 · 乾坤未定</strong>
+        <span className="shuffle-status">{applied ? '换牌已生效' : '未完成换牌'}</span>
+        <button type="button" className="button quiet settlement-detail-button" aria-expanded={expanded} aria-controls={detailsId} onClick={() => setExpanded(value => !value)}>
+          {expanded ? '收起' : '传递明细'}{expanded ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
+        </button>
+      </div>
+      <div id={detailsId} hidden={!expanded}>
+        {applied ? <ShuffleTransfers transfers={transfers} /> : <p>本局未完成换牌，按原选海克斯结算。</p>}
       </div>
     </section>
   }

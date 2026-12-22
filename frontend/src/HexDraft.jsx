@@ -156,7 +156,7 @@ export default function HexDraft({ room, userId, isOwner, pending, error, act, v
         </span>}
         <button type="button" className="button quiet icon-button" onClick={onClose} aria-label="暂时收起选牌" title="暂时收起选牌"><X aria-hidden="true" /></button>
       </header>
-      {city && !['onePiece', 'deathBook'].includes(draft.city) && (solo ? <aside className="hex-city-versus-banner" aria-label={`${cityLabel}：${city.name}`}>
+      {city && !['onePiece', 'deathBook', 'shuffle'].includes(draft.city) && (solo ? <aside className="hex-city-versus-banner" aria-label={`${cityLabel}：${city.name}`}>
         <h2>{city.name}</h2>
         <div className="hex-city-teams">
           <section className="hex-city-faction hex-city-faction-team" aria-label="团队阵营">

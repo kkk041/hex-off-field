@@ -571,8 +571,11 @@ impl Store {
         )
         .bind(&game.platform_id)
         .bind(&game.game_id)
-        .fetch_all(connection)
+        .fetch_all(&mut *connection)
         .await?;
+        let participant_by_user: std::collections::BTreeMap<_, _> = members.iter().filter_map(|member| {
+            rows.iter().find(|row| row.puuid == member.puuid).map(|row| (member.user_id, row.participant_id))
+        }).collect();
         let players = rows
             .into_iter()
             .map(|row| {
@@ -597,6 +600,26 @@ impl Store {
                 stats: player.stats.clone(),
             });
         let mut settlement: Option<Value> = game.hex_result.as_deref().map(decode).transpose()?;
+        if settlement.as_ref().is_some_and(|s| s["city"] == "shuffle" && s["players"].as_array().is_some_and(|rows| rows.iter().any(|row| row["postGame"]["story"]["shuffleTransfer"].is_null()))) {
+            let round: Option<i64> = sqlx::query_scalar("SELECT h.id FROM room_match r JOIN hex_rounds h ON h.id=r.hex_round_id WHERE r.room_key=? AND r.platform_id=? AND r.game_id=?")
+                .bind(&game.room_key).bind(&game.platform_id).bind(&game.game_id).fetch_optional(&mut *connection).await?;
+            if let Some(round) = round {
+                let state = crate::adventure::load(connection, round).await?;
+                if let Some(result_rows) = settlement.as_mut().and_then(|s| s["players"].as_array_mut()) {
+                    for transfer in &state.transfers {
+                        let Some(member) = members.iter().find(|m| m.user_id == transfer.user_id) else { continue };
+                        let Some(&participant_id) = participant_by_user.get(&member.user_id) else { continue };
+                        let Some(row) = result_rows.iter_mut().find(|r| r["participantId"] == participant_id) else { continue };
+                        if !row["postGame"]["story"]["shuffleTransfer"].is_null() { continue; }
+                        let mut transfer = transfer.clone();
+                        transfer.nickname = member.nickname.clone();
+                        if let Some(from) = members.iter().find(|m| m.user_id == transfer.from_user_id) { transfer.from_nickname = from.nickname.clone(); }
+                        if let Some(to) = members.iter().find(|m| m.user_id == transfer.to_user_id) { transfer.to_nickname = to.nickname.clone(); }
+                        row["postGame"]["story"]["shuffleTransfer"] = serde_json::to_value(transfer).expect("transfer metadata");
+                    }
+                }
+            }
+        }
         let has_context = settlement.as_mut().and_then(Value::as_object_mut)
             .and_then(|value| value.remove("reviewContext")).is_some();
         let can_review = has_context && owner;

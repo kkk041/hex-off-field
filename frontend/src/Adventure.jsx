@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { Anchor, BookOpen, Check, Compass, Crown, Gift, LockKeyhole, Swords, Wine, X } from 'lucide-react'
 import Avatar from './Avatar.jsx'
+import ShuffleTransfers from './ShuffleTransfer.jsx'
 import useSecondsRemaining from './useSecondsRemaining.js'
 import { cityEvents } from './city-events.js'
 import './adventure.css'
@@ -36,7 +37,7 @@ export function AdventurePanel({ room, userId, act, pending, error, onPacket }) 
     </div>
   }
   return <section className="adventure-panel" aria-label="本轮城邦互动" data-city={draft.city}>
-    {Icon && <header><Icon aria-hidden="true" /><div><h3>{event.name}</h3><p>{event.effect}</p></div>{eligible && seconds > 0 && <time aria-label="互动剩余时间">{draft.city === 'banquet' ? toastSeconds || seconds : Math.min(seconds, 60)} 秒</time>}</header>}
+    {Icon && <header><Icon aria-hidden="true" /><div><h3>{event.name}</h3><p>{event.effect}</p></div>{eligible && seconds > 0 && !(draft.city === 'shuffle' && state.shuffled) && <time aria-label="互动剩余时间">{draft.city === 'banquet' ? toastSeconds || seconds : Math.min(seconds, 60)} 秒</time>}</header>}
     {draft.city === 'onePiece' && <div className="adventure-treasure">
       <div><strong>20,000</strong><span>伤害宝藏</span></div>
       {options('treasure', ['一起分', '我全都要'])}
@@ -50,7 +51,7 @@ export function AdventurePanel({ room, userId, act, pending, error, onPacket }) 
     {draft.city === 'emperor' && <p className="adventure-task"><Crown size={16} />本局皇帝 · {name(state.emperor)}</p>}
     {draft.city === 'tournament' && <div className="adventure-sports">{state.sports?.map(sport => <span key={sport}>{sports[sport]}</span>)}</div>}
     {draft.city === 'deathBook' && <DeathBookTasks tasks={state.tasks} room={room} userId={userId} />}
-    {draft.city === 'shuffle' && <p>{state.shuffled ? `海克斯已经向${state.direction === 'left' ? '左' : '右'}传递，看看你收到的牌。` : '大家全部锁牌后，海克斯会向左或向右传递一位。'}</p>}
+    {draft.city === 'shuffle' && (state.shuffled ? <ShuffleTransfers transfers={state.transfers} userId={userId} /> : <p role="status">等待大家锁牌 · {draft.locked} / {draft.participants} 人，全部锁定后立即公布换牌结果。</p>)}
     {draft.city === 'rebellion' && <>
       <p>皇帝 {name(state.emperor)} <Swords size={14} /> 反贼 {name(state.rebel)}</p>
       {[state.emperor, state.rebel].includes(userId) ? <p>你是阵营首领，这局不能换边。</p> : options('faction', [`拥护${name(state.emperor)}`, `拥护${name(state.rebel)}`])}
@@ -68,7 +69,7 @@ export function AdventurePanel({ room, userId, act, pending, error, onPacket }) 
       })}
     </div>}
     {error?.action?.startsWith('adventure-') && !error.action.startsWith('adventure-packet-') && <p className="error" role="alert">{error.message}</p>}
-    {seconds === 0 && <p className="adventure-private">选择已封存，比赛结束后揭晓。</p>}
+    {seconds === 0 && draft.city !== 'shuffle' && <p className="adventure-private">选择已封存，比赛结束后揭晓。</p>}
   </section>
 }
 
