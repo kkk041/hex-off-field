@@ -58,7 +58,7 @@ export function AdventurePanel({ room, userId, act, pending, error, onPacket }) 
     </>}
     {draft.city === 'emperor' && <><p className="adventure-task"><Crown size={16} />本局皇帝 · {name(state.emperor)}</p><p>原始伤害超过皇帝：你加8%，皇帝少5个百分点。持平不算超过；皇帝最多从+15%降到−5%。</p></>}
     {draft.city === 'tournament' && <><div className="adventure-sports">{state.sports?.map(sport => <span key={sport}>{sports[sport]} · 4,000</span>)}</div><p>每项冠军瓜分4,000伤害，独占全部三项再加4,000。赛后公开每项成绩和获奖者。</p></>}
-    {draft.city === 'treasury' && <><div className="adventure-thresholds">{[6000,4800,3600,2400,1200].slice(0, draft.participants).map((prize, i) => <span key={prize}>第{i + 1}名<b>+{damage.format(prize)}</b></span>)}</div><p>并列时平分所占名次的赏赐。金币记录不全时全员不发放。</p></>}
+    {draft.city === 'treasury' && <p>海克斯结算后发放，每人最多补 6,000 点，补到队内平均伤害为止。金币数据不全时全员不发放。</p>}
     {draft.city === 'deathBook' && <DeathBookTasks tasks={state.tasks} room={room} userId={userId} />}
     {draft.city === 'shuffle' && (state.shuffled ? <ShuffleTransfers transfers={state.transfers} userId={userId} /> : <div className="shuffle-wait" role="status">
       <div>{draft.dealtUserIds.map(id => <span key={id} data-locked={draft.selections?.some(p => p.userId === id) || undefined} title={name(id)}>

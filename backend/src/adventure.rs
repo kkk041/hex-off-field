@@ -1238,25 +1238,35 @@ fn settle_city(
             }
         }
         Event::Treasury => {
-            const PRIZES: [i64; 5] = [6000, 4800, 3600, 2400, 1200];
+            const RELIEF_CAP: i64 = 6000;
             let gold: Option<Vec<i64>> = entrants.iter().map(|e| {
                 e.player.stats.get("goldEarned").copied().filter(|&v| v >= 0)
             }).collect();
-            if let Some(gold) = gold.filter(|g| g.len() <= PRIZES.len()) {
-                for (i, amount) in gold.iter().enumerate() {
-                    let higher = gold.iter().filter(|&g| g > amount).count();
-                    let tied = gold.iter().filter(|&g| g == amount).count();
-                    let pool = PRIZES[higher..higher + tied].iter().sum::<i64>();
-                    let prize = pool / tied as i64;
-                    let rank = higher + 1;
+            if let Some(gold) = gold.filter(|g| !g.is_empty()) {
+                // Freeze both averages before paying anyone, regardless of seat order.
+                let average = |values: &[i64]| {
+                    (values.iter().map(|&v| i128::from(v)).sum::<i128>() / values.len() as i128) as i64
+                };
+                let average_gold = average(&gold);
+                let average_damage = average(&before);
+                for (i, &amount) in gold.iter().enumerate() {
+                    let gold_gap = (average_gold - amount).max(0);
+                    let damage_gap = (average_damage - before[i]).max(0);
+                    let prize = gold_gap.min(damage_gap).min(RELIEF_CAP);
                     changes[i] = prize;
-                    let label = if tied > 1 { "并列第" } else { "第" };
-                    messages[i] = format!("获得{amount}金币，{label}{rank}名，国库赏赐 +{prize} 伤害。");
+                    messages[i] = if damage_gap == 0 {
+                        "伤害已达到队内平均值，无需补助。".into()
+                    } else if gold_gap == 0 {
+                        "金币已达到队内平均值，无需补助。".into()
+                    } else {
+                        format!("金币比队内平均少{gold_gap}，伤害差{damage_gap}，国库补助 +{prize} 伤害。")
+                    };
                     details[i] = json!({"kind":"treasury", "complete":true, "gold":amount,
-                        "rank":rank, "tied":tied, "pool":pool, "prize":prize});
+                        "averageGold":average_gold, "averageDamage":average_damage,
+                        "goldGap":gold_gap, "damageGap":damage_gap, "prize":prize});
                 }
             } else {
-                messages.fill("金币数据不全，本局不发放国库赏赐。".into());
+                messages.fill("金币数据不全，本局不发放国库补助。".into());
                 details.fill(json!({"kind":"treasury","complete":false}));
             }
         }
@@ -2193,16 +2203,39 @@ mod tests {
         assert_eq!(remaining, 0);
     }
     #[test]
-    fn treasury_shares_only_tied_places_and_requires_full_data() {
+    fn treasury_limits_relief_to_both_shortfalls_and_the_personal_cap() {
         let mut game = report();
-        for (player, gold) in game.players.iter_mut().zip([18000, 20000, 18000, 15000, 12000]) {
+        let amounts = [5000, 12000, 12000, 35004, 11000];
+        let damages = [10000, 20000, 29000, 41000, 50004];
+        for ((player, gold), damage) in game.players.iter_mut().zip(amounts).zip(damages) {
             player.stats.insert("goldEarned".into(), gold);
+            player.stats.insert(DAMAGE.into(), damage);
         }
         let result = score(&game, 5, Some(Event::Treasury), State::default(), &[]);
-        for (i, prize) in [4200, 6000, 4200, 2400, 1200].into_iter().enumerate() {
-            assert_eq!(result["players"][i]["adjustedDamage"], (i as i64 + 1) * 10000 + prize);
+        for (i, prize) in [6000, 3000, 1000, 0, 0].into_iter().enumerate() {
+            let row = &result["players"][i];
+            let detail = &row["postGame"]["story"]["cityResult"];
+            assert_eq!(detail["averageGold"], 15000);
+            assert_eq!(detail["averageDamage"], 30000);
+            assert_eq!(detail["goldGap"], (15000 - amounts[i]).max(0));
+            assert_eq!(detail["damageGap"], (30000 - damages[i]).max(0));
+            assert_eq!(detail["change"], prize);
+            assert_eq!(row["adjustedDamage"], damages[i] + prize);
         }
-        game.players[0].stats.remove("goldEarned");
+    }
+
+    #[test]
+    fn treasury_requires_complete_data_and_a_real_gold_gap() {
+        let mut game = report();
+        for count in [1, 5] {
+            let equal = score(&game, count, Some(Event::Treasury), State::default(), &[]);
+            for row in equal["players"].as_array().unwrap() {
+                assert_eq!(row["adjustedDamage"], row["originalDamage"]);
+                assert_eq!(row["postGame"]["story"]["cityResult"]["goldGap"], 0);
+            }
+        }
+        game.players[0].stats.insert("goldEarned".into(), 9000);
+        game.players[4].stats.remove("goldEarned");
         let missing = score(&game, 5, Some(Event::Treasury), State::default(), &[]);
         for row in missing["players"].as_array().unwrap() {
             assert_eq!(row["adjustedDamage"], row["originalDamage"]);
@@ -2306,10 +2339,11 @@ mod tests {
         assert_eq!(json["players"][0]["adjustedDamage"],11500);
         assert_eq!(json["players"][1]["preCityDamage"],13500);
         assert_eq!(json["players"][1]["adjustedDamage"],13500,"higher hex damage must not count as higher raw damage");
-        game.players[0].stats.insert("goldEarned".into(),12000);game.players[1].stats.insert("goldEarned".into(),12000);
+        game.players[0].stats.insert("goldEarned".into(),18000);game.players[1].stats.insert("goldEarned".into(),12000);
         let entrants:Vec<_>=game.players.iter().take(2).map(|p|Entrant{user_id:p.participant_id,player:p,nickname:p.game_name.clone(),hand:(p.participant_id==2).then_some(&hand),previous_damage:None}).collect();
         let result=serde_json::to_value(settle_with_extras(&game,&entrants,&Default::default(),Some(City::Adventure(Event::Treasury)),&Default::default()).unwrap()).unwrap();
-        assert_eq!(result["players"][1]["adjustedDamage"],18900);
+        assert_eq!(result["players"][0]["adjustedDamage"], 10000);
+        assert_eq!(result["players"][1]["adjustedDamage"], 13500, "a low-gold player already leading after cards gets no relief");
     }
 
     #[tokio::test]

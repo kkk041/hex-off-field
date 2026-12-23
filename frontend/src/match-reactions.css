@@ -30,9 +30,9 @@
 .reaction-amount button { flex: 1; min-height: 30px; color: var(--muted); font: 600 13px/1.2 system-ui, sans-serif; }
 .reaction-amount button[aria-pressed='true'] { background: var(--ui-raised); color: var(--accent); box-shadow: 0 1px 3px #0004; }
 .settlement-entry-summary:has(.reaction-field), .history-player:has(.reaction-field), .client-chart-bars:has(.reaction-field) { position: relative; isolation: isolate; }
-.reaction-field { position: absolute; inset: 0; pointer-events: none; z-index: -1; overflow: clip; scroll-margin-block: 16px; }
+.reaction-field { position: absolute; inset: 0; pointer-events: none; z-index: -1; overflow: clip; scroll-margin-block: 16px; opacity: .74; }
 .reaction-field > span {
-  position: absolute; display: grid; place-items: center; width: var(--size); aspect-ratio: 1; opacity: .5;
+  position: absolute; display: grid; place-items: center; width: var(--size); aspect-ratio: 1; opacity: .66;
   translate: -50% -50%; rotate: var(--tilt); color: var(--gift);
 }
 .reaction-field > span svg { width: 100%; height: 100%; fill: color-mix(in srgb, var(--gift) 24%, transparent); }

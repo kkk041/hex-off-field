@@ -21,7 +21,4 @@
 .banquet-route { display: flex; flex-wrap: wrap; gap: 9px; align-items: center; font-size: 14px; margin: 12px 0; }
 .banquet-route > span { padding: 7px 11px; border-radius: 7px; background: var(--ui-panel); border: 1px solid var(--ui-border); }
 .banquet-route svg { color: var(--accent); width: 18px; }
-.adventure-thresholds { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
-.adventure-thresholds span { display: inline-flex; gap: 12px; padding: 8px 12px; border: 1px solid var(--ui-border); border-radius: 8px; font-size: 13px; }
-.adventure-thresholds b { font-weight: 400; color: var(--accent); }
 @media(max-width:600px){.city-wine-cups{grid-template-columns:1fr}.city-contests{min-width:460px}.city-outcome-facts{gap:14px}}

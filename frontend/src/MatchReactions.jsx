@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState } from 'react'
+import { createContext, memo, useContext, useEffect, useRef, useState } from 'react'
 import { ChevronRight, CookingPot, Egg, Gift, PartyPopper, Rose, ShieldCheck, Stamp } from 'lucide-react'
 import Avatar from './Avatar.jsx'
 import { useMemberPopover } from './MemberActions.jsx'
@@ -63,11 +63,22 @@ export function TeammateAvatar({ member, room, act, pending, error }) {
   </>
 }
 
-// Stable scatter across clients and reloads, with jitter inside 20 different cells per batch.
+// Keep completed groups mounted when a poll appends new imprints.
+const cellsPerBatch = 20
+const ReactionBatch = memo(function ReactionBatch({ seed, kind, start, count }) {
+  const { Icon } = gifts[kind]
+  return Array.from({ length: count }, (_, index) => {
+    const ordinal = start + index
+    return <span key={ordinal} data-gift={kind} data-ordinal={ordinal}
+      style={landing(seed, ordinal)}><Icon /></span>
+  })
+})
+
+// Stable scatter across clients and reloads, with jitter inside each cell.
 function landing(seed, ordinal) {
   let hash = 0
-  for (const char of `${seed}/${Math.floor(ordinal / 20)}`) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619)
-  const cell = ((hash >>> 0) + ordinal * 13) % 20
+  for (const char of `${seed}/${Math.floor(ordinal / cellsPerBatch)}`) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619)
+  const cell = ((hash >>> 0) + ordinal * 13) % cellsPerBatch
   const random = () => {
     hash = (Math.imul(hash, 1664525) + 1013904223) >>> 0
     return hash / 4294967296
@@ -134,18 +145,13 @@ export function ReactionField({ participantId }) {
     }
   }, [marks, participantId, viewerId])
   if (!reactions.length) return null
-  // Newest first. Reserve one imprint per kind and enough room for a full 20-item throw.
-  let remaining = 25 - reactions.length
   return <span ref={field} className="reaction-field" aria-hidden="true">
-    {reactions.map(({ kind, count }) => {
-      const { Icon } = gifts[kind]
+    {reactions.flatMap(({ kind, count }) => {
       const seed = `${matchKey}/${participantId}/${kind}`
-      const visible = Math.min(count, 20, 1 + remaining)
-      remaining -= visible - 1
-      return Array.from({ length: visible }, (_, index) => {
-        const ordinal = count - visible + index
-        return <span key={`${kind}/${ordinal}`} data-gift={kind} data-ordinal={ordinal}
-          style={landing(seed, ordinal)}><Icon /></span>
+      return Array.from({ length: Math.ceil(count / cellsPerBatch) }, (_, index) => {
+        const start = index * cellsPerBatch
+        return <ReactionBatch key={`${seed}/${start}`} seed={seed} kind={kind}
+          start={start} count={Math.min(cellsPerBatch, count - start)} />
       })
     })}
   </span>
