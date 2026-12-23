@@ -2,15 +2,7 @@ import frozenBridge from './assets/frozen-bridge.webp'
 import citadel from './assets/backgrounds/snow-citadel-reference.webp'
 import causeway from './assets/backgrounds/snow-causeway-blue.webp'
 import mist from './assets/backgrounds/snow-mist-silver.webp'
-import valley from './assets/backgrounds/series-01.jpg'
-import crows from './assets/backgrounds/series-02.jpg'
-import leaf from './assets/backgrounds/series-03.jpg'
-import sazabi from './assets/backgrounds/series-04.jpg'
-import unicorn from './assets/backgrounds/series-05.jpg'
-import freedom from './assets/backgrounds/series-06.jpg'
-import duel from './assets/backgrounds/series-07.jpg'
-import nika from './assets/backgrounds/series-08.jpg'
-import sunny from './assets/backgrounds/series-09.jpg'
+import { desktop } from './api.js'
 
 const storageKey = 'hexofffield.site-appearance'
 const guest = { id: 'ink', accent: '#e6c57a', hover: '#f2d58e', surface: '#3a382e' }
@@ -24,33 +16,24 @@ const classic = [
 ]
 
 export const themeOptions = [
-  { ...guest, label: '玄金', backgrounds: classic },
-  { id: 'cyan', label: '青瓷', accent: '#66d2c9', hover: '#82e3dc', surface: '#173f43', backgrounds: classic },
-  { id: 'jade', label: '松玉', accent: '#74c8a7', hover: '#91d9bb', surface: '#1c4037', backgrounds: classic },
-  { id: 'frost', label: '霜白', accent: '#d5e1e6', hover: '#edf4f6', surface: '#34434b', backgrounds: classic },
-  { id: 'naruto', label: '火影忍者', accent: '#ffab68', hover: '#ffca91', surface: '#513020', backgrounds: [
-    { id: 'valley', label: '终结谷·鸣佐对决', image: valley },
-    { id: 'crows', label: '宇智波鼬·鸦群', image: crows },
-    { id: 'leaf', label: '木叶村·火影岩', image: leaf },
-  ] },
-  { id: 'gundam', label: '高达', accent: '#72e4ff', hover: '#adf3ff', surface: '#133b54', backgrounds: [
-    { id: 'sazabi', label: 'ν高达对沙扎比', image: sazabi },
-    { id: 'unicorn', label: '独角兽·毁灭模式', image: unicorn },
-    { id: 'freedom', label: '强袭自由', image: freedom },
-  ] },
-  { id: 'onepiece', label: '海贼王', accent: '#ffda79', hover: '#ffeaab', surface: '#42402c', backgrounds: [
-    { id: 'duel', label: '路飞对决', image: duel },
-    { id: 'nika', label: '五档路飞·尼卡', image: nika },
-    { id: 'sunny', label: '千阳号·破浪', image: sunny },
-  ] },
+  { ...guest, label: '玄金', panel: '22 24 32', backgrounds: classic },
+  { id: 'cyan', label: '青瓷', accent: '#80e2e3', hover: '#a2f2ef', surface: '#174553', panel: '7 44 57', backgrounds: classic },
+  { id: 'jade', label: '松玉', accent: '#9de0ac', hover: '#b7ecc2', surface: '#244d38', panel: '11 42 31', backgrounds: classic },
+  { id: 'frost', label: '霜白', accent: '#e2efff', hover: '#f7fbff', surface: '#425572', panel: '37 50 73', backgrounds: classic },
 ]
+
+if ((import.meta.env.DEV || import.meta.env.MODE === 'desktop') && desktop) {
+  const { desktopThemes } = await import('./desktop-themes.js')
+  themeOptions.push(...desktopThemes)
+}
 
 export function readSiteAppearance() {
   let saved
   try { saved = JSON.parse(localStorage.getItem(storageKey)) } catch { /* Use defaults. */ }
   const theme = themeOptions.find(option => option.id === saved?.theme)
     ?? themeOptions.find(option => option.id === defaultAppearance.theme)
-  const backgrounds = {}
+  // Keep per-theme wallpaper preferences when an older selection is unavailable here.
+  const backgrounds = { ...saved?.backgrounds }
   for (const option of themeOptions) {
     const id = saved?.backgrounds?.[option.id] ?? (option.backgrounds === classic ? saved?.background ?? defaultAppearance.background : undefined)
     backgrounds[option.id] = id === 'custom' || option.backgrounds.some(item => item.id === id)
@@ -74,6 +57,9 @@ export function applySiteAppearance(appearance, customImage) {
   root.style.setProperty('--gold', theme.accent)
   root.style.setProperty('--accent-hover', theme.hover)
   root.style.setProperty('--accent-surface', theme.surface)
+  root.toggleAttribute('data-classic', !!theme.panel)
+  if (theme.panel) root.style.setProperty('--classic-panel', theme.panel)
+  else root.style.removeProperty('--classic-panel')
   root.dataset.siteTheme = theme.id
   root.dataset.siteBackground = custom ? 'custom' : preset.id
 }

@@ -12,8 +12,7 @@ use sqlx::{
 use crate::{
     collector::{GamePhase, Gameflow, ObservedGameflow},
     draft::{DraftError, DraftView},
-    history::GameKey,
-    matches::{RoomDamageLeaders, latest_room_game, room_damage_leaders},
+    matches::{LatestRoomGame, RoomDamageLeaders, latest_room_game, room_damage_leaders},
 };
 
 pub(crate) const CAPACITY: i64 = 5;
@@ -50,6 +49,8 @@ pub enum StoreError {
     ReviewClosed,
     ClaimForbidden,
     ClaimClosed,
+    ReactionClosed,
+    ReactionCooldown,
     Draft(DraftError),
     Database(sqlx::Error),
 }
@@ -210,7 +211,7 @@ pub struct Room {
     spectators: Vec<Spectator>,
     spectating: bool,
     draft: Option<DraftView>,
-    latest_game: Option<GameKey>,
+    latest_game: Option<LatestRoomGame>,
     damage_leaders: RoomDamageLeaders,
     gameflow: Option<ObservedGameflow>,
     can_kick_members: bool,
@@ -350,6 +351,14 @@ impl Store {
         .await?;
         for (family, version, body, enabled) in current_cards {
             let mut card: crate::draft::Card = serde_json::from_str(&body)?;
+            if matches!(crate::adventure::variant(&card), Some("softTarget" | "consorts" | "loveHate" | "rebelHunt")) {
+                assert!(crate::hex_rules::normalize_card(&mut card));
+                let normalized = serde_json::to_string(&card)?;
+                if normalized != body {
+                    sqlx::query("UPDATE hex_catalog SET body=? WHERE id=?")
+                        .bind(normalized).bind(&card.id).execute(&mut *tx).await?;
+                }
+            }
             if family == "v2_tactic_17" && card.id.ends_with("_balance_20261213") && card.name == "高手" {
                 sqlx::query("UPDATE hex_catalog SET body=json_set(body,'$.name','连贯节奏') WHERE id=?")
                     .bind(&card.id).execute(&mut *tx).await?;

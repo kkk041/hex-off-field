@@ -12,7 +12,7 @@ export default function AppearanceSettings({ appearance }) {
     <div className="series-picker" role="group" aria-label="选择主题">
       {themeOptions.map(option => <button key={option.id} type="button" data-series={option.id}
         aria-pressed={theme.id === option.id} disabled={saving} onClick={() => selectTheme(option.id)}
-        style={{ '--sample': option.accent }}>
+        style={{ '--sample': option.accent, '--swatch': option.panel }}>
         <ThemeIcon name="room" theme={option.id} />
         <span>{option.label}</span>
         {theme.id === option.id && <Check className="series-selected" aria-hidden="true" />}
@@ -34,7 +34,7 @@ export default function AppearanceSettings({ appearance }) {
     <div role="group" aria-label="选择背景" className="wallpaper-picker">
       {choices.map(item => <button key={item.id} type="button" aria-pressed={background === item.id}
         disabled={saving} onClick={() => selectBackground(item.id)}>
-        <img alt="" src={item.image} />
+        <img alt="" src={item.image} decoding="async" />
         <span>{item.label}{background === item.id && <Check aria-hidden="true" />}</span>
       </button>)}
     </div>

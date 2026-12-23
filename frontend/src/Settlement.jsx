@@ -6,6 +6,7 @@ import HexCardBadge from './HexCardBadge.jsx'
 import { isCityTie } from './city-events.js'
 import PostGameOutcome from './PostGameOutcome.jsx'
 import LowestDamageSeal from './LowestDamageSeal.jsx'
+import { ReactionField, ReactionMarks } from './MatchReactions.jsx'
 import { appliesImperialBrand } from './card-constraints.js'
 import { compareSettlementResults, lowestSettlementIds, settlementDisplayOrder } from './scoreboard.js'
 import './settlement.css'
@@ -53,11 +54,12 @@ function SettlementRow({ player, rank, game, renderIcon, onReview, pendingReview
   }
   return <li className={`settlement-entry${player.own ? ' is-self' : ''}${cityWinner ? ' is-city-winner' : ''}`}>
     <div className="settlement-entry-summary">
+    <ReactionField participantId={player.participantId} />
     <div className="settlement-entry-heading">
       {!pendingReview && !result.excludedFromRanking && <span className="settlement-position" aria-label={cityWinner ? '城邦第1名' : `本局第${rank}名`}>{cityWinner ? <Crown aria-hidden="true" /> : `#${rank}`}</span>}
       {renderIcon(player)}
       <div className="settlement-person">
-        <strong>{result.nickname}{player.own && <span className="match-self-tag">我</span>}</strong>
+        <strong>{result.nickname}{player.own && <span className="match-self-tag">我</span>}<ReactionMarks participantId={result.participantId} /></strong>
         {cityApplied && cityComparison ? <div className="hex-city-pair">
           {cardBadge}
           <span className="hex-city-role" data-solo={isSolo}>{cityRole}{isSolo && ` +${cityComparison.soloBonusPercent}%`}</span>
@@ -122,6 +124,7 @@ export default function SettlementBoard({ game, players, renderIcon, onReview, p
   return <ol className="settlement-ranking" aria-label={pendingReview ? '房间成员暂算伤害' : '房间成员结算伤害'}>
     {sealed.length > 0 && <li className="settlement-seal-group" role="presentation">
       <LowestDamageSeal count={sealed.length} effect={lowestDamageEffect} />
+      <ReactionMarks participantId={0} />
       <ol className="settlement-seal-members" aria-label={sealed.length > 1 ? '并列伤害最低的玩家' : '伤害最低的玩家'}>
         {sealed.map(renderRow)}
       </ol>

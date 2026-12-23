@@ -1,5 +1,4 @@
 import Select from './Select.jsx'
-import matchCatalog from './match-art/catalog.json'
 import { AdventurePanel } from './Adventure.jsx'
 import { useState } from 'react'
 import useSecondsRemaining from './useSecondsRemaining.js'
@@ -29,20 +28,19 @@ function CardFace({ card, previousHalfDamage, outgoing = false }) {
   </div>
 }
 
-function DraftCard({ option, slot, refreshing, picking, disabled, teammates, targetLocked, bindingPending, rebel, rebelIssuerUserId, userId, onPick, onRefresh }) {
+function DraftCard({ option, slot, refreshing, picking, disabled, teammates, targetLocked, bindingPending, rebel, userId, onPick, onRefresh }) {
   const { card, refreshed, refreshable = true } = option
   const hunt = isRebelHunt(card)
-  const cannotHunt = hunt && (!rebel || rebel.id === userId || rebelIssuerUserId === userId)
+  const cannotHunt = hunt && (!rebel || rebel.id === userId)
   const [reveal, setReveal] = useState({ current: card, previous: null })
   const [target, setTarget] = useState('')
   const [forecast, setForecast] = useState('')
   const [choice, setChoice] = useState('')
   const consorts = card.rule?.variant === 'consorts'
-  const softTarget = card.rule?.variant === 'softTarget'
   const needsPrediction = requiresDamagePrediction(card)
   const predictedDamage = /^[0-9]+$/.test(forecast) ? Number(forecast) : undefined
   const validPrediction = Number.isSafeInteger(predictedDamage) && Number.isSafeInteger(predictedDamage + 5000)
-  const pregameOnly = needsPrediction || requiresTarget(card) || softTarget
+  const pregameOnly = needsPrediction || requiresTarget(card)
   const strictTarget = requiresTarget(card)
   const consent = requiresConsent(card)
   const needsTarget = strictTarget || ['fun_002', 'fun_003'].includes(card.id)
@@ -73,11 +71,6 @@ function DraftCard({ option, slot, refreshing, picking, disabled, teammates, tar
         <option value="">选择第二位妃子</option>
         {teammates.filter(member => member.id !== targetUserId).map(member => <option value={member.id} key={member.id}>{member.nickname}</option>)}
       </Select>}
-      {softTarget && <Select className="hex-target" aria-label="预判伤害最低的敌方英雄" value={choice}
-        disabled={disabled || targetLocked} onChange={event => setChoice(event.target.value)}>
-        <option value="">选择你预判的敌方英雄</option>
-        {Object.entries(matchCatalog.champion).sort((a,b) => a[1].name.localeCompare(b[1].name, 'zh-CN')).map(([id, champion]) => <option key={id} value={id}>{champion.name}</option>)}
-      </Select>}
       {strictTarget && <p className="hex-target-note">{targetLocked ? '对局已开始，请选择其他牌。'
         : !teammates.length ? '本轮没有可选的队友。'
         : consent ? '队友同意后才会锁定这张牌。' : '锁定后无法更换指定的人。'}</p>}
@@ -91,7 +84,7 @@ function DraftCard({ option, slot, refreshing, picking, disabled, teammates, tar
           : '误差不超过 5,000，锁定后不可修改。'}</span>
       </label>}
       {hunt && <p className="hex-target-note">{!rebel ? '反贼已离开房间。'
-        : rebel.id === userId || rebelIssuerUserId === userId ? '你本局不能发起讨伐。' : `讨伐目标 · ${rebel.nickname}`}</p>}
+        : rebel.id === userId ? '你本局不能发起讨伐。' : `讨伐目标 · ${rebel.nickname}`}</p>}
       <div className="hex-actions">
         {refreshable ? <button type="button" className="button quiet hex-refresh" onClick={onRefresh} disabled={disabled || refreshed}
           aria-label={`${refreshed ? '已刷新' : '刷新'} ${card.name}`}>
@@ -100,7 +93,7 @@ function DraftCard({ option, slot, refreshing, picking, disabled, teammates, tar
         </button> : <span className="hex-fixed">不可刷新</span>}
         <button type="button" className="button secondary hex-pick"
           onClick={() => onPick(needsTarget ? targetUserId : undefined, needsPrediction ? predictedDamage : undefined, choice ? Number(choice) : undefined)}
-          disabled={disabled || (consorts || softTarget) && (!choice || consorts && Number(choice) === targetUserId) || cannotHunt || pregameOnly && targetLocked || needsPrediction && !validPrediction || consent && bindingPending || ((strictTarget || needsTarget && teammates.length > 0) && !targetUserId)}
+          disabled={disabled || consorts && (!choice || Number(choice) === targetUserId) || cannotHunt || pregameOnly && targetLocked || needsPrediction && !validPrediction || consent && bindingPending || ((strictTarget || needsTarget && teammates.length > 0) && !targetUserId)}
           aria-label={consent ? '发送绑定邀请' : `选择 ${card.name}`}>
           {picking ? '确认中…' : pregameOnly && targetLocked ? '已截止' : consent ? bindingPending ? '等待回应' : '发送邀请' : '选择'}
         </button>
@@ -156,7 +149,7 @@ export default function HexDraft({ room, userId, isOwner, pending, error, act, v
         </span>}
         <button type="button" className="button quiet icon-button" onClick={onClose} aria-label="暂时收起选牌" title="暂时收起选牌"><X aria-hidden="true" /></button>
       </header>
-      {city && !['onePiece', 'deathBook', 'shuffle'].includes(draft.city) && (solo ? <aside className="hex-city-versus-banner" aria-label={`${cityLabel}：${city.name}`}>
+      {city && !['onePiece', 'deathBook', 'shuffle', 'treasury'].includes(draft.city) && (solo ? <aside className="hex-city-versus-banner" aria-label={`${cityLabel}：${city.name}`}>
         <h2>{city.name}</h2>
         <div className="hex-city-teams">
           <section className="hex-city-faction hex-city-faction-team" aria-label="团队阵营">
@@ -210,7 +203,7 @@ export default function HexDraft({ room, userId, isOwner, pending, error, act, v
         <ul className="hex-options" data-four={draft.options.length === 4 || undefined} key={draft.id} aria-label="当前海克斯">
           {draft.options.map((option, slot) => (
             <DraftCard key={slot} option={option} slot={slot} teammates={teammates} userId={userId}
-              rebel={room.members.find(member => member.id === draft.rebelUserId)} rebelIssuerUserId={draft.rebelIssuerUserId} targetLocked={targetLocked} bindingPending={bindingPending}
+              rebel={room.members.find(member => member.id === draft.rebelUserId)} targetLocked={targetLocked} bindingPending={bindingPending}
               refreshing={pending === `draft-refresh-${slot}`} picking={pending === `draft-pick-${slot}`}
               disabled={!!pending || !!locked}
               onPick={(target, prediction, choice) => update('pick', slot, option.card.id, target, prediction, choice)}

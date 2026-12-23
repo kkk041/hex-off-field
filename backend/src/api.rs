@@ -170,6 +170,8 @@ impl From<StoreError> for ApiError {
             StoreError::ReviewClosed => Self::new(StatusCode::CONFLICT, "这张牌已经确认，或无需确认。"),
             StoreError::ClaimForbidden => Self::new(StatusCode::FORBIDDEN, "只有本局同队参赛的房间队友可以投票。"),
             StoreError::ClaimClosed => Self::new(StatusCode::CONFLICT, "你已经投票，或本局投票已经结束。"),
+            StoreError::ReactionClosed => Self::new(StatusCode::CONFLICT, "只能与仍在房间且参加了最近一局的队友互动。"),
+            StoreError::ReactionCooldown => Self::new(StatusCode::TOO_MANY_REQUESTS, "互动太快了，稍等两秒。"),
             StoreError::Draft(error) => {
                 let code = match &error {
                     DraftError::GameStarted | DraftError::TargetPickRetry => Some("targetSelectionClosed"),
@@ -326,6 +328,7 @@ pub(crate) fn router_with_release(
         .route("/rooms/matches/page", get(room_games_page))
         .route("/rooms/matches/{platform}/{game_id}", get(room_game).post(review_room_game))
         .route("/rooms/matches/{platform}/{game_id}/claim-vote", post(claim_vote))
+        .route("/rooms/matches/{platform}/{game_id}/reactions", post(send_reaction))
         .route("/rooms/draft/start", post(start_draft))
         .route("/rooms/cities/perfect-farewell", post(enable_farewell))
         .route("/rooms/draft/refresh", post(refresh_card))
@@ -1697,6 +1700,24 @@ async fn room_game(
         .await?
         .map(Json)
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "这个房间里没有这局战绩。"))
+}
+
+async fn send_reaction(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path((platform, game_id)): Path<(String, String)>,
+    body: Result<Json<crate::matches::ReactionRequest>, JsonRejection>,
+) -> ApiResult<Json<Snapshot>> {
+    let user = require_user(&app, &headers).await?;
+    let request = json_body(body)?;
+    if !valid_key(&platform, &game_id) {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "战绩编号格式不正确。"));
+    }
+    if !request.valid_amount() {
+        return Err(ApiError::new(StatusCode::BAD_REQUEST, "每次可以送 1、10 或 20 个道具。"));
+    }
+    app.store.send_reaction(user.id, &platform, &game_id, request).await?;
+    snapshot(&app, Some(user)).await
 }
 
 #[derive(Deserialize)]

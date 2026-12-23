@@ -3,7 +3,7 @@ import { ChevronDown, UserMinus } from 'lucide-react'
 import Avatar from './Avatar.jsx'
 import './friends.css'
 
-export default function MemberActions({ teammates, capacity, pending, onRemove }) {
+export function useMemberPopover() {
   const id = useId()
   const trigger = useRef(null)
   const popover = useRef(null)
@@ -14,11 +14,12 @@ export default function MemberActions({ teammates, capacity, pending, onRemove }
     const panel = popover.current
     function position() {
       const box = trigger.current.getBoundingClientRect()
-      const left = Math.min(box.left, innerWidth - panel.offsetWidth - 8)
+      const right = Math.min(innerWidth, document.body.getBoundingClientRect().right)
+      const left = Math.min(box.left, right - panel.offsetWidth - 8)
       const top = box.bottom + panel.offsetHeight + 16 <= innerHeight
         ? box.bottom + 8 : box.top - panel.offsetHeight - 8
       panel.style.left = `${Math.max(8, left)}px`
-      panel.style.top = `${Math.max(8, top)}px`
+      panel.style.top = `${Math.max(8, Math.min(top, innerHeight - panel.offsetHeight - 8))}px`
       panel.style.visibility = 'visible'
     }
     function close(event) {
@@ -38,6 +39,11 @@ export default function MemberActions({ teammates, capacity, pending, onRemove }
     }
   }, [open])
 
+  return { id, trigger, popover, open, setOpen }
+}
+
+export default function MemberActions({ teammates, capacity, pending, onRemove }) {
+  const { id, trigger, popover, open, setOpen } = useMemberPopover()
   return <>
     <button ref={trigger} type="button" className="room-member-manager" popoverTarget={id}
       title="队员管理 · 移出队友" aria-haspopup="dialog" aria-expanded={open}>

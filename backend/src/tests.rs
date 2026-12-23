@@ -1763,6 +1763,11 @@ async fn room_draft_refreshes_each_slot_once_and_locks_current_cards() {
 
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("draft.sqlite")).await.unwrap();
+    // This test needs the original slot to remain selectable throughout the round.
+    sqlx::query("UPDATE city_settings SET enabled=0 WHERE id IN ('shuffle', 'onePiece')")
+        .execute(&store.0)
+        .await
+        .unwrap();
     let mut users = Vec::new();
     for index in 1..=3 {
         let user = store
@@ -2155,6 +2160,25 @@ async fn audience_can_watch_but_only_one_can_take_the_open_seat() {
     let detail: Value = api.call(&endpoint, None, spectator_a, "").await.error_for_status().unwrap().json().await.unwrap();
     assert_eq!(detail["roomMembers"].as_array().unwrap().len(), 1);
     assert_eq!(detail["canReview"], false);
+    let reactions = format!("{endpoint}/reactions");
+    let rose = json!({"roomCode":code, "targetUserId":owner_id, "kind":"rose", "amount":20});
+    assert_eq!(api.post(&reactions, rose.clone(), owner).await.status(), 409);
+    let mut invalid = rose.clone();
+    invalid["amount"] = json!(21);
+    assert_eq!(api.post(&reactions, invalid, spectator_a).await.status(), 400);
+    let absent = json!({"roomCode":code, "targetUserId":accounts[1].0, "kind":"egg", "amount":1});
+    assert_eq!(api.post(&reactions, absent, spectator_a).await.status(), 409);
+    let egg = json!({"roomCode":code, "targetUserId":owner_id, "kind":"egg", "amount":20});
+    let (left, right) = tokio::join!(api.post(&reactions, rose.clone(), spectator_a), api.post(&reactions, egg, spectator_a));
+    let mut statuses = [left.status().as_u16(), right.status().as_u16()];
+    statuses.sort();
+    assert_eq!(statuses, [200, 429]);
+    let shared = api.state(owner).await;
+    let received = shared["room"]["latestGame"]["reactions"].as_array().unwrap();
+    assert_eq!(received.len(), 1);
+    assert_eq!(received[0]["participantId"], 1);
+    assert_eq!(received[0]["count"], 20);
+    assert_eq!(received[0]["sender"], "队员6");
     assert_eq!(api.post("/rooms/leave", json!({}), &accounts[4].1).await.status(), 200);
     let (a, b) = tokio::join!(api.post("/rooms/seat", join.clone(), spectator_a), api.post("/rooms/seat", join, spectator_b));
     let mut statuses = [a.status().as_u16(), b.status().as_u16()];
@@ -2171,6 +2195,10 @@ async fn audience_can_watch_but_only_one_can_take_the_open_seat() {
     next_match["startedAt"] = json!(now());
     next_match["gameDuration"] = json!(180);
     assert_eq!(api.bearer("/match/report", Some(next_match), &token).await.status(), 200);
+    assert_eq!(api.post(&reactions, rose, spectator_b).await.status(), 409);
+    assert_eq!(api.state(owner).await["room"]["latestGame"]["reactions"], json!([]));
+    let saved: Value = api.call(&endpoint, None, owner, "").await.json().await.unwrap();
+    assert_eq!(saved["reactions"], json!(received));
     for (id, number) in [("301056769723",1),("301056769724",2)] {
         let detail: Value = api.call(&format!("/rooms/matches/HN1/{id}"), None, owner, "")
             .await.error_for_status().unwrap().json().await.unwrap();

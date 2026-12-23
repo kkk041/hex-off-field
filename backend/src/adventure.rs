@@ -30,8 +30,8 @@ pub(crate) fn description(rule: &Rule) -> Option<(&'static str, &'static str)> {
         _ => return None,
     };
     Some(match variant {
-        "consorts" => ("指定两名妃子比原始伤害。胜者获得你12%的原伤，败者扣12%原伤，贬入冷宫。", "两人必须不同且同队参赛。并列不赏不罚。冷宫妃子在本房间下一场获得「因爱生恨」的选取机会。"),
-        "loveHate" => ("窃取上一轮皇帝15%的原始伤害。", "仅上局被贬入冷宫的人可选，且皇帝须继续同队参赛。按皇帝本局原始伤害计算，实际转移不超过其可扣伤害。"),
+        "consorts" => ("指定两名妃子比原始伤害。胜者获得你12%的原伤，败者扣12%原伤，贬入冷宫。", "两人必须不同且同队参赛。并列不赏不罚。冷宫妃子在本房间下一局必定获得「因爱生恨」备选牌，可自行决定是否选择。"),
+        "loveHate" => ("窃取上局皇帝本局原始伤害的15%。", "仅上局被贬入冷宫的人必得此备选牌。皇帝本局未同队参赛时不生效，实际转移不超过其可扣伤害。"),
         "prophecy" => ("指定一名队友，预言他本局原伤第一。猜中加20%，猜错扣5%。", "全房公开预言。只比较同队参赛的房间成员，并列第一也算成功。队友未参赛则不加不扣。"),
         "redPacket" => ("发出10000伤害的拼手气红包。每有一位队友领取，你增加4000伤害。", "参赛队友点击「开」立即看到随机分到的伤害，每人可领一次。最少有20秒可领，未领取的份额过期，已领伤害在赛后结算。"),
         "undercover" => ("秘密指定一名接头人。你们的助攻相差不超过3次，双方伤害加15%。", "结算时才公开接头人。只比较同队参赛者，按各自原始伤害增加。"),
@@ -41,7 +41,7 @@ pub(crate) fn description(rule: &Rule) -> Option<(&'static str, &'static str)> {
         "extermination" => ("每亲手击杀敌方五人各一次，伤害加8%，无上限。", "按击杀次数最少的敌人计算完整轮数。需完整击杀记录，记录缺失时不猜测次数。"),
         "oldEnemies" => ("每击杀一次与上局敌方阵容重复的英雄，伤害加3%，无上限。", "按本房间上一场有效对局的敌方英雄计算。相同英雄重复击杀可以累加，需完整击杀记录。"),
         "revenge" => ("复仇达到5次后，每次复仇加3%伤害，无上限。", "敌人击杀你后，你再亲手击杀他算一次复仇。每次死亡只产生一次待复仇机会，第5次复仇开始加伤。需完整时间线。"),
-        "softTarget" => ("预判敌方原伤最低的英雄。猜中后，每亲手击杀他一次加3%，无上限。", "选牌时锁定英雄，比赛开始后不能更改。并列最低也算猜中，需完整击杀记录。"),
+        "softTarget" => ("每亲手击杀一次敌方最终原伤最低的英雄，增加3%伤害，无上限。", "心里预判即可，无需指定。赛后自动核对敌方五人的原始伤害，并列最低者的击杀次数合计。缺少完整伤害或击杀记录时不加成。"),
         "usurp" => ("若原伤超过上一轮给你烙印的皇帝，你增加20%伤害。", "仅上局完成臣子任务的人可选，皇帝须仍在同队。上局判定未完成时不会提前发放。"),
         "eradicate" => ("上局每有一人讨伐你失败，你增加5%伤害，最多20%。", "只向上局成功抵御讨伐的反贼发放，人数按上局最终结算确定。"),
         "amnesty" => ("赦免反贼，取消本轮讨伐。你与反贼各增加8%伤害。", "仅原皇帝可选，必须在其他人锁牌前完成。赦免后全房的讨伐牌会被替换，不能再讨伐。"),
@@ -123,7 +123,7 @@ impl State {
             .story
             .get("coldPalace")
             .and_then(Value::as_i64)
-            .is_some_and(|id| self.members.contains(&id))
+            .is_some()
         {
             return Some("loveHate");
         }
@@ -583,15 +583,10 @@ pub(crate) async fn validate_pick(
     let Some(kind) = variant(card) else {
         return Ok(());
     };
-    if matches!(kind, "consorts" | "softTarget") {
+    if kind == "consorts" {
         let state = load(connection, round).await?;
         let value = choice.ok_or(DraftError::InvalidTarget)?;
-        if kind == "consorts"
-            && (Some(value) == first || value == user || !state.members.contains(&value))
-        {
-            return Err(DraftError::InvalidTarget.into());
-        }
-        if kind == "softTarget" && !crate::adventure::champion_exists(value) {
+        if Some(value) == first || value == user || !state.members.contains(&value) {
             return Err(DraftError::InvalidTarget.into());
         }
         sqlx::query("INSERT INTO adventure_choices(round_id,user_id,action,choice) VALUES (?,?,?,?) ON CONFLICT(round_id,user_id,action) DO UPDATE SET choice=excluded.choice")
@@ -638,13 +633,6 @@ pub(crate) async fn validate_pick(
     Ok(())
 }
 
-fn champion_exists(id: i64) -> bool {
-    static TAGS: std::sync::LazyLock<BTreeMap<i64, Vec<String>>> = std::sync::LazyLock::new(|| {
-        serde_json::from_str(include_str!("champion_tags.json")).expect("champion tags")
-    });
-    TAGS.contains_key(&id)
-}
-
 pub(crate) fn assign_tasks(champions: &BTreeMap<i64, i64>, seed: u32) -> BTreeMap<i64, String> {
     let tags: BTreeMap<i64, Vec<String>> =
         serde_json::from_str(include_str!("champion_tags.json")).expect("champion tags");
@@ -655,20 +643,20 @@ pub(crate) fn assign_tasks(champions: &BTreeMap<i64, i64>, seed: u32) -> BTreeMa
     for (&user, &champion) in members {
         let roles = tags.get(&champion).cloned().unwrap_or_default();
         let preferred = if roles.is_empty() {
-            vec!["assists", "spree", "triple"]
+            vec!["participation", "assists", "triple"]
         } else if roles.iter().any(|r| r == "Support") {
             vec!["assists", "firsts"]
         } else if roles.iter().any(|r| r == "Tank") {
-            vec!["firsts", "assists", "spree"]
+            vec!["firsts", "assists", "participation"]
         } else if roles.iter().any(|r| r == "Marksman" || r == "Mage") {
             vec!["triple", "allOnce", "allTwice"]
         } else {
-            vec!["spree", "allOnce", "allTwice"]
+            vec!["allOnce", "triple", "participation"]
         };
         let selected = preferred
             .into_iter()
             .chain([
-                "assists", "allOnce", "triple", "spree", "firsts", "allTwice",
+                "participation", "assists", "allOnce", "triple", "firsts", "allTwice",
             ])
             .find(|task| !used.contains(task))
             .unwrap_or("assists");
@@ -1037,6 +1025,17 @@ pub(crate) fn settle(
                 };
                 if !verified || kind == "revenge" && stats.get("hexRevengeCount").is_none() {
                     Some((0, "这局缺少完整击杀记录，无法计算加成。".into()))
+                } else if kind == "softTarget" {
+                    if enemies.iter().any(|p| p.stats.get(DAMAGE).is_none_or(|&d| d < 0)) {
+                        Some((0, "敌方原始伤害记录不全，无法确认最低者。".into()))
+                    } else {
+                        let minimum = enemies.iter().map(|p| p.stats[DAMAGE]).min().unwrap();
+                        let targets: Vec<_> = enemies.iter().filter(|p| p.stats[DAMAGE] == minimum).collect();
+                        let kills = targets.iter().map(|p| count(p)).fold(0_i64, i64::saturating_add);
+                        let rate = kills.saturating_mul(3);
+                        let names = targets.iter().map(|p| p.game_name.as_str()).collect::<Vec<_>>().join("、");
+                        Some((pct(raw[i], rate), format!("敌方原伤最低为{names}（{minimum}），亲手击杀{kills}次，增伤{rate}%。")))
+                    }
                 } else {
                     let rate = match kind {
                         "extermination" => enemies
@@ -1060,18 +1059,7 @@ pub(crate) fn settle(
                             .saturating_sub(4)
                             .max(0)
                             .saturating_mul(3),
-                        _ => {
-                            let minimum = enemies.iter().filter_map(|p| p.stats.get(DAMAGE)).min();
-                            enemies
-                                .iter()
-                                .filter(|p| {
-                                    Some(p.champion_id) == state.choice(user, "softTarget")
-                                        && p.stats.get(DAMAGE) == minimum
-                                })
-                                .map(|p| count(p))
-                                .fold(0_i64, i64::saturating_add)
-                                .saturating_mul(3)
-                        }
+                        _ => unreachable!(),
                     };
                     Some((pct(raw[i], rate), format!("{name}达成增幅 {rate}%。")))
                 }
@@ -1250,21 +1238,25 @@ fn settle_city(
             }
         }
         Event::Treasury => {
-            let gold: Option<Vec<i64>>=entrants.iter().map(|e|e.player.stats.get("goldEarned").copied()).collect();
-            if let Some(gold)=gold {
-                let average=gold.iter().map(|&v|i128::from(v)).sum::<i128>()/gold.len() as i128;
-                let rate=if average>=18000 {15}else if average>=15000 {10}else if average>=12000 {5}else{0};
-                let max=gold.iter().max();
-                let richest:Vec<_>=(0..gold.len()).filter(|&i|gold.get(i)==max).collect();
-                let names:Vec<_>=richest.iter().map(|&i|rows[i].nickname.clone()).collect();
-                for i in 0..rows.len() {
-                    let prize=if richest.contains(&i){6000/richest.len() as i64}else{0};
-                    changes[i]=pct(before[i],rate).saturating_add(prize);
-                    messages[i]=format!("人均{average}金币，全员+{rate}%；{}。本次{:+}伤害。",if prize>0 {format!("首富赏赐+{prize}")}else{"本次没有首富赏赐".to_owned()},changes[i]);
-                    details[i]=json!({"kind":"treasury","complete":true,"averageGold":average as i64,"gold":gold[i],"percent":rate,"richest":names,"prize":prize});
+            const PRIZES: [i64; 5] = [6000, 4800, 3600, 2400, 1200];
+            let gold: Option<Vec<i64>> = entrants.iter().map(|e| {
+                e.player.stats.get("goldEarned").copied().filter(|&v| v >= 0)
+            }).collect();
+            if let Some(gold) = gold.filter(|g| g.len() <= PRIZES.len()) {
+                for (i, amount) in gold.iter().enumerate() {
+                    let higher = gold.iter().filter(|&g| g > amount).count();
+                    let tied = gold.iter().filter(|&g| g == amount).count();
+                    let pool = PRIZES[higher..higher + tied].iter().sum::<i64>();
+                    let prize = pool / tied as i64;
+                    let rank = higher + 1;
+                    changes[i] = prize;
+                    let label = if tied > 1 { "并列第" } else { "第" };
+                    messages[i] = format!("获得{amount}金币，{label}{rank}名，国库赏赐 +{prize} 伤害。");
+                    details[i] = json!({"kind":"treasury", "complete":true, "gold":amount,
+                        "rank":rank, "tied":tied, "pool":pool, "prize":prize});
                 }
             } else {
-                messages.fill("金币数据不全，本局国库增伤与首富赏赐均未结算。".into());
+                messages.fill("金币数据不全，本局不发放国库赏赐。".into());
                 details.fill(json!({"kind":"treasury","complete":false}));
             }
         }
@@ -1379,31 +1371,30 @@ fn settle_city(
                     .filter(|p| p.team_id != e.player.team_id)
                     .map(|p| stat(&format!("hexKillsAgainst{}", p.participant_id)))
                     .collect();
-                let complete = stat("hexKillBreakdownVerified") == 1 && counts.len() == 5;
                 let Some((name, rate)) = task_details(task) else { continue };
-                let success = match task {
-                    "allOnce" => complete && counts.iter().all(|&c| c >= 1),
-                    "triple" => ["tripleKills", "quadraKills", "pentaKills"].iter().any(|key| stat(key) > 0),
-                    "spree" => stat("largestKillingSpree") >= 5,
-                    "firsts" => (stat("firstBloodKill") > 0 || stat("firstBloodAssist") > 0)
-                        && (stat("firstTowerKill") > 0 || stat("firstTowerAssist") > 0),
-                    "allTwice" => complete && counts.iter().all(|&c| c >= 2),
-                    "assists" => stat("assists") >= 30,
-                    _ => false,
+                let (progress, goal, complete) = match task {
+                    "allOnce" | "allTwice" => {
+                        let minimum = if task == "allOnce" { 1 } else { 2 };
+                        (counts.iter().filter(|&&n| n >= minimum).count() as i64, 5,
+                            stat("hexKillBreakdownVerified") == 1 && counts.len() == 5)
+                    }
+                    "triple" => (["tripleKills", "quadraKills", "pentaKills"].iter().map(|key| stat(key)).max().unwrap_or(0), 1, true),
+                    "spree" => (stat("largestKillingSpree"), 5, true), // 已发出的旧任务
+                    "participation" => (stat("kills").saturating_add(stat("assists")), 15, true),
+                    "firsts" => (i64::from(stat("firstBloodKill") > 0 || stat("firstBloodAssist") > 0)
+                        + i64::from(stat("firstTowerKill") > 0 || stat("firstTowerAssist") > 0), 2, true),
+                    "assists" => (stat("assists"), 30, true),
+                    _ => continue,
                 };
+                let success = complete && progress >= goal;
                 if success {
                     changes[i] = pct(before[i], rate);
                 }
-                messages[i] = format!(
-                    "任务「{}」{}，加{}%。",
-                    name,
-                    if success {
-                        "完成"
-                    } else {
-                        "未完成或记录不足"
-                    },
-                    if success { rate } else { 0 }
-                );
+                let status = if !complete { "缺少完整击杀记录" } else if success { "已完成" } else { "未完成" };
+                let awarded = if success { rate } else { 0 };
+                messages[i] = format!("{name} · {status}，增伤{awarded}%。");
+                details[i] = json!({"kind":"deathBook", "task":name, "complete":complete,
+                    "progress":progress, "goal":goal, "success":success, "bonus":rate, "percent":awarded});
             }
         }
         Event::Shuffle => {
@@ -1450,12 +1441,13 @@ fn metric(key: &str) -> &str {
 }
 fn task_details(key: &str) -> Option<(&'static str, i64)> {
     Some(match key {
-        "allOnce" => ("亲手击杀敌方每人一次", 10),
-        "triple" => ("完成一次三杀", 15),
+        "participation" => ("击杀与助攻合计15次", 6),
+        "allOnce" => ("亲手击杀敌方每人一次", 12),
+        "triple" => ("完成一次三杀", 16),
         "spree" => ("连续击杀五人", 12),
-        "firsts" => ("参与一血和一塔", 15),
-        "allTwice" => ("亲手击杀敌方每人两次", 18),
-        "assists" => ("达到30次助攻", 12),
+        "firsts" => ("参与一血和一塔", 18),
+        "allTwice" => ("亲手击杀敌方每人两次", 22),
+        "assists" => ("达到30次助攻", 10),
         _ => return None,
     })
 }
@@ -1695,21 +1687,42 @@ mod tests {
                 10000
             );
         }
-        let state = State {
-            choices: BTreeMap::from([(1, BTreeMap::from([("softTarget".into(), 6)]))]),
-            ..Default::default()
-        };
-        assert_eq!(
-            score(&report(), 3, None, state, &[(1, "softTarget", None)])["players"][0]
-                ["adjustedDamage"],
-            10600
-        );
+        let soft_score = |game: &MatchReport| score(game, 3, None, State::default(), &[(1, "softTarget", None)])["players"][0]["adjustedDamage"].clone();
+        let mut game = report();
+        assert_eq!(soft_score(&game), 10600);
+        game.players[6].stats.insert(DAMAGE.into(), 60000);
+        assert_eq!(soft_score(&game), 11200);
+        game.players[0].stats.remove("hexKillBreakdownVerified");
+        assert_eq!(soft_score(&game), 10000);
+        let mut incomplete = report();
+        assert!(incomplete.valid());
+        incomplete.players[9].stats.remove(DAMAGE);
+        assert!(!incomplete.valid());
+    }
+
+    #[test]
+    fn death_book_awards_by_difficulty_and_checks_the_kill_log() {
+        let mut game = report();
+        let mut state = State::default();
+        state.tasks.insert(1, "participation".into());
+        state.tasks.insert(2, "allTwice".into());
+        state.tasks.insert(3, "triple".into());
+        game.players[2].stats.insert("quadraKills".into(), 1);
+        let result = score(&game, 3, Some(Event::DeathBook), state.clone(), &[]);
+        for (index, expected) in [10600, 24400, 34800].into_iter().enumerate() {
+            assert_eq!(result["players"][index]["adjustedDamage"], expected);
+        }
+        game.players[1].stats.remove("hexKillBreakdownVerified");
+        let result = score(&game, 3, Some(Event::DeathBook), state, &[]);
+        assert_eq!(result["players"][1]["adjustedDamage"], 20000);
+        assert_eq!(result["players"][1]["postGame"]["story"]["cityResult"]["complete"], false);
     }
 
     #[test]
     fn tasks_are_distinct_and_deterministic() {
         let champions = BTreeMap::from([(1, 16), (2, 22), (3, 54), (4, 0), (5, 103)]);
         let tasks = assign_tasks(&champions, 21);
+        assert!(tasks.values().all(|key| !matches!(key.as_str(), "spree" | "quadra" | "penta")));
         assert_eq!(tasks, assign_tasks(&champions, 21));
         assert_eq!(
             tasks
@@ -2180,18 +2193,20 @@ mod tests {
         assert_eq!(remaining, 0);
     }
     #[test]
-    fn treasury_thresholds_ties_and_missing_gold_are_explicit() {
-        for count in 2..=5 {
-            for (gold, rate) in [(11999,0),(12000,5),(14999,5),(15000,10),(17999,10),(18000,15)] {
-                let mut game=report();
-                for p in &mut game.players {p.stats.insert("goldEarned".into(),gold);p.stats.insert(DAMAGE.into(),10000);}
-                let result=score(&game,count,Some(Event::Treasury),State::default(),&[]);
-                let total:i64=result["players"].as_array().unwrap().iter().map(|r|r["adjustedDamage"].as_i64().unwrap()-10000).sum();
-                assert_eq!(total,count as i64*rate*100+6000);
-                game.players[0].stats.remove("goldEarned");
-                let missing=score(&game,count,Some(Event::Treasury),State::default(),&[]);
-                for row in missing["players"].as_array().unwrap(){assert_eq!(row["adjustedDamage"],10000);assert!(row["cityAdjustment"]["text"].as_str().unwrap().contains("数据不全"));}
-            }
+    fn treasury_shares_only_tied_places_and_requires_full_data() {
+        let mut game = report();
+        for (player, gold) in game.players.iter_mut().zip([18000, 20000, 18000, 15000, 12000]) {
+            player.stats.insert("goldEarned".into(), gold);
+        }
+        let result = score(&game, 5, Some(Event::Treasury), State::default(), &[]);
+        for (i, prize) in [4200, 6000, 4200, 2400, 1200].into_iter().enumerate() {
+            assert_eq!(result["players"][i]["adjustedDamage"], (i as i64 + 1) * 10000 + prize);
+        }
+        game.players[0].stats.remove("goldEarned");
+        let missing = score(&game, 5, Some(Event::Treasury), State::default(), &[]);
+        for row in missing["players"].as_array().unwrap() {
+            assert_eq!(row["adjustedDamage"], row["originalDamage"]);
+            assert!(row["cityAdjustment"]["text"].as_str().unwrap().contains("数据不全"));
         }
     }
 
@@ -2294,7 +2309,7 @@ mod tests {
         game.players[0].stats.insert("goldEarned".into(),12000);game.players[1].stats.insert("goldEarned".into(),12000);
         let entrants:Vec<_>=game.players.iter().take(2).map(|p|Entrant{user_id:p.participant_id,player:p,nickname:p.game_name.clone(),hand:(p.participant_id==2).then_some(&hand),previous_damage:None}).collect();
         let result=serde_json::to_value(settle_with_extras(&game,&entrants,&Default::default(),Some(City::Adventure(Event::Treasury)),&Default::default()).unwrap()).unwrap();
-        assert_eq!(result["players"][1]["adjustedDamage"],17175);
+        assert_eq!(result["players"][1]["adjustedDamage"],18900);
     }
 
     #[tokio::test]

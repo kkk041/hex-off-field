@@ -3,6 +3,7 @@ import { Crown, Maximize2, RotateCcw, X } from 'lucide-react'
 import { adjustedGroup, chartAxis, chartPlayers, metricGroups, metricValue } from './chart-metrics.js'
 import './client-chart.css'
 import HexCardBadge from './HexCardBadge.jsx'
+import { ReactionField, ReactionMarks } from './MatchReactions.jsx'
 
 const numbers = new Intl.NumberFormat('zh-CN', { maximumFractionDigits: 2 })
 
@@ -101,6 +102,8 @@ export default function ClientMatchChart({ players, renderIcon, assets, ourTeam,
                       </div>
                       {adjusted && player.result?.card && <div className="client-chart-hex"><HexCardBadge card={player.result.card} iconOnly /></div>}
                       <div className="client-chart-bars">
+                        <ReactionField participantId={player.participantId} />
+                        <ReactionMarks participantId={player.participantId} compact />
                         {chosen.map(([key, label], metricIndex) => {
                           const value = metricValue(player, key)
                           const width = value == null ? 0 : value / axis.maximum * 100

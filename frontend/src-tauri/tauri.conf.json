@@ -6,8 +6,8 @@
   "build": {
     "beforeDevCommand": "npm run dev -- --port 5174",
     "devUrl": "http://127.0.0.1:5174",
-    "beforeBuildCommand": "npm run build",
-    "frontendDist": "../dist"
+    "beforeBuildCommand": "npm run build -- --mode desktop --outDir dist-desktop",
+    "frontendDist": "../dist-desktop"
   },
   "app": {
     "windows": [{

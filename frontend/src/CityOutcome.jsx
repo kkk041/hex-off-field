@@ -19,7 +19,16 @@ export default function CityOutcome({ result }) {
       <p>{result.sweepBonus ? '独占三冠，额外 +4,000 伤害' : '未独占三冠，没有额外奖励'}</p>
       <small>并列时平分该项 4,000；除不尽的余数按对局席位顺序补齐。</small>
     </>}
-    {result.kind === 'treasury' && <>
+    {result.kind === 'deathBook' && <div className="deathbook-progress" data-completed={result.success}>
+      <span>{result.success ? '已完成' : '未完成'} · {result.task}</span><strong>{number(result.progress)} / {result.goal}</strong>
+      <progress value={Math.min(result.progress, result.goal)} max={result.goal} aria-label={result.task} />
+      <small>达成奖励 +{result.bonus}%</small><b>本局 {signedPercent(result.percent)}</b>
+    </div>}
+    {result.kind === 'treasury' && result.rank && <>
+      <div className="city-outcome-facts"><div><span>获得金币</span><strong>{number(result.gold)}</strong></div><div><span>金币排名</span><strong>{result.tied > 1 && '并列'}第{result.rank}名</strong></div><div><span>国库赏赐</span><strong>+{number(result.prize)}</strong></div></div>
+      {result.tied > 1 && <small>第{result.rank}至{result.rank + result.tied - 1}名共 {number(result.pool)} 伤害，{result.tied} 人平分。</small>}
+    </>}
+    {result.kind === 'treasury' && !result.rank && <>
       <div className="city-outcome-facts"><div><span>房间人均金币</span><strong>{number(result.averageGold)}</strong></div><div><span>国库增伤</span><strong>{signedPercent(result.percent)}</strong></div><div><span>你的首富赏赐</span><strong>+{number(result.prize)}</strong></div></div>
       <p>首富：{result.richest.join('、')}{result.richest.length > 1 ? ' · 平分 6,000 伤害' : ' · 获得 6,000 伤害'}</p><small>你的金币 {number(result.gold)}；人均 12,000 / 15,000 / 18,000 对应 +5% / +10% / +15%。</small>
     </>}
@@ -29,6 +38,6 @@ export default function CityOutcome({ result }) {
       <small>{result.role === 'emperor' ? '15% − ' + result.challengers.length + ' × 5% = ' + signedPercent(result.percent) : '原伤必须高于皇帝才加8%，相同不算超过。'}</small>
     </>}
     <div className="city-outcome-total"><span>城邦加减伤</span><ChangeDirection direction={result.change > 0 ? 'up' : result.change < 0 ? 'down' : 'same'} /><span>{result.change > 0 ? '+' : ''}{number(result.change)}</span></div>
-    {result.kind !== 'tournament' && <small>先算海克斯，再以 {number(result.beforeDamage)} 伤害计算城邦增幅。{result.kind === 'treasury' && '首富赏赐最后加上。'}</small>}
+    {result.kind !== 'tournament' && !result.rank && <small>先算海克斯，再以 {number(result.beforeDamage)} 伤害计算城邦增幅。{result.kind === 'treasury' && '首富赏赐最后加上。'}</small>}
   </div>
 }

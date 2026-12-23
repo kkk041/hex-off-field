@@ -30,11 +30,12 @@ function readVolume() {
   return 10
 }
 
-export function RoomMusicProvider({ room, children }) {
+export function RoomMusicProvider({ room, loginScreen, children }) {
   const [enabled, setEnabled] = useState(readPreference)
   const [volume, setVolume] = useState(readVolume)
   const [blocked, setBlocked] = useState(false)
-  const [cuePlaying, setCuePlaying] = useState(false)
+  const [cueVolume, setCueVolume] = useState(null)
+  const cuePlaying = cueVolume != null
   const preferences = useRef({ enabled, volume })
   preferences.current = { enabled, volume }
   const background = useRef(null)
@@ -54,11 +55,10 @@ export function RoomMusicProvider({ room, children }) {
     activeCue.current = null
     clearTimeout(cue.timer)
     clearTimeout(cue.startTimer)
-    clearInterval(cue.fadeTimer)
     arrival.current?.pause()
-    if (background.current) background.current.volume = preferences.current.volume / 100
     cue.controller.abort()
-    setCuePlaying(false)
+    setCueVolume(null)
+    setBlocked(false)
     const media = audio.current
     if (media?.hasAttribute('src')) {
       media.pause()
@@ -69,59 +69,57 @@ export function RoomMusicProvider({ room, children }) {
 
   const playBackground = useCallback(() => {
     const media = background.current
-    if (!media || !media.paused || activeCue.current) return
+    if (!loginScreen || !media || !media.paused || activeCue.current) return
     void media.play().catch(error => {
-      if (error.name !== 'AbortError' && media.paused) setBlocked(true)
+      if (error.name !== 'AbortError' && media.paused && media.hasAttribute('src')) setBlocked(true)
     })
-  }, [])
-
-  const finishCue = useCallback(() => {
-    clearCue()
-    if (preferences.current.enabled) playBackground()
-    else setBlocked(false)
-  }, [clearCue, playBackground])
+  }, [loginScreen])
 
   const failCue = useCallback(() => {
     const cue = activeCue.current
     if (!cue) return
     clearTimeout(cue.startTimer)
     const remaining = cue.introEndsAt - performance.now()
-    if (remaining > 0) cue.startTimer = setTimeout(finishCue, remaining)
-    else finishCue()
-  }, [finishCue])
+    if (remaining > 0) cue.startTimer = setTimeout(clearCue, remaining)
+    else clearCue()
+  }, [clearCue])
 
   const playCue = useCallback(async () => {
     const cue = activeCue.current
     if (!cue) return
     if (performance.now() < cue.introEndsAt) {
-      void arrival.current.play().then(() => setBlocked(false)).catch(() => setBlocked(true))
+      void arrival.current.play().then(() => {
+        if (activeCue.current === cue) setBlocked(false)
+      }).catch(() => {
+        if (activeCue.current === cue) setBlocked(true)
+      })
       clearTimeout(cue.startTimer)
       cue.startTimer = setTimeout(() => void playCue(), Math.ceil(cue.introEndsAt - performance.now()))
       return
     }
-    background.current.pause()
     arrival.current.pause()
-    if (!audio.current.hasAttribute('src')) return finishCue()
+    if (!audio.current.hasAttribute('src')) return clearCue()
     try {
       await audio.current.play()
     } catch (error) {
       if (activeCue.current !== cue) return
       if (error.name === 'NotAllowedError') setBlocked(true)
-      else finishCue()
+      else clearCue()
     }
-  }, [finishCue])
+  }, [clearCue])
 
   useEffect(() => {
-    background.current.volume = audio.current.volume = arrival.current.volume = volume / 100
-  }, [volume])
+    background.current.volume = volume / 100
+    audio.current.volume = arrival.current.volume = (cueVolume ?? volume) / 100
+  }, [volume, cueVolume])
 
   useEffect(() => {
-    if (enabled) playBackground()
+    if (loginScreen && enabled) playBackground()
     else {
       background.current.pause()
       setBlocked(false)
     }
-  }, [code, enabled, playBackground])
+  }, [loginScreen, enabled, playBackground])
 
   useEffect(() => () => clearCue(), [code, clearCue])
 
@@ -159,25 +157,17 @@ export function RoomMusicProvider({ room, children }) {
     if (!fresh.length) return
     clearCue()
     const { provider, id, offset, arrival: hasArrival } = cues[fresh[0].kind]
-    if (hasArrival && !preferences.current.enabled) return
-    // 插播仅临时接管音频，保留主曲的开关和播放位置。
+    // 临时插播不改写用户的登录曲开关和音量。
+    const level = preferences.current.enabled ? preferences.current.volume : 10
+    audio.current.volume = arrival.current.volume = level / 100
     const arrivalRemaining = hasArrival ? Math.max(0, 12_000 - (serverNow - fresh[0].at)) : 0
     const cue = { controller: new AbortController(), offset, started: false, introEndsAt: performance.now() + arrivalRemaining }
     activeCue.current = cue
-    cue.timer = setTimeout(finishCue, Math.max(0, cueDuration - (serverNow - fresh[0].at)))
-    setCuePlaying(true)
+    cue.timer = setTimeout(clearCue, Math.max(0, cueDuration - (serverNow - fresh[0].at)))
+    setCueVolume(level)
     if (arrivalRemaining > 0) {
       arrival.current.currentTime = Math.max(0, (12_000 - arrivalRemaining) / 1000)
-      void arrival.current.play().catch(() => setBlocked(true))
-      const started = performance.now()
-      cue.fadeTimer = setInterval(() => {
-        const progress = Math.min(1, (performance.now() - started) / 2000)
-        background.current.volume = preferences.current.volume / 100 * (1 - progress)
-        if (progress === 1) {
-          background.current.pause()
-          clearInterval(cue.fadeTimer)
-        }
-      }, 50)
+      void arrival.current.play().catch(() => { if (activeCue.current === cue) setBlocked(true) })
     }
     const signal = timeoutSignal(12_000, cue.controller.signal)
     const requestedAt = performance.now()
@@ -192,11 +182,12 @@ export function RoomMusicProvider({ room, children }) {
     }).catch(() => {
       if (activeCue.current === cue) failCue()
     })
-  }, [boundAt, cityAt, city, code, serverNow, clearCue, finishCue, failCue, playCue])
+  }, [boundAt, cityAt, city, code, serverNow, clearCue, failCue, playCue])
 
   function changeEnabled(next) {
-    if (next && activeCue.current) {
-      void playCue()
+    if (activeCue.current) {
+      if (next) void playCue()
+      else clearCue()
       return
     }
     if (!next) {
@@ -211,14 +202,19 @@ export function RoomMusicProvider({ room, children }) {
 
   function changeVolume(value) {
     if (!value) return changeEnabled(false)
+    if (activeCue.current) {
+      setCueVolume(value)
+      if (blocked) void playCue()
+      return
+    }
     setVolume(value)
-    if (!cuePlaying && (!enabled || blocked)) changeEnabled(true)
+    if (!enabled || blocked) changeEnabled(true)
     try { localStorage.setItem(volumeKey, String(value)) } catch { /* Keep the current setting in memory. */ }
   }
 
-  return <RoomMusic.Provider value={{ enabled: enabled || cuePlaying, blocked, changeEnabled, volume, changeVolume }}>
+  return <RoomMusic.Provider value={{ enabled: enabled || cuePlaying, blocked, changeEnabled, volume: cueVolume ?? volume, changeVolume, loginScreen, cuePlaying }}>
     <audio ref={arrival} src={arrivalSound} hidden preload="none" />
-    <audio ref={background} src={backgroundTrack} hidden loop preload="none" onPlaying={() => setBlocked(false)} />
+    <audio ref={background} src={loginScreen ? backgroundTrack : undefined} hidden loop preload="none" onPlaying={() => setBlocked(false)} />
     <audio ref={audio} hidden preload="none" onLoadedMetadata={event => {
       const offset = activeCue.current?.offset
       if (offset > 0 && event.currentTarget.currentTime < offset) {
@@ -228,13 +224,12 @@ export function RoomMusicProvider({ room, children }) {
       const cue = activeCue.current
       if (!cue || cue.started || event.currentTarget.paused) return
       cue.started = true
-      setCuePlaying(true)
       setBlocked(false)
     }} onTimeUpdate={event => {
       const cue = activeCue.current
-      if (cue?.started && event.currentTarget.currentTime - cue.offset >= cueDuration / 1000) finishCue()
+      if (cue?.started && event.currentTarget.currentTime - cue.offset >= cueDuration / 1000) clearCue()
     }} onEnded={event => {
-      if (event.currentTarget.ended) finishCue()
+      if (event.currentTarget.ended) clearCue()
     }} onError={event => {
       if (event.currentTarget.error && event.currentTarget.hasAttribute('src')) failCue()
     }} />
@@ -243,10 +238,11 @@ export function RoomMusicProvider({ room, children }) {
 }
 
 export function MusicControls({ compact = false }) {
-  const { enabled, blocked, changeEnabled, volume, changeVolume } = useContext(RoomMusic)
+  const { enabled, blocked, changeEnabled, volume, changeVolume, loginScreen, cuePlaying } = useContext(RoomMusic)
+  if (!loginScreen && !cuePlaying) return null
   const playing = enabled && !blocked
   const level = enabled ? volume : 0
-  const label = playing ? '关闭背景音乐' : '播放背景音乐'
+  const label = cuePlaying ? playing ? '停止本次插播' : '播放本次插播' : playing ? '关闭背景音乐' : '播放背景音乐'
   const Speaker = level > 50 ? Volume2 : Volume1
   const Icon = playing ? Speaker : blocked && !compact ? Play : VolumeX
   return <div className={`music-controls${compact ? ' music-compact' : ''}`} role="group" aria-label="背景音乐">

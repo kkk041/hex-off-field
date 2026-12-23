@@ -58,9 +58,13 @@ export function AdventurePanel({ room, userId, act, pending, error, onPacket }) 
     </>}
     {draft.city === 'emperor' && <><p className="adventure-task"><Crown size={16} />本局皇帝 · {name(state.emperor)}</p><p>原始伤害超过皇帝：你加8%，皇帝少5个百分点。持平不算超过；皇帝最多从+15%降到−5%。</p></>}
     {draft.city === 'tournament' && <><div className="adventure-sports">{state.sports?.map(sport => <span key={sport}>{sports[sport]} · 4,000</span>)}</div><p>每项冠军瓜分4,000伤害，独占全部三项再加4,000。赛后公开每项成绩和获奖者。</p></>}
-    {draft.city === 'treasury' && <><div className="adventure-thresholds">{[[12000,5],[15000,10],[18000,15]].map(([gold,rate]) => <span key={gold}>人均 {damage.format(gold)} 金币<b>+{rate}%</b></span>)}</div><p>只计算本局同队参赛的房间成员。首富额外分6,000伤害，并列就平分。</p></>}
+    {draft.city === 'treasury' && <><div className="adventure-thresholds">{[6000,4800,3600,2400,1200].slice(0, draft.participants).map((prize, i) => <span key={prize}>第{i + 1}名<b>+{damage.format(prize)}</b></span>)}</div><p>并列时平分所占名次的赏赐。金币记录不全时全员不发放。</p></>}
     {draft.city === 'deathBook' && <DeathBookTasks tasks={state.tasks} room={room} userId={userId} />}
-    {draft.city === 'shuffle' && (state.shuffled ? <ShuffleTransfers transfers={state.transfers} userId={userId} /> : <p role="status">等待大家锁牌 · {draft.locked} / {draft.participants} 人，全部锁定后立即公布换牌结果。</p>)}
+    {draft.city === 'shuffle' && (state.shuffled ? <ShuffleTransfers transfers={state.transfers} userId={userId} /> : <div className="shuffle-wait" role="status">
+      <div>{draft.dealtUserIds.map(id => <span key={id} data-locked={draft.selections?.some(p => p.userId === id) || undefined} title={name(id)}>
+        <Avatar person={room.members.find(member => member.id === id) ?? { id, nickname: name(id) }} />
+      </span>)}</div><span>{draft.locked} / {draft.participants} 已锁牌</span>
+    </div>)}
     {draft.city === 'rebellion' && <>
       <p>皇帝 {name(state.emperor)} <Swords size={14} /> 反贼 {name(state.rebel)}</p>
       {[state.emperor, state.rebel].includes(userId) ? <p>你是阵营首领，这局不能换边。</p> : options('faction', [`拥护${name(state.emperor)}`, `拥护${name(state.rebel)}`])}
@@ -83,14 +87,22 @@ export function AdventurePanel({ room, userId, act, pending, error, onPacket }) 
 }
 
 function DeathBookTasks({ tasks = {}, room, userId }) {
-  const rows = Object.entries(tasks).sort(([a], [b]) => Number(b === String(userId)) - Number(a === String(userId)))
-  if (!rows.length) return <p className="adventure-task" role="status"><BookOpen size={16} />正在分配任务，马上公开。</p>
-  return <ul className="deathbook-tasks" aria-label="生死簿任务与奖励">
-    {rows.map(([id, task]) => <li key={id} data-own={String(userId) === id || undefined}>
-      <span>{String(userId) === id ? '我的任务' : room.members.find(member => String(member.id) === id)?.nickname ?? '离开的队友'}</span>
-      <strong>{task.name}</strong><b>+{task.bonus}%</b>
-    </li>)}
-  </ul>
+  const mine = tasks[userId]
+  const others = Object.entries(tasks).filter(([id]) => id !== String(userId))
+  if (!mine && !others.length) return <p className="adventure-task" role="status">正在分配任务…</p>
+  return <div className="deathbook-tasks" aria-label="生死簿任务与奖励">
+    {mine && <div className="deathbook-own">
+      <span>我的任务</span><strong>{mine.name}</strong><b>+{mine.bonus}%</b>
+    </div>}
+    {!!others.length && <details open={!mine}>
+      <summary>{mine ? '队友任务' : '全员任务'} · {others.length} 人</summary>
+      <ul>{others.map(([id, task]) => {
+        const member = room.members.find(member => String(member.id) === id)
+        return <li key={id}><span>{member && <Avatar person={member} />}{member?.nickname ?? '离开的队友'}</span>
+          <strong>{task.name}</strong><b>+{task.bonus}%</b></li>
+      })}</ul>
+    </details>}
+  </div>
 }
 
 export function RedPacketInbox({ room, userId, senderId, select, onClose, blocked, pending, error, act }) {

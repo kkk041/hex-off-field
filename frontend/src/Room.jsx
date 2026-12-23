@@ -1,9 +1,10 @@
 import { desktop } from './api.js'
 import { Fragment, lazy, useEffect, useRef, useState } from 'react'
-import { ArrowRight, ArrowUpRight, Castle, Check, Copy, Crown, Crosshair, Ellipsis, Eye, Flame, Flower2, LogOut, Plus, Sparkles, Stamp, Swords, UsersRound } from 'lucide-react'
+import { ArrowRight, ArrowUpRight, Castle, Check, ChevronDown, Copy, Crown, Crosshair, Ellipsis, Eye, Flame, Flower2, LogOut, Plus, Radio, Sparkles, Stamp, Swords, UserRoundSearch, UsersRound } from 'lucide-react'
 import ThemeIcon from './ThemeIcons.jsx'
 import Avatar from './Avatar.jsx'
 import MemberActions from './MemberActions.jsx'
+import { TeammateAvatar } from './MatchReactions.jsx'
 import HexDraft from './HexDraft.jsx'
 import { AdventurePanel, RedPacketInbox } from './Adventure.jsx'
 import HexCardBadge from './HexCardBadge.jsx'
@@ -49,7 +50,37 @@ function RoomJourney({ room, syncError }) {
     </li>)}</ol>
 }
 
-function RoomResult({ latestGame, gameflow, lowestDamageEffect }) {
+const issueLabels = { missing: '未选账号', duplicate: '重复选用', notFound: '账号未找到', clientMismatch: '账号不一致', notInParty: '未入队', unconfirmed: '待核对' }
+
+function RoomDiagnostics({ connection, collectorStatus, members, userId, openSettings }) {
+  const issues = members.filter(member => roomAccountMessage(member))
+  if (!connection && !issues.length) return null
+  const groups = new Map()
+  for (const { nickname, identityIssue } of issues) {
+    if (!groups.has(identityIssue)) groups.set(identityIssue, [])
+    groups.get(identityIssue).push(nickname)
+  }
+  const download = !desktop && ['offline', 'unpaired'].includes(collectorStatus)
+  return <details className="room-diagnostics" data-dismiss-outside>
+    <summary>
+      {connection && <span><Radio aria-hidden="true" />等待连接 LOL</span>}
+      {!!issues.length && <span aria-live="polite"><UserRoundSearch aria-hidden="true" />
+        {[...groups].map(([key, names]) => <span key={key}>{names.join('、')} <b>{issueLabels[key]}</b></span>)}
+      </span>}
+      <ChevronDown aria-hidden="true" />
+    </summary>
+    {connection && <section aria-label="自动发牌提醒">
+      <p>{connection} {download && <a href="/downloads/HexOffField-Collector.cmd" download>下载房主采集器</a>}</p>
+      <button type="button" className="button quiet" onClick={openSettings}>检查连接</button>
+    </section>}
+    {!!issues.length && <section aria-label="房间游戏账号提醒">
+      <ul>{issues.map(member => <li key={member.id}><strong>{member.nickname}{member.id === userId ? '（我）' : ''}</strong> {roomAccountMessage(member)}</li>)}</ul>
+      <button type="button" className="button quiet" onClick={openSettings}>我的游戏账号</button>
+    </section>}
+  </details>
+}
+
+function RoomResult({ latestGame, gameflow, lowestDamageEffect, viewerId }) {
   const { platformId, gameId } = latestGame
   const { data: game, error, retry } = useRoomHistoryData(`/rooms/matches/${platformId}/${gameId}`, { retryErrors: true })
   const preparing = ['ChampSelect', 'Matchmaking', 'ReadyCheck', 'GameStart'].includes(gameflow?.phase)
@@ -64,7 +95,7 @@ function RoomResult({ latestGame, gameflow, lowestDamageEffect }) {
       {error && <p className="error" role="status">{error} 正在自动重试。</p>}
       {!game && !error && <p className="room-result-loading" role="status">正在同步本局赛果…</p>}
       <DeferredContent fallback={game ? <p className="room-result-loading" role="status">正在打开赛果…</p> : null}>
-        <LatestRoomResult key={`${platformId}/${gameId}`} game={game} reload={retry} lowestDamageEffect={lowestDamageEffect} />
+        <LatestRoomResult key={`${platformId}/${gameId}`} game={game} latest={latestGame} viewerId={viewerId} reload={retry} lowestDamageEffect={lowestDamageEffect} />
       </DeferredContent>
     </section>
   </>
@@ -312,15 +343,11 @@ export default function Room({ room, user, pending, error: actionError, syncErro
     const citySolo = cityMember && member.id === citySoloId
     const partyStatus = syncError ? null : member.inLolParty
     return <li key={member.id} data-self={member.id === user.id || undefined}>
-      <div className="room-member-avatar-wrap">
+      <div className="room-member-avatar-wrap" data-member-id={member.id}>
       {member.id === room.ownerId && <span className="room-member-owner" title="房主"><Crown aria-hidden="true" /><span className="visually-hidden">房主</span></span>}
-      {canManageMembers && member.id !== user.id
-        ? <button type="button" className="room-member-avatar-button" disabled={!!pending}
-            title={`移出房间 · ${member.nickname}`} aria-label={`将${member.nickname}移出房间`}
-            aria-haspopup="dialog" onClick={() => requestKick(member.id)}>
-            <Avatar person={member} />
-          </button>
-        : <Avatar person={member} />}
+      {member.id === user.id ? <Avatar person={member} /> :
+        <TeammateAvatar key={`${room.latestGame?.platformId}/${room.latestGame?.gameId}`} member={member}
+          room={room} pending={pending} act={act} error={error} />}
       </div>
       <div className="room-member-info">
         <div className="room-member-heading">
@@ -347,10 +374,10 @@ export default function Room({ room, user, pending, error: actionError, syncErro
               <LogOut aria-hidden="true" /><span>离开房间</span>
             </button>
   const notice = <details className="room-sidebar-footer"><summary>同步帮助</summary>{(owner || desktop) && !room.gameflow && notices[collectorStatus] && <p role="status">{notices[collectorStatus]}</p>}{!spectating && !user.riotId && <button className="button quiet" onClick={openSettings}>确认游戏账号</button>}</details>
-  const roomActionError = error && !['leave', 'kick', 'draft-start', 'draft-binding', 'farewell'].includes(error.action) && <p className="error room-action-error" role="alert">{error.message}</p>
+  const roomActionError = error && !['leave', 'kick', 'draft-start', 'draft-binding', 'farewell', 'reaction'].includes(error.action) && <p className="error room-action-error" role="alert">{error.message}</p>
   const progress = draft && <div className="room-lock-progress"><span>本轮已准备</span><strong>{draft.locked} / {draft.participants}</strong><i style={{ '--progress': `${draft.locked / Math.max(1, draft.participants) * 100}%` }} /></div>
   const result = room.latestGame && <RoomResult key={`${room.code}/${room.latestGame.platformId}/${room.latestGame.gameId}`}
-    latestGame={room.latestGame} gameflow={room.gameflow} lowestDamageEffect={user.lowestDamageEffect} />
+    latestGame={room.latestGame} viewerId={user.id} gameflow={room.gameflow} lowestDamageEffect={user.lowestDamageEffect} />
   const spectatorSeats = <SpectatorSeats spectators={room.spectators ?? []} spectating={spectating} openSeats={openSeats}
     roomCode={room.code} pending={pending} act={act} viewerId={user.id} />
   const spectatorWaiting = <section className="room-awaiting-game"><div className="room-awaiting-symbol"><Eye aria-hidden="true" /></div><h2>你正在观战</h2><p>房间打完后，这里会显示赛果。</p></section>
@@ -407,21 +434,8 @@ export default function Room({ room, user, pending, error: actionError, syncErro
         <RoomJourney room={room} syncError={syncError} />
       </section>
       <div className="room-session-notices">
-        {owner && !syncError && !room.gameflow && !choosing && notices[collectorStatus] && <section className="room-account-notice" aria-label="自动发牌提醒">
-          <div className="room-account-notice-heading">
-            <strong>自动发牌 · 等待连接 LOL</strong>
-            <button type="button" className="button quiet" onClick={openSettings}>检查连接</button>
-          </div>
-          <p role="status">{!desktop && ['offline', 'unpaired'].includes(collectorStatus)
-            ? <>请在玩 LOL 的电脑上运行<a href="/downloads/HexOffField-Collector.cmd" download>房主采集器</a>，保持房间页打开。连接后，下次选人会自动发牌。</>
-            : notices[collectorStatus]}</p>
-        </section>}
-        {room.members.some(member => roomAccountMessage(member)) && <section className="room-account-notice" aria-label="房间游戏账号提醒" aria-live="polite">
-          <div className="room-account-notice-heading"><strong>游戏账号提醒</strong><button type="button" className="button quiet" onClick={openSettings}>我的游戏账号</button></div>
-          <ul>{room.members.filter(member => roomAccountMessage(member)).map(member => <li key={member.id} data-pending={member.identityIssue === 'unconfirmed' || undefined}>
-            <strong>{member.nickname}{member.id === user.id ? '（我）' : ''}</strong><span>{roomAccountMessage(member)}</span>
-          </li>)}</ul>
-        </section>}
+        <RoomDiagnostics connection={owner && !syncError && !room.gameflow && !choosing && notices[collectorStatus]}
+          collectorStatus={collectorStatus} members={room.members} userId={user.id} openSettings={openSettings} />
         {farewellMessage && <div className="room-selection-reminder" role="status"><div><Castle aria-hidden="true" /><span>{farewellMessage}</span></div></div>}
         {roomActionError}
         {error?.action === 'draft-start' && <p className="error" role="alert">{error.message}</p>}

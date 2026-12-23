@@ -1,8 +1,8 @@
 import { createContext, useContext } from 'react'
 import {
   Anchor, Bell, Compass, Cpu, Crosshair, Feather, Flame, Gauge, Hexagon, Layers,
-  Map, Navigation, Radar, Sailboat, ScanFace, ScrollText, Shield, ShipWheel,
-  Swords, Telescope, UserRound, Zap,
+  Map, MoonStar, Navigation, Radar, Sailboat, ScanFace, ScrollText, Shield, ShipWheel,
+  Snowflake, Swords, Telescope, TreePine, UserRound, Waves, Zap,
 } from 'lucide-react'
 
 export const ThemeContext = createContext('ink')
@@ -20,7 +20,10 @@ function Mecha(props) {
 }
 
 const icons = {
-  ink: { room: Hexagon, history: ScrollText, cards: Layers, profile: UserRound, updates: Bell, admin: Shield, start: Zap, battle: Swords, join: Compass },
+  ink: { room: MoonStar, history: ScrollText, cards: Layers, profile: UserRound, updates: Bell, admin: Shield, start: Zap, battle: Swords, join: Compass },
+  cyan: { room: Waves },
+  jade: { room: TreePine },
+  frost: { room: Snowflake },
   naruto: { room: Shuriken, history: ScrollText, cards: Layers, profile: UserRound, updates: Feather, admin: Shield, start: Flame, battle: Swords, join: ScrollText },
   gundam: { room: Mecha, history: Gauge, cards: Cpu, profile: ScanFace, updates: Radar, admin: Hexagon, start: Zap, battle: Crosshair, join: Radar },
   onepiece: { room: ShipWheel, history: Map, cards: Compass, profile: Sailboat, updates: Bell, admin: Anchor, start: Navigation, battle: Swords, join: Telescope },

@@ -334,17 +334,24 @@
 }
 
 .room-member-prediction { color: #d7bae9; font-size: 12px; font-variant-numeric: tabular-nums; }
-.room-account-notice {
-  padding: 14px 18px;
-  border: 1px solid var(--ui-border);
-  border-radius: 16px;
-  background: var(--ui-panel, var(--ui-input));
+.room-diagnostics { min-width: 0; color: var(--ink); font-size: 13px; }
+.room-diagnostics summary {
+  display: flex; align-items: center; gap: 6px 16px; position: relative; flex-wrap: wrap;
+  min-height: 36px; padding: 7px 34px 7px 12px; cursor: pointer; list-style: none;
+  background: color-mix(in srgb, var(--accent) 7%, var(--site-inset)); border-radius: 8px;
 }
-.room-account-notice-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.room-account-notice > p { margin: 6px 0 0; font-size: 14px; line-height: 1.6; }
-.room-account-notice > p a { color: var(--accent); text-decoration: underline; text-underline-offset: 3px; }
-.room-account-notice ul { display: grid; gap: 8px; padding: 0; margin: 8px 0 0; list-style: none; }
-.room-account-notice li { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: 13px; line-height: 1.6; }
-.room-account-notice li > strong { color: var(--accent); }
-.room-account-notice li > span { overflow-wrap: anywhere; }
-.room-account-notice li[data-pending] > span { color: var(--muted); }
+.room-diagnostics summary::-webkit-details-marker { display: none; }
+.room-diagnostics summary > span { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0; overflow-wrap: anywhere; }
+.room-diagnostics summary b { color: var(--muted); font-weight: 450; }
+.room-diagnostics summary svg { width: 16px; height: 16px; color: var(--accent); flex: none; }
+.room-diagnostics summary > svg { position: absolute; right: 12px; transition: transform .18s; }
+.room-diagnostics[open] summary > svg { transform: rotate(180deg); }
+.room-diagnostics section { display: flex; align-items: center; gap: 8px; justify-content: space-between; padding: 7px 12px; line-height: 1.6; }
+.room-diagnostics section + section { border-top: 1px solid var(--ui-border); }
+.room-diagnostics :is(p, ul) { margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
+.room-diagnostics :is(strong, a) { color: var(--accent); }
+.room-diagnostics a { text-decoration: underline; text-underline-offset: 3px; }
+.room-diagnostics .button { flex: none; min-height: 32px; font-size: 13px; }
+@media(max-width: 600px) {
+  .room-diagnostics section { flex-direction: column; align-items: flex-start; }
+}

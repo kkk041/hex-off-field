@@ -79,7 +79,8 @@
 }
 
 .topbar-inner .music-controls { margin-inline: auto; }
-.topbar-inner .account { margin-left: 0; }
+.topbar-inner:has(.music-controls) .account { margin-left: 0; }
+.topbar-inner:not(:has(.music-controls)) .account { margin-left: auto; }
 .topbar-inner:not(:has(.site-nav)) :is(.brand, .account) { flex: 1 1 0; }
 
 .desktop-app > .music-compact {

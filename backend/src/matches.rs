@@ -7,7 +7,7 @@ use sqlx::{FromRow, SqliteConnection};
 use crate::{
     collector::room_collector,
     draft::match_round,
-    history::{GameKey, MatchDetail, PlayerCard, PublicPlayer},
+    history::{MatchDetail, PlayerCard, PublicPlayer},
     match_review::{ReviewContext, ReviewRequest},
     settlement::{Entrant, settle_with_extras},
     round_effects::{self, Claim, RoundExtras},
@@ -198,6 +198,7 @@ pub struct RoomGameDetail {
     settlement: Option<Value>,
     can_review: bool,
     room_members: Vec<PublicMatchMember>,
+    reactions: Vec<MatchReaction>,
 }
 
 #[derive(Serialize)]
@@ -356,17 +357,112 @@ pub(crate) async fn attach_room_game(
     Ok(())
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LatestRoomGame {
+    platform_id: String,
+    game_id: String,
+    participants: BTreeMap<i64, i64>,
+    reactions: Vec<MatchReaction>,
+}
+
+#[derive(Deserialize, sqlx::Type)]
+#[serde(rename_all = "camelCase")]
+#[sqlx(type_name = "TEXT", rename_all = "camelCase")]
+enum ReactionKind { Rose, Egg, Seal, Pardon, Pan, Fireworks }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct ReactionRequest {
+    room_code: String,
+    target_user_id: i64,
+    kind: ReactionKind,
+    amount: i64,
+}
+
+impl ReactionRequest {
+    pub(crate) fn valid_amount(&self) -> bool {
+        matches!(self.amount, 1 | 10 | 20)
+    }
+}
+
+#[derive(FromRow, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MatchReaction {
+    participant_id: i64,
+    kind: String,
+    count: i64,
+    last_at: i64,
+    sender_id: i64,
+    sender: Option<String>,
+}
+
+async fn match_reactions(
+    connection: &mut SqliteConnection, room_key: &str, platform: &str, game_id: &str,
+) -> Result<Vec<MatchReaction>, sqlx::Error> {
+    // SQLite takes the sender from the row with MAX(last_at). Keep polling payloads bounded per target and kind.
+    sqlx::query_as(
+        "SELECT participant_id, kind, SUM(amount) AS count, MAX(last_at) AS last_at, r.user_id AS sender_id, u.nickname AS sender
+         FROM room_match_reactions r LEFT JOIN users u ON u.id=r.user_id
+         WHERE room_key=? AND platform_id=? AND game_id=?
+         GROUP BY participant_id, kind ORDER BY last_at DESC, kind",
+    ).bind(room_key).bind(platform).bind(game_id).fetch_all(connection).await
+}
+
 pub(crate) async fn latest_room_game(
     connection: &mut SqliteConnection,
     room_key: &str,
-) -> Result<Option<GameKey>, sqlx::Error> {
-    sqlx::query_as(&format!(
-        "SELECT g.platform_id, g.game_id FROM room_match r JOIN match g USING (platform_id, game_id)
-         WHERE r.room_key = ? {ROOM_GAME_ORDER} LIMIT 1"
+) -> Result<Option<LatestRoomGame>, sqlx::Error> {
+    let latest: Option<(String, String, String)> = sqlx::query_as(&format!(
+        "SELECT platform_id, game_id, (
+            SELECT json_group_object(json_extract(m.value,'$.userId'), p.participant_id)
+            FROM json_each(latest.member_snapshot) m JOIN match_player p
+              ON p.platform_id=latest.platform_id AND p.game_id=latest.game_id
+             AND p.puuid=json_extract(m.value,'$.puuid') AND p.team_id=latest.owner_player_team_id
+         ) AS participants FROM (
+            SELECT g.platform_id, g.game_id, r.member_snapshot, r.owner_player_team_id
+            FROM room_match r JOIN match g USING (platform_id, game_id)
+            WHERE r.room_key = ? {ROOM_GAME_ORDER} LIMIT 1
+         ) latest"
     ))
     .bind(room_key)
-    .fetch_optional(connection)
-    .await
+    .fetch_optional(&mut *connection).await?;
+    let Some((platform_id, game_id, roster)) = latest else { return Ok(None) };
+    let reactions = match_reactions(connection, room_key, &platform_id, &game_id).await?;
+    Ok(Some(LatestRoomGame { platform_id, game_id, participants: decode(&roster)?, reactions }))
+}
+
+impl Store {
+    pub(crate) async fn send_reaction(
+        &self, user_id: i64, platform: &str, game_id: &str, request: ReactionRequest,
+    ) -> Result<(), StoreError> {
+        let mut tx = self.room_write().await?;
+        let room = find_viewed_room(&mut tx, user_id).await?.ok_or(StoreError::RoomMissing)?;
+        if room.code != request.room_code || user_id == request.target_user_id
+            || !find_room(&mut tx, request.target_user_id).await?.is_some_and(|target| target.key == room.key)
+        {
+            return Err(StoreError::ReactionClosed);
+        }
+        let latest = latest_room_game(&mut tx, &room.key).await?
+            .filter(|game| game.platform_id == platform && game.game_id == game_id)
+            .ok_or(StoreError::ReactionClosed)?;
+        let participant = latest.participants.get(&request.target_user_id).ok_or(StoreError::ReactionClosed)?;
+        let timestamp = now();
+        let cooling: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM room_match_reactions WHERE room_key=? AND platform_id=?
+             AND game_id=? AND user_id=? AND last_at>?)",
+        ).bind(&room.key).bind(platform).bind(game_id).bind(user_id).bind(timestamp - 2000)
+            .fetch_one(&mut *tx).await?;
+        if cooling { return Err(StoreError::ReactionCooldown); }
+        sqlx::query(
+            "INSERT INTO room_match_reactions(room_key,platform_id,game_id,user_id,participant_id,kind,amount,last_at)
+             VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(room_key,platform_id,game_id,user_id,participant_id,kind)
+             DO UPDATE SET amount=amount+excluded.amount,last_at=excluded.last_at",
+        ).bind(&room.key).bind(platform).bind(game_id).bind(user_id).bind(participant)
+            .bind(request.kind).bind(request.amount).bind(timestamp).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
 }
 
 #[derive(Serialize)]
@@ -638,7 +734,9 @@ impl Store {
             riot_id: member.riot_id,
             own: member.user_id == user_id,
         }).collect();
+        let reactions = match_reactions(connection, &game.room_key, &game.platform_id, &game.game_id).await?;
         Ok(RoomGameDetail {
+            reactions,
             game,
             player,
             players,

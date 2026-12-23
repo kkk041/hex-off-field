@@ -8,6 +8,7 @@ import './snow-ink.css'
 import './client-controls.css'
 import './room-music.css'
 import './series-themes.css'
+import './classic-themes.css'
 
 applySiteAppearance()
 createRoot(document.getElementById('root')).render(desktop ? <DesktopUpdates><App /></DesktopUpdates> : <App />)

@@ -54,12 +54,32 @@
 @media (max-width:600px) { .adventure-panel { padding: 14px; } .adventure-treasure { grid-template-columns: 1fr; } .adventure-options .adventure-private { width: 100%; } .arrival-map { width: 88vw; height: 50vh; } .arrival-title { top: 64%; } }
 @media (prefers-reduced-motion: reduce) { .arrival-ocean,.arrival-map,.onepiece-arrival blockquote,.arrival-treasure,.arrival-title,.treasure-lid,.arrival-coin,.onepiece-arrival::after { animation: none; } .arrival-map,.onepiece-arrival blockquote { opacity: 0; } .arrival-ocean,.arrival-treasure,.arrival-title { opacity: 1; } }
 
-.deathbook-tasks { display: grid; gap: 6px; list-style: none; margin: 14px 0 0; padding: 0; }
-.deathbook-tasks li { display: grid; grid-template-columns: minmax(5rem, .42fr) minmax(0, 1fr) auto; align-items: center; gap: 8px 14px; padding: 9px 12px; border-radius: 7px; background: var(--ui-inset, #12243180); }
-.deathbook-tasks li[data-own] { outline: 1px solid var(--accent); outline-offset: -1px; }
-.deathbook-tasks li > span { color: var(--muted); overflow-wrap: anywhere; }
-.deathbook-tasks li > strong { font-weight: 550; }
-.deathbook-tasks li > b { color: var(--accent); font-variant-numeric: tabular-nums; }
+.adventure-panel:is([data-city='deathBook'],[data-city='shuffle']) {
+  background: linear-gradient(105deg, color-mix(in srgb, var(--accent) 9%, transparent), transparent 60%), var(--site-inset);
+  border-width: 1px 0; border-radius: 0; padding: 12px 16px;
+}
+.deathbook-tasks { margin-top: 12px; }
+.deathbook-tasks ul { list-style: none; margin: 0; padding: 0; }
+.deathbook-own, .deathbook-tasks li {
+  display: grid; grid-template-columns: minmax(5rem, .48fr) minmax(0, 1fr) auto;
+  align-items: center; gap: 6px 12px; padding: 8px 2px; font-size: 13px;
+}
+.deathbook-own { border-left: 3px solid var(--accent); padding-left: 12px; background: color-mix(in srgb, var(--accent) 7%, transparent); padding-right: 12px; }
+.deathbook-own strong { font-size: 16px; }
+.deathbook-own b { font-size: 22px; }
+.deathbook-tasks li { border-top: 1px solid var(--ui-border); }
+.deathbook-tasks li > span { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.deathbook-tasks .avatar { width: 24px; height: 24px; flex: none; }
+.deathbook-tasks summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 10px 0 2px; }
+.deathbook-tasks :is(b,.deathbook-own > span) { color: var(--accent); font-variant-numeric: tabular-nums; }
+.deathbook-progress { display: grid; align-items: center; grid-template-columns: 1fr auto; gap: 8px; padding-block: 8px; }
+.deathbook-progress progress { grid-column: 1 / -1; width: 100%; height: 6px; accent-color: var(--muted); }
+.deathbook-progress[data-completed='true'] progress { accent-color: var(--accent); }
+.deathbook-progress b { color: var(--accent); }
+@media(max-width: 540px) {
+  .deathbook-own, .deathbook-tasks li { grid-template-columns: 1fr auto; }
+  .deathbook-tasks :is(li,.deathbook-own) > span { grid-column: 1 / -1; }
+}
 
 .hex-packet-dialog { width: min(360px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); margin: auto; padding: 0; overflow: auto; border: 1px solid #d5ac665e; border-radius: 18px; background: #241919; color: #ffeac9; box-shadow: 0 26px 88px #0b0509aa; }
 .hex-packet-dialog::backdrop { background: #0c0810a8; }

@@ -1,0 +1,115 @@
+/* Shared by signed-in classic themes. The login shell has its own palette. */
+:root[data-classic] {
+  --site-glass: rgb(var(--classic-panel) / var(--site-surface-opacity));
+  --site-inset: color-mix(in srgb, var(--site-glass) 86%, #07101c);
+  --ui-panel: var(--site-glass);
+  --ui-input: rgb(4 13 22 / 42%);
+  --ui-raised: color-mix(in srgb, var(--accent) 10%, var(--site-inset));
+  --ui-border: color-mix(in srgb, var(--accent) 32%, transparent);
+  --ui-divider: color-mix(in srgb, var(--accent) 17%, transparent);
+  --ui-hover: color-mix(in srgb, var(--accent) 15%, var(--site-inset));
+  --ui-tint: var(--accent);
+  --ui-primary: var(--accent-surface);
+  --ui-primary-hover: color-mix(in srgb, var(--accent) 15%, var(--accent-surface));
+  --muted: color-mix(in srgb, var(--accent) 22%, #c4ced8);
+  --snow-border-soft: var(--ui-divider);
+  --snow-border: var(--ui-border);
+  --ui-material-filter: blur(12px) saturate(1.08);
+  --scroll-thumb: color-mix(in srgb, var(--accent) 42%, rgb(var(--classic-panel)));
+
+  &, * { scrollbar-color: var(--scroll-thumb) rgb(var(--classic-panel)); }
+  .topbar, .desktop-rail, .friends-drawer, .ui-select-menu, .room-options > div,
+  .room-header-spectators > .room-spectators, .room-member-popover, .room-collector-tooltip {
+    background-color: rgb(var(--classic-panel) / 90%);
+  }
+  .site-nav a[aria-current='page']::after { background: var(--accent); box-shadow: none; border-radius: 2px; }
+  .site-nav a, .music-controls, .room-detail-heading a { color: var(--muted); }
+  .site-nav a[aria-current='page'], .site-nav a:hover { color: var(--accent); }
+  .music-controls .music-toggle:hover { color: var(--accent); background: var(--ui-hover); }
+  .room-friends-tab, .room-invitations { border-color: var(--ui-border); background: rgb(var(--classic-panel) / 88%); }
+  .room-invitations summary, .room-header-spectators > summary svg, .room-self-label,
+  .room-detail-heading a:hover, .ui-select-menu > [aria-selected='true'] { color: var(--accent); }
+  .profile-ios .profile-settings-navigation button[aria-current='page'], .desktop-nav a[aria-current='page'] {
+    background: var(--accent-surface);
+    color: var(--accent);
+  }
+  .button.primary, .profile-binding-actions .button.primary, .social-editor button[type='submit'] {
+    background: var(--accent);
+    color: rgb(var(--classic-panel));
+    font-weight: 600;
+    backdrop-filter: none;
+  }
+  .button.primary:hover:not(:disabled), .profile-binding-actions .button.primary:hover:not(:disabled),
+  .social-editor button[type='submit']:hover:not(:disabled) {
+    background: var(--accent-hover);
+    color: rgb(var(--classic-panel));
+  }
+  .room-studio-grid {
+    background: rgb(var(--classic-panel) / var(--room-panel-opacity, 60%));
+    border-color: var(--ui-border);
+  }
+  .room-studio-grid .room-team-card > header, .room-member-heading, .room-journey li {
+    text-shadow: 0 1px 3px #070e1d80;
+  }
+  .room-transparency-control output { color: var(--accent); }
+  .room-transparency-control input::-webkit-slider-runnable-track {
+    background: linear-gradient(to right, var(--accent) var(--range-progress), #ffffff30 var(--range-progress));
+  }
+  .room-transparency-control input::-moz-range-progress { background-color: var(--accent); }
+  .room-member-rows [data-self] .avatar { border-color: var(--accent); box-shadow: 0 0 0 3px var(--ui-divider); }
+  .room-team-card .room-journey { padding: 10px 4px; }
+  .room-journey li[data-state] { color: var(--muted); opacity: 1; filter: none; }
+  .room-journey li[data-state] .room-journey-icon {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    color: inherit;
+    background: transparent;
+    box-shadow: inset 0 0 0 1px var(--ui-border);
+  }
+  .room-journey .room-journey-icon svg { width: 15px; height: 15px; }
+  .room-journey li[data-state='complete'], .room-journey li[data-state='current'] { color: var(--accent); }
+  .room-journey li[data-state='complete'] .room-journey-icon { background: var(--accent-surface); }
+  .room-journey li[data-state='current'] .room-journey-icon {
+    background: var(--accent);
+    color: rgb(var(--classic-panel));
+    box-shadow: 0 0 0 4px var(--ui-divider);
+  }
+  .room-journey li[data-state] .room-journey-line {
+    height: 2px;
+    border-radius: 2px;
+    background: var(--ui-divider);
+    overflow: hidden;
+  }
+  .room-journey-line svg { display: none; }
+  .room-journey .room-journey-line::before {
+    background: var(--accent);
+    transform: scaleX(0);
+    transform-origin: left;
+  }
+  .room-journey [data-state='complete'] .room-journey-line::before { transform: scaleX(1); }
+  @media (prefers-reduced-motion: no-preference) {
+    .room-journey-line::before { transition: transform 400ms ease-out; }
+    .room-journey [data-state='current'] .room-journey-icon { animation: classic-stage 480ms ease-out; }
+  }
+  @media (max-width: 720px) {
+    .site-nav { gap: 0; }
+    .site-nav a { flex: 1; flex-direction: column; gap: 3px; justify-content: center; min-height: 52px; white-space: nowrap; }
+    .site-nav .series-icon { width: 16px; height: 16px; }
+    .room-team-card .room-journey { margin: 0 10px; padding-block: 14px 8px; }
+    .room-journey li { position: relative; gap: 7px; }
+    .room-journey li[data-state] .room-journey-line {
+      position: absolute;
+      display: flex;
+      top: 12px;
+      left: calc(50% + 18px);
+      width: calc(100% - 36px);
+      margin: 0;
+    }
+  }
+}
+
+@keyframes classic-stage {
+  from { transform: scale(.88); }
+  60% { transform: scale(1.07); }
+}

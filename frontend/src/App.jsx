@@ -358,7 +358,7 @@ function LiveApp({ showHistory, historySelection, showAdmin, showLibrary, showPr
       {!desktop && import.meta.env.VITE_ICP_NUMBER && <footer className="site-filing"><a href="https://beian.miit.gov.cn/" target="_blank" rel="noreferrer">{import.meta.env.VITE_ICP_NUMBER}</a></footer>}
     </>
 
-  return <RoomMusicProvider room={room}>
+  return <RoomMusicProvider room={room} loginScreen={screen === 'auth'}>
     <ThemeContext.Provider key={user?.id ?? 'guest'} value={appearance.theme.id}>
       {desktop
         ? <DesktopShell screen={screen} user={user} room={room} pending={pending} collectorStatus={collectorStatus} logout={logout} openSettings={openSettings}>{content}</DesktopShell>

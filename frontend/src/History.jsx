@@ -7,6 +7,7 @@ import ClaimVote from './ClaimVote.jsx'
 import { compareSettlementResults, lowestDamageIds, lowestSettlementIds, orderedTeams, ourTeamId } from './scoreboard.js'
 import ClientMatchChart from './ClientMatchChart.jsx'
 import SettlementBoard from './Settlement.jsx'
+import { ReactionField, ReactionMarks, ReactionContext } from './MatchReactions.jsx'
 import Pagination from './Pagination.jsx'
 import PostGameOutcome from './PostGameOutcome.jsx'
 import ShuffleTransfers from './ShuffleTransfer.jsx'
@@ -172,8 +173,8 @@ function TeamPanel({ id, players, assets, ours = false, knownSide = true }) {
         <thead><tr><th scope="col">选手</th><th scope="col">KDA</th><th scope="col">输出 / 承伤 / 治疗</th>
           <th scope="col">局内海克斯 / 装备</th><th scope="col">金币</th><th scope="col">补刀</th><th scope="col">推塔伤害</th></tr></thead>
         <tbody>{players.map((player) => <tr className={`${player.own ? 'history-match-self' : ''}${lowest.has(player.participantId) ? ' is-lowest-damage' : ''}`} key={player.participantId}>
-          <th scope="row"><div className="history-player"><AssetIcon kind="champion" id={player.championId} assets={assets} />
-            <div><strong>{player.riotId || `玩家 ${player.participantId}`}{player.own && <span className="match-self-tag">我</span>}</strong>
+          <th scope="row"><div className="history-player"><ReactionField participantId={player.participantId} /><AssetIcon kind="champion" id={player.championId} assets={assets} />
+            <div><strong>{player.riotId || `玩家 ${player.participantId}`}{player.own && <span className="match-self-tag">我</span>}<ReactionMarks participantId={player.participantId} /></strong>
               <span>{assets.champion[player.championId]?.name || `英雄 ${player.championId}`}</span>
               {lowest.has(player.participantId) && <span className="lowest-damage-badge"><TrendingDown aria-hidden="true" />
                 我方最低伤害{lowest.size > 1 && ' · 并列'}<b>{display(player.stats.totalDamageDealtToChampions)}</b>
@@ -363,14 +364,14 @@ function MatchRanking({ game, assets, adjusted }) {
       return <li key={player.participantId} data-lowest={lowest.has(player.participantId) || undefined} data-self={player.own || undefined} data-city-winner={cityWinner || undefined}>
         <span className="match-ranking-place" title={cityWinner ? '城邦第1名' : undefined}>{cityWinner ? <Crown aria-label="城邦第1名" /> : rank}</span><AssetIcon kind="champion" id={player.championId} assets={assets} />
         <span className="match-ranking-name" title={player.result?.nickname ?? player.riotId}>{player.result?.nickname ?? player.riotId ?? assets.champion[player.championId]?.name ?? '玩家'}{player.own && <small>我</small>}{player.result?.excludedFromRanking && <small>免排名</small>}{cityWinner && <small className="match-ranking-city-award">小K子 · 免伤害排名</small>}</span>
-        <span className="match-ranking-track"><i style={{ width: `${Math.max(0, value ?? 0) / max * 100}%` }} /></span>
+        <span className="match-ranking-track"><i style={{ width: `${Math.max(0, value ?? 0) / max * 100}%` }} /><ReactionMarks participantId={player.participantId} compact /></span>
         <strong>{Number.isFinite(value) ? numbers.format(value) : '未提供'}</strong><span className="match-ranking-percent">{Number.isFinite(value) && total > 0 ? `${(Math.max(0, value) / total * 100).toFixed(1)}%` : '—'}</span>
       </li>
     })}</ol>
   </section>
 }
 
-function RoomMatchContent({ game, assets, reload, lowestDamageEffect, compact = false }) {
+function RoomMatchContent({ game, assets, reload, lowestDamageEffect, compact = false, latest, viewerId }) {
   const [view, setView] = useState('adjusted')
   const [display, setDisplay] = useState(compact && !hasPendingReview(game) ? 'ranking' : 'table')
   const chart = display === 'chart'
@@ -388,7 +389,8 @@ function RoomMatchContent({ game, assets, reload, lowestDamageEffect, compact = 
       reload()
     }
   }
-  return <>
+  const marks = latest?.reactions ?? game.reactions ?? []
+  return <ReactionContext.Provider value={{ marks, viewerId, matchKey: `${game.roomCode}/${roomGameKey(game)}` }}>
     <div className="match-view-toolbar">
       <div className="match-mode-segment" role="group" aria-label="伤害结算方式">
         <button type="button" aria-pressed={view === 'adjusted' && !!game.settlement} disabled={!game.settlement} onClick={() => setView('adjusted')}>海克斯结算</button>
@@ -408,16 +410,16 @@ function RoomMatchContent({ game, assets, reload, lowestDamageEffect, compact = 
       {game.settlement && <div className={`match-view-panel${view === 'adjusted' ? ' is-active' : ''}`} inert={view !== 'adjusted'} aria-hidden={view !== 'adjusted'}><AdjustedMatch game={game} assets={assets} chart={chart} onReview={review} onVote={vote} lowestDamageEffect={lowestDamageEffect} /></div>}
       <div className={`match-view-panel${view === 'original' || !game.settlement ? ' is-active' : ''}`} inert={view !== 'original' && !!game.settlement} aria-hidden={view !== 'original' && !!game.settlement}><MatchDetail game={game} chart={chart} /></div>
     </div>}
-  </>
+  </ReactionContext.Provider>
 }
 
-export function LatestRoomResult({ game, reload, lowestDamageEffect }) {
+export function LatestRoomResult({ game, latest, viewerId, reload, lowestDamageEffect }) {
   const assets = matchAssets
   if (!game) return null
 
   return <div className="room-result-content">
     {game.platformId === 'SIMULATION' && <p className="simulation-label">模拟赛果</p>}
-    <RoomMatchContent game={game} assets={assets} reload={reload} lowestDamageEffect={lowestDamageEffect} />
+    <RoomMatchContent game={game} latest={latest} viewerId={viewerId} assets={assets} reload={reload} lowestDamageEffect={lowestDamageEffect} />
   </div>
 }
 

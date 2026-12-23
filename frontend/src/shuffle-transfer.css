@@ -1,28 +1,41 @@
-.shuffle-results { margin-top: 12px; min-width: 0; color: var(--ink); }
-.shuffle-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--accent); font-size: 15px; }
-.shuffle-status small { color: var(--muted); font-size: 13px; font-weight: 400; }
-.shuffle-transfer { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 18px; padding: 12px 0; min-width: 0; }
-.shuffle-person { display: flex; gap: 7px; align-items: center; width: 110px; flex-shrink: 0; font-size: 14px; overflow-wrap: anywhere; }
-.shuffle-person small { padding: 2px 5px; border-radius: 4px; color: var(--accent); background: color-mix(in srgb, var(--accent) 13%, transparent); }
-.shuffle-card { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 140px; max-width: 100%; }
-.shuffle-card > small { color: var(--muted); font-size: 12px; font-weight: 400; overflow-wrap: anywhere; }
-.shuffle-card.is-received > small { color: var(--accent); }
-.shuffle-transfer .hex-card-badge { max-width: 100%; }
-.shuffle-arrow { width: 22px; height: 22px; color: var(--accent); flex: none; }
-.shuffle-applied { display: inline-flex; align-items: center; gap: 5px; color: var(--accent); font-size: 12px; font-weight: 400; }
-.shuffle-all { margin-top: 6px; }
-.shuffle-all > summary { cursor: pointer; padding: 8px 0; color: var(--muted); font-size: 13px; }
-.shuffle-list > .shuffle-transfer + .shuffle-transfer { border-top: 1px solid var(--ui-border); }
-.shuffle-transfer[data-own] .shuffle-person { color: var(--accent); }
-.shuffle-unavailable { color: var(--muted); font-size: 13px; }
-.post-game-outcome:has(> .shuffle-transfer) { background: none; border: 0; padding: 0; }
-.post-game-outcome > .shuffle-transfer { padding-bottom: 0; }
-.history-city-heading .shuffle-status { margin-left: auto; }
-@media (max-width: 640px) {
-  .shuffle-transfer { display: grid; grid-template-columns: minmax(0, 1fr) 20px minmax(0, 1fr); gap: 8px; }
-  .shuffle-person { grid-column: 1 / -1; width: auto; }
-  .shuffle-card { min-width: 0; }
-  .shuffle-applied { grid-column: 1 / -1; }
-  .shuffle-transfer .hex-card-badge { font-size: 12px; padding: 5px 6px; }
-  .shuffle-transfer .hex-card-badge > span { white-space: normal; overflow-wrap: anywhere; }
+.shuffle-results { margin-top: 10px; min-width: 0; color: var(--ink); }
+.shuffle-status { margin-left: auto; color: var(--accent); font-size: 13px; }
+.shuffle-transfer {
+  display: grid; align-items: center; gap: 14px;
+  grid-template-columns: minmax(0,1fr) auto minmax(0,1fr);
+  padding: 8px 0; width: min(100%, 600px); margin-inline: auto;
+}
+.shuffle-card { display: grid; justify-items: end; gap: 6px; min-width: 0; }
+.shuffle-card:not(.is-received) .hex-card-badge { justify-self: end; }
+.shuffle-card small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.shuffle-card.is-received { justify-items: start; }
+.shuffle-card.is-received small, .shuffle-arrow { color: var(--accent); }
+.shuffle-card.is-received .hex-card-badge { border-color: var(--accent); box-shadow: 0 0 15px color-mix(in srgb,var(--accent) 12%,transparent); }
+.shuffle-arrow { width: 22px; height: 22px; }
+.shuffle-all summary { display: flex; align-items: center; justify-content: center; gap: 7px; padding: 8px 0 2px; color: var(--muted); font-size: 13px; cursor: pointer; }
+.shuffle-all summary svg, .shuffle-list li > svg, .shuffle-receipt svg { width: 16px; height: 16px; color: var(--accent); flex: none; }
+.shuffle-all[open] summary svg { transform: rotate(180deg); }
+.shuffle-list { margin: 0; list-style: none; padding: 0; }
+.shuffle-list li { display: grid; align-items: center; gap: 10px; grid-template-columns: minmax(0,1fr) auto minmax(0,1fr) minmax(0,1.5fr); padding: 7px 0; font-size: 13px; border-top: 1px solid var(--ui-border); overflow-wrap: anywhere; }
+.shuffle-list li[data-own] { color: var(--accent); }
+.shuffle-list .hex-card-badge { justify-self: end; }
+.shuffle-results .hex-card-badge { max-width: 100%; min-width: 0; }
+.shuffle-results .hex-card-badge > span { white-space: normal; overflow-wrap: anywhere; }
+.shuffle-receipt, .shuffle-wait, .shuffle-wait > div { display: flex; align-items: center; gap: 8px; }
+.shuffle-wait, .shuffle-unavailable { margin-top: 10px; color: var(--muted); font-size: 13px; }
+.shuffle-wait { flex-wrap: wrap; }
+.shuffle-wait > div > span { border-radius: 50%; opacity: .48; filter: grayscale(1); }
+.shuffle-wait > div > span[data-locked] { opacity: 1; filter: none; outline: 1px solid var(--accent); outline-offset: 2px; }
+.shuffle-wait .avatar { width: 26px; height: 26px; }
+@media (prefers-reduced-motion: no-preference) {
+  .shuffle-card.is-received { animation: shuffle-reveal .45s ease-out both; }
+  .shuffle-arrow { animation: shuffle-turn .45s ease-out both; }
+  @keyframes shuffle-reveal { from { transform: translateX(-14px) rotate(-3deg); opacity: 0; } }
+  @keyframes shuffle-turn { from { transform: rotate(-180deg); } }
+}
+@media (max-width: 600px) {
+  .shuffle-transfer, .shuffle-list li { gap: 6px; }
+  .shuffle-results .hex-card-badge { font-size: 12px; padding: 5px; }
+  .shuffle-list li { grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); }
+  .shuffle-list .hex-card-badge { grid-column: 1 / -1; justify-self: start; }
 }
