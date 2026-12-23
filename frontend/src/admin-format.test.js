@@ -2,6 +2,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { adminStatGroups, auditFacts } from './admin-format.js'
 
+test('city audit omits linked rates and preserves zero for random cities', () => {
+  const changes = (before, after) => auditFacts({ action: 'city.settings', details: { before, after } })
+  assert.deepEqual(changes({ enabled: true }, { enabled: false }), [['城邦状态', '已启用', '已停用']])
+  assert.deepEqual(changes({ enabled: true, probability: 5 }, { enabled: true, probability: 0 })[1], ['触发概率', '5%', '0%'])
+})
+
 test('admin statistics explain useful values in Chinese and do not expose raw fields', () => {
   const groups = adminStatGroups({ totalDamageDealtToChampions: 12345, magicalDamageTaken: 2500, totalHeal: 0, win: 1, firstBloodKill: 0, longestTimeSpentLiving: 185, perk0Var1: 42, internalUnknown: 999 })
   const values = Object.fromEntries(groups.flatMap(g => g.entries.map(e => [e.label, e.value])))

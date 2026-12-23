@@ -1136,16 +1136,28 @@ async fn admin_permissions_versions_and_account_disable_are_enforced() {
         .await
         .unwrap();
     assert_eq!(api.state(&cookies[0]).await["user"]["isAdmin"], true);
-    for (city, probability) in [
-        ("onePiece", 5), ("banquet", 5), ("treasury", 5), ("tournament", 3), ("quick-refine", 10),
-        ("emperor", 4), ("deathBook", 3), ("shuffle", 2), ("rebellion", 2),
+    for city in [
+        "onePiece", "banquet", "treasury", "tournament", "quick-refine", "emperor", "deathBook", "shuffle",
     ] {
         let route = format!("/admin/cities/{city}");
         assert_eq!(api.call(&route, None, &cookies[1], "").await.status(), 403);
         let settings = api.call(&route, None, &cookies[0], "").await
             .error_for_status().unwrap().json::<Value>().await.unwrap();
-        assert_eq!(settings, json!({"enabled": true, "probability": probability}));
+        assert_eq!(settings, json!({"enabled": true, "probability": 5}));
     }
+    let linked_route = "/admin/cities/rebellion";
+    assert_eq!(api.call(linked_route, None, &cookies[1], "").await.status(), 403);
+    let linked: Value = api.call(linked_route, None, &cookies[0], "").await.json().await.unwrap();
+    assert_eq!(linked, json!({"enabled":true}));
+    for body in [json!({"enabled":false}), json!({"enabled":true,"probability":100})] {
+        let expected = json!({"enabled":body["enabled"]});
+        let saved: Value = api.post(linked_route, body, &cookies[0]).await.error_for_status().unwrap().json().await.unwrap();
+        assert_eq!(saved, expected);
+        assert_eq!(api.call(linked_route, None, &cookies[0], "").await.json::<Value>().await.unwrap(), expected);
+    }
+    let stored: i64 = sqlx::query_scalar("SELECT probability FROM city_settings WHERE id='rebellion'")
+        .fetch_one(&store.0).await.unwrap();
+    assert_eq!(stored, 0);
     let library = api.call("/cards", None, &cookies[1], "").await
         .error_for_status().unwrap().json::<Vec<Value>>().await.unwrap();
     assert_eq!(library.iter().filter(|card| card["id"].as_str().unwrap().starts_with("adventure_")).count(), 15);
@@ -1163,7 +1175,8 @@ async fn admin_permissions_versions_and_account_disable_are_enforced() {
     assert_eq!(api.call(city_route, None, &cookies[1], "").await.status(), 403);
     assert_eq!(api.post(city_route, json!({"enabled":false,"probability":0}), &cookies[1]).await.status(), 403);
     let defaults: Value = api.call(city_route, None, &cookies[0], "").await.json().await.unwrap();
-    assert_eq!(defaults, json!({"enabled":true,"probability":10}));
+    assert_eq!(defaults, json!({"enabled":true,"probability":5}));
+    assert_eq!(api.post(city_route, json!({"enabled":true}), &cookies[0]).await.status(), 422);
     let dorm: Value = api.call("/admin/cities/dorm-vs-solo", None, &cookies[0], "").await.json().await.unwrap();
     assert_eq!(dorm, json!({"enabled":true,"probability":2}));
     assert_eq!(api.post(city_route, json!({"enabled":true,"probability":101}), &cookies[0]).await.status(), 422);
@@ -1362,7 +1375,9 @@ async fn admin_permissions_versions_and_account_disable_are_enforced() {
         .to_owned();
     assert_ne!(new_id, old["id"].as_str().unwrap());
     let audit = overview["audit"].as_array().unwrap();
-    assert_eq!(audit.len(), 4);
+    assert_eq!(audit.len(), 6);
+    assert!(audit.iter().any(|entry| entry["action"] == "city.settings"
+        && entry["details"]["before"] == linked && entry["details"]["after"] == json!({"enabled":false})));
     assert!(audit.iter().any(|entry| entry["action"] == "city.settings"
         && entry["details"]["after"]["damageCapEnabled"] == true));
     assert!(audit.iter().any(|entry| entry["action"] == "card.publish"));

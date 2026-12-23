@@ -1728,25 +1728,36 @@ fn little_k_awards_top_kills_then_verified_time_without_changing_damage() {
 
 #[tokio::test]
 async fn city_draw_uses_configured_percentages_and_never_selects_two() {
+    use crate::adventure::Event;
     use crate::city::{City, draw};
     let dir = tempfile::tempdir().unwrap();
     let store = crate::store::Store::open(&dir.path().join("cities.sqlite")).await.unwrap();
+    let linked = crate::city::settings(&store.0, Event::Rebellion.id()).await.unwrap();
+    assert!(linked.enabled);
+    assert_eq!(linked.probability, None);
+    // Even a stale probability from an older version must not enter the draw.
+    sqlx::query("UPDATE city_settings SET probability=100 WHERE id='rebellion'")
+        .execute(&store.0).await.unwrap();
     let mut results = Vec::new();
     for roll in 0..100 {
         results.push(draw(&store.0, roll, Some(5), 5).await.unwrap());
         assert!(!matches!(draw(&store.0, roll, None, 3).await.unwrap(), Some(City::Isolated(..))));
     }
-    for (city, percentage) in [(City::LittleK, 10), (City::Isolated(5, 5), 2), (City::Heartsteel, 10), (City::ChaosUncapped, 5), (City::TotalMadness, 10)] {
-        assert_eq!(results.iter().filter(|drawn| **drawn == Some(city)).count(), percentage);
+    let count = |city| results.iter().filter(|&&drawn| drawn == city).count();
+    for city in [
+        City::LittleK, City::Heartsteel, City::ChaosUncapped, City::TotalMadness,
+        City::QuickRefineStreak, City::Adventure(Event::OnePiece), City::Adventure(Event::Banquet),
+        City::Adventure(Event::Treasury), City::Adventure(Event::Tournament), City::Adventure(Event::Emperor),
+        City::Adventure(Event::DeathBook), City::Adventure(Event::Shuffle),
+    ] {
+        assert_eq!(count(Some(city)), 5, "{city:?}");
     }
-    for (event, percentage) in [(crate::adventure::Event::OnePiece,5),(crate::adventure::Event::Banquet,5),(crate::adventure::Event::Treasury,5),(crate::adventure::Event::Tournament,3),(crate::adventure::Event::Emperor,4),(crate::adventure::Event::DeathBook,3),(crate::adventure::Event::Shuffle,2),(crate::adventure::Event::Rebellion,2)] {
-        assert_eq!(results.iter().filter(|drawn| **drawn == Some(City::Adventure(event))).count(), percentage);
-    }
-    assert_eq!(results.iter().filter(|result| result.is_none()).count(), 24);
+    assert_eq!(count(Some(City::Isolated(5, 5))), 2);
+    assert_eq!(count(Some(City::Adventure(Event::Rebellion))), 0);
+    assert_eq!(count(None), 38);
     let quick_refine = crate::city::settings(&store.0, crate::city::QUICK_REFINE_ID).await.unwrap();
     assert!(quick_refine.enabled);
-    assert_eq!(quick_refine.probability, 10);
-    assert_eq!(results.iter().filter(|&&city| city == Some(City::QuickRefineStreak)).count(), 10);
+    assert_eq!(quick_refine.probability, Some(5));
     sqlx::query("UPDATE city_settings SET enabled=0 WHERE id='quickRefine'")
         .execute(&store.0).await.unwrap();
     for roll in 0..100 {

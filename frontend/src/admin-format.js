@@ -52,7 +52,7 @@ export function auditFacts(audit) {
   const d = audit.details ?? {}
   if (audit.action === 'city.settings') return [
     ['城邦状态', d.before?.enabled ? '已启用' : '已停用', d.after?.enabled ? '已启用' : '已停用'],
-    ['触发概率', `${d.before?.probability}%`, `${d.after?.probability}%`],
+    ...(d.after?.probability != null ? [['触发概率', `${d.before?.probability}%`, `${d.after.probability}%`]] : []),
     ...(Boolean(d.before?.damageCapEnabled) !== Boolean(d.after?.damageCapEnabled) ? [[
       '伤害幅度限制', d.before?.damageCapEnabled ? '已启用' : '已关闭', d.after?.damageCapEnabled ? '已启用' : '已关闭',
     ]] : []),

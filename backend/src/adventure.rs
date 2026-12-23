@@ -2048,6 +2048,7 @@ mod tests {
 
     #[tokio::test]
     async fn rebellion_requires_two_consecutive_results_with_the_same_leaders() {
+        use crate::draft::{deal_round, mark_party_round_started};
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("lineage.sqlite"))
             .await
@@ -2063,15 +2064,22 @@ mod tests {
             );
         }
         store.create_room(users[0]).await.unwrap();
-        let room: i64 = sqlx::query_scalar("SELECT id FROM rooms WHERE owner_id=?")
+        let (room, code): (i64, String) = sqlx::query_as("SELECT id, code FROM rooms WHERE owner_id=?")
             .bind(users[0])
             .fetch_one(&store.0)
             .await
             .unwrap();
+        for &user in &users[1..] {
+            store.join_room(user, &code).await.unwrap();
+        }
         let snapshot =
             json!([{"userId":users[0],"puuid":"emperor"},{"userId":users[1],"puuid":"rebel"}])
                 .to_string();
         let mut tx = store.room_write().await.unwrap();
+        sqlx::query("UPDATE city_settings SET enabled=(id IN ('rebellion','heartsteel')),
+                     probability=CASE WHEN id='heartsteel' THEN 100 ELSE 0 END")
+            .execute(&mut *tx).await.unwrap();
+        let city_sql = "SELECT COALESCE(finale_city, event_city, shared_city) FROM hex_rounds WHERE id=?";
         for game in 1..=3 {
             sqlx::query("INSERT INTO match VALUES('HN1',?,?,900,'KIWI',12,2400,100)")
                 .bind(game.to_string())
@@ -2086,6 +2094,9 @@ mod tests {
             assert_eq!(state.rebellion_ready, game == 2);
             assert!(!state.pending_hunt);
             assert_ne!(state.earned(users[0]), Some("amnesty"));
+            let round = deal_round(&mut tx, room, users.clone(), None, false).await.unwrap();
+            let city: String = sqlx::query_scalar(city_sql).bind(round).fetch_one(&mut *tx).await.unwrap();
+            assert_eq!(city, if game == 2 { "rebellion" } else { "heartsteel" });
             if game == 2 {
                 assert_eq!(
                     (state.emperor, state.rebel),
@@ -2097,7 +2108,21 @@ mod tests {
                         .unwrap()
                         .rebellion_ready
                 );
+                let reopened = deal_round(&mut tx, room, users.clone(), Some(round), false).await.unwrap();
+                let city: String = sqlx::query_scalar(city_sql).bind(reopened).fetch_one(&mut *tx).await.unwrap();
+                assert_eq!(city, "rebellion");
+                mark_party_round_started(&mut tx, room).await.unwrap();
+                let short = deal_round(&mut tx, room, users[..2].to_vec(), None, false).await.unwrap();
+                let city: String = sqlx::query_scalar(city_sql).bind(short).fetch_one(&mut *tx).await.unwrap();
+                assert_eq!(city, "heartsteel");
+                mark_party_round_started(&mut tx, room).await.unwrap();
+                sqlx::query("UPDATE city_settings SET enabled=0 WHERE id='rebellion'").execute(&mut *tx).await.unwrap();
+                let disabled = deal_round(&mut tx, room, users.clone(), None, false).await.unwrap();
+                let city: String = sqlx::query_scalar(city_sql).bind(disabled).fetch_one(&mut *tx).await.unwrap();
+                assert_eq!(city, "heartsteel");
+                sqlx::query("UPDATE city_settings SET enabled=1 WHERE id='rebellion'").execute(&mut *tx).await.unwrap();
             }
+            mark_party_round_started(&mut tx, room).await.unwrap();
         }
         let mut game = report();
         game.players[2].stats.insert(DAMAGE.into(), 10000);

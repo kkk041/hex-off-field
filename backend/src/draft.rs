@@ -687,6 +687,7 @@ pub(crate) async fn deal_round(
     };
     adventure.pending_hunt = rebel.is_some();
     if let Some((target, issuer)) = rebel {
+        adventure.rebellion_ready &= adventure.rebel == Some(target) && adventure.emperor == Some(issuer);
         adventure.rebel = Some(target);
         adventure.emperor = Some(issuer);
     }
@@ -702,14 +703,19 @@ pub(crate) async fn deal_round(
     let continuing_farewell = previous.as_ref().is_some_and(|(_, _, _, shared, _)| {
         shared.as_deref() == Some(city::PERFECT_FAREWELL_ID)
     });
-    // A manual finale takes precedence. Do not consume a pending city test for it.
-    let forced = if simulation || farewell_queued || continuing_farewell {
+    let rebellion = crate::adventure::Event::Rebellion;
+    let linked = adventure.rebellion_ready && rebellion.eligible(participants)
+        && city::settings(&mut *connection, rebellion.id()).await?.enabled;
+    // A finale or guaranteed story takes precedence without consuming a queued test.
+    let forced = if simulation || farewell_queued || continuing_farewell || linked {
         None
     } else {
         consume_test_draw(connection, room_id, solo, participants).await?
     };
     let city = if farewell_queued || continuing_farewell {
         Some(City::PerfectFarewell)
+    } else if linked {
+        Some(City::Adventure(rebellion))
     } else if forced.is_some() {
         forced
     } else if let Some((previous_id, little_k, solo, shared, chaos_cap_enabled)) = previous.clone() {
@@ -734,7 +740,7 @@ pub(crate) async fn deal_round(
     let city = city.filter(|city| rebel.is_none() || !matches!(city, City::LittleK | City::Isolated(..) | City::Adventure(crate::adventure::Event::Shuffle)));
     let city = city.filter(|city| match city {
         City::Adventure(crate::adventure::Event::Emperor) => adventure.previous.iter().any(|(id,p)| p.top && members.contains(id)),
-        City::Adventure(crate::adventure::Event::Rebellion) => adventure.rebellion_ready && adventure.rebel.is_some() && adventure.emperor.is_some_and(|id| members.contains(&id)),
+        City::Adventure(crate::adventure::Event::Rebellion) => linked,
         _ => true,
     });
     let opened_at = now();

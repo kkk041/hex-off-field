@@ -1618,11 +1618,13 @@ async fn save_admin_city(
     body: Result<Json<crate::city::CitySettings>, JsonRejection>,
 ) -> ApiResult<Json<crate::city::CitySettings>> {
     let actor = require_admin(&app, &headers).await?;
-    let settings = json_body(body)?;
-    if settings.probability > 100 {
+    let mut settings = json_body(body)?;
+    let id = admin_city_id(&city)?;
+    if id == crate::adventure::Event::Rebellion.id() {
+        settings.probability = None;
+    } else if settings.probability.is_none_or(|probability| probability > 100) {
         return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "触发概率需为 0–100 的整数。"));
     }
-    let id = admin_city_id(&city)?;
     if settings.damage_cap_enabled && id != crate::city::CHAOS_ID {
         return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "伤害幅度限制仅适用于混乱之地。"));
     }

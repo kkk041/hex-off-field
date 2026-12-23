@@ -75,18 +75,18 @@ impl Store {
     ) -> Result<Option<CitySettings>, sqlx::Error> {
         let mut tx = self.room_write().await?;
         let before = city::settings(&mut *tx, id).await?;
-        if after.enabled {
+        if let Some(probability) = after.probability.filter(|_| after.enabled) {
             let other_total: i64 = sqlx::query_scalar(
-                "SELECT COALESCE(SUM(probability), 0) FROM city_settings WHERE enabled=1 AND id<>?",
+                "SELECT COALESCE(SUM(probability), 0) FROM city_settings WHERE enabled=1 AND id<>'rebellion' AND id<>?",
             ).bind(id).fetch_one(&mut *tx).await?;
-            if other_total + i64::from(after.probability) > 100 {
+            if other_total + i64::from(probability) > 100 {
                 return Ok(None);
             }
         }
         if after != before {
             sqlx::query("UPDATE city_settings SET enabled=?, probability=?, damage_cap_enabled=? WHERE id=?")
                 .bind(after.enabled)
-                .bind(after.probability)
+                .bind(after.probability.unwrap_or(0))
                 .bind(after.damage_cap_enabled)
                 .bind(id)
                 .execute(&mut *tx)

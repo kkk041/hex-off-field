@@ -22,7 +22,8 @@ const CHAOS_CAP_PERCENT: i64 = 50;
 #[serde(deny_unknown_fields)]
 pub(crate) struct CitySettings {
     pub enabled: bool,
-    pub probability: u8,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub probability: Option<u8>,
     #[serde(default, rename = "damageCapEnabled", skip_serializing_if = "std::ops::Not::not")]
     pub damage_cap_enabled: bool,
 }
@@ -31,7 +32,8 @@ pub(crate) async fn settings<'e>(
     executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
     id: &str,
 ) -> Result<CitySettings, sqlx::Error> {
-    sqlx::query_as("SELECT enabled, probability, damage_cap_enabled FROM city_settings WHERE id=?")
+    sqlx::query_as("SELECT enabled, CASE WHEN id<>'rebellion' THEN probability END AS probability,
+                    damage_cap_enabled FROM city_settings WHERE id=?")
         .bind(id)
         .fetch_one(executor)
         .await
@@ -170,7 +172,7 @@ pub(crate) async fn draw<'e>(
     participants: i64,
 ) -> Result<Option<City>, sqlx::Error> {
     let settings: Vec<(String, u8, bool)> = sqlx::query_as(
-        "SELECT id, probability, damage_cap_enabled FROM city_settings WHERE enabled=1 ORDER BY id",
+        "SELECT id, probability, damage_cap_enabled FROM city_settings WHERE enabled=1 AND id<>'rebellion' ORDER BY id",
     ).fetch_all(executor).await?;
     let mut remaining = i64::from(roll);
     for (id, probability, damage_cap_enabled) in settings {
