@@ -77,6 +77,8 @@ class MatchEventTests(unittest.TestCase):
             change(timeline)
             enrich_report(report, timeline, eog)
             self.assertNotIn("hexTimelineVerified", report["players"][0]["stats"])
+            self.assertNotIn("hexFollowupKills10s", report["players"][0]["stats"])
+            self.assertNotIn("hexDeathTriples60s", report["players"][0]["stats"])
             self.assertNotIn("hexLastKillAtMs", report["players"][0]["stats"])
             self.assertNotIn("hexKillBreakdownVerified", report["players"][0]["stats"])
             self.assertEqual(report["players"][0]["stats"]["nexusKills"], 1)
@@ -114,6 +116,35 @@ class MatchEventTests(unittest.TestCase):
         enrich_report(report, timeline)
         self.assertEqual(report["players"][0]["stats"]["hexQuickKills"], 2)
         self.assertEqual(report["players"][1]["stats"]["hexQuickKills"], 0)
+
+    def test_ten_second_followups_are_personal_and_refresh_after_each_kill(self):
+        report, timeline, _ = fixture()
+        events = [dict(timeline["frames"][0]["events"][0], timestamp=t, victimId=v, killerId=k)
+                  for t, v, k in [(51_000, 6, 1), (59_000, 7, 2), (61_000, 8, 1),
+                                  (70_000, 9, 1), (80_001, 10, 1)]]
+        timeline["frames"] = [{"events": events[:2]}, {"events": events[2:]}]
+        for player in report["players"]:
+            player["stats"]["kills"] = sum(e["killerId"] == player["participantId"] for e in events)
+            player["stats"]["deaths"] = sum(e["victimId"] == player["participantId"] for e in events)
+        enrich_report(report, timeline)
+        self.assertEqual(report["players"][0]["stats"]["hexFollowupKills10s"], 2)
+        self.assertEqual(report["players"][0]["stats"]["hexQuickKills"], 0)
+        self.assertEqual(report["players"][1]["stats"]["hexFollowupKills10s"], 0)
+
+    def test_death_triples_roll_across_frames_without_reusing_deaths(self):
+        for times, expected in [([51_000, 70_000], 0), ([51_000, 70_000, 111_000], 1),
+                                ([51_000, 70_000, 111_001], 0), ([51_000, 70_000, 111_001, 130_000], 1),
+                                *[([50_000 + i * 10_000 for i in range(n)], n // 3) for n in range(3, 7)]]:
+            with self.subTest(times=times):
+                report, timeline, _ = fixture()
+                # Executions count as deaths even when no enemy receives the kill.
+                events = [dict(timeline["frames"][0]["events"][0], timestamp=t, killerId=0) for t in times]
+                report["players"][0]["stats"]["kills"] = 0
+                report["players"][5]["stats"]["deaths"] = len(events)
+                timeline["frames"] = [{"events": events[:1]}, {"events": events[1:]}]
+                enrich_report(report, timeline)
+                self.assertEqual(report["players"][5]["stats"]["hexDeathTriples60s"], expected)
+                self.assertEqual(report["players"][0]["stats"]["hexDeathTriples60s"], 0)
 
     def test_missing_evidence_is_never_invented(self):
         report, _, _ = fixture()

@@ -402,6 +402,35 @@ mod tests {
     };
     use serde_json::{Value, json};
 
+    #[test]
+    fn quick_refine_uses_verified_followups_and_disjoint_death_triples_after_cards() {
+        use crate::city::City;
+        let mut report = game(1);
+        let card = hand("kill_focus");
+        let result = |report: &MatchReport| {
+            let settled = settle_with_extras(report, &players(report, Some(&card)), &Default::default(),
+                Some(City::QuickRefineStreak), &Default::default()).unwrap();
+            serde_json::to_value(settled).unwrap()["players"][0].clone()
+        };
+        let missing = result(&report);
+        assert_eq!(missing["adjustedDamage"], 47_200);
+        assert_eq!(missing["cityAdjustment"]["kind"], "quickRefineMissingTimeline");
+        for (deaths, triples, percent) in [(0, 0, 4), (3, 1, -1), (5, 1, -1), (6, 2, -6), (66, 22, -106)] {
+            report.players[0].stats.extend([("hexFollowupKills10s".into(), 2),
+                ("hexDeathTriples60s".into(), triples), ("deaths".into(), deaths)]);
+            let row = result(&report);
+            assert_eq!(row["preCityDamage"], 47_200);
+            assert_eq!(row["adjustedDamage"], (472 * (100 + percent)).max(0));
+            assert_eq!(row["cityAdjustment"], json!({"kind":"quickRefineStreak", "followupKills":2,
+                "deathTriples":triples, "percent":percent}));
+        }
+        report.players[0].stats.insert("deaths".into(), 3);
+        assert_eq!(result(&report)["cityAdjustment"]["kind"], "quickRefineMissingTimeline");
+        report.players[0].stats.insert("hexDeathTriples60s".into(), 1);
+        report.players[0].stats.remove("hexTimelineVerified");
+        assert_eq!(result(&report)["adjustedDamage"], 47_200);
+    }
+
     fn game(id: i64) -> MatchReport {
         let players: Vec<_> = (1..=10).map(|i| json!({
             "participantId": i, "puuid": format!("round-effect-{i}"), "gameName": format!("玩家{i}"),

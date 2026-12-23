@@ -1742,13 +1742,16 @@ async fn city_draw_uses_configured_percentages_and_never_selects_two() {
     for (event, percentage) in [(crate::adventure::Event::OnePiece,5),(crate::adventure::Event::Banquet,5),(crate::adventure::Event::Treasury,5),(crate::adventure::Event::Tournament,3),(crate::adventure::Event::Emperor,4),(crate::adventure::Event::DeathBook,3),(crate::adventure::Event::Shuffle,2),(crate::adventure::Event::Rebellion,2)] {
         assert_eq!(results.iter().filter(|drawn| **drawn == Some(City::Adventure(event))).count(), percentage);
     }
-    assert_eq!(results.iter().filter(|result| result.is_none()).count(), 34);
+    assert_eq!(results.iter().filter(|result| result.is_none()).count(), 24);
     let quick_refine = crate::city::settings(&store.0, crate::city::QUICK_REFINE_ID).await.unwrap();
-    assert!(!quick_refine.enabled);
+    assert!(quick_refine.enabled);
     assert_eq!(quick_refine.probability, 10);
-    sqlx::query("UPDATE city_settings SET enabled=1, probability=100 WHERE id='quickRefine'")
+    assert_eq!(results.iter().filter(|&&city| city == Some(City::QuickRefineStreak)).count(), 10);
+    sqlx::query("UPDATE city_settings SET enabled=0 WHERE id='quickRefine'")
         .execute(&store.0).await.unwrap();
-    assert_eq!(draw(&store.0, 99, Some(5), 5).await.unwrap(), None);
+    for roll in 0..100 {
+        assert_ne!(draw(&store.0, roll, Some(5), 5).await.unwrap(), Some(City::QuickRefineStreak));
+    }
     let chaos = crate::city::settings(&store.0, crate::city::CHAOS_ID).await.unwrap();
     assert!(!chaos.damage_cap_enabled);
     sqlx::query("UPDATE city_settings SET enabled=0 WHERE id='banquet'").execute(&store.0).await.unwrap();

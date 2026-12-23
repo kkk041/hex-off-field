@@ -39,15 +39,15 @@ export function TeammateAvatar({ member, room, act, pending, error }) {
       <span className="reaction-corner"><Gift aria-hidden="true" /></span>
     </button>
     <div id={id} ref={popover} className="room-member-popover reaction-picker" role="dialog" aria-label={label}
+      data-compact={!choosing || !available || undefined} data-anchor="center"
       popover="auto" onToggle={event => { setOpen(event.newState === 'open'); setChoosing(false); setAmount(1); setAttempted(false) }}>
       {open && <>
-        <header><strong>{member.nickname}</strong>
-          {choosing ? <span>最近一局</span> : <button type="button" disabled={!available} onClick={() => setChoosing(true)}>
-            <Gift aria-hidden="true" />互动<ChevronRight aria-hidden="true" />
-          </button>}
-        </header>
-        {!available && <p>{game ? '这位队友没有参加最近一局。' : '首局战绩出来后即可互动。'}</p>}
+        {!available && <p className="reaction-unavailable"><Gift aria-hidden="true" />{game ? '这位队友未参加最近一局' : '首局结算后可互动'}</p>}
+        {!choosing && available && <button type="button" className="reaction-open" onClick={() => setChoosing(true)}>
+          <PartyPopper aria-hidden="true" />互动<ChevronRight aria-hidden="true" />
+        </button>}
         {choosing && available && <>
+          <header><strong>{member.nickname}</strong><span>最近一局</span></header>
           <div className="reaction-amount" role="group" aria-label="赠送数量">
             {[1, 10, 20].map(n => <button type="button" key={n} aria-pressed={amount === n}
               onClick={() => setAmount(n)} disabled={!!pending}>×{n}</button>)}

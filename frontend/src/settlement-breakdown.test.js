@@ -1,12 +1,27 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { settlementBreakdown } from './settlement-breakdown.js'
+import { cityAdjustmentText } from './city-events.js'
 
 const player = { participantId: 1, teamId: 100, stats: { kills: 19, deaths: 0, assists: 5, totalDamageTaken: 90000 } }
 function gameFor(result, city = null, comparison = null, others = []) {
   return { duration: 1200, players: [player], settlement: { city, cityComparison: comparison, players: [result, ...others] } }
 }
 const base = { participantId: 1, nickname: '测试', originalDamage: 69629, adjustedDamage: 78889, card: { name: '战神', rule: { kind: 'milestone', variant: 'warGod07' } }, reason: '19次击杀，加分9260。', teamEffects: [] }
+
+test('quick refine distinguishes disjoint death penalties, unavailable timelines and historic kills', () => {
+  const summary = cityAdjustment => {
+    const result = { ...base, preCityDamage: 78889, cityAdjustment }
+    return settlementBreakdown(result, gameFor(result, 'quickRefine')).at(-1).summary
+  }
+  const streak = { kind: 'quickRefineStreak', followupKills: 3, deathTriples: 1, percent: 1 }
+  assert.equal(cityAdjustmentText(streak, true), '净变化 +1%')
+  assert.equal(summary(streak), '10 秒内接杀 3 次 +6% · 60 秒内阵亡 3 次 × 1 组 −5% · 净变化 +1%')
+  assert.equal(summary({ ...streak, followupKills: 0, percent: -5 }), '60 秒内阵亡 3 次 × 1 组 −5%')
+  assert.match(summary({ ...streak, followupKills: 0, deathTriples: 0, percent: 0 }), /未触发/)
+  assert.match(summary({ kind: 'quickRefineMissingTimeline' }), /不加不扣/)
+  assert.match(summary({ kind: 'quickRefine', quickKills: 2, percent: 6 }), /旧规则.*6%/)
+})
 
 test('late regent reward is separate from the saved city change', () => {
   const result = { ...base, originalDamage: 10000, preCityDamage: 10800, adjustedDamage: 16300,

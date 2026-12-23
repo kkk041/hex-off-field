@@ -29,7 +29,9 @@ const groups = [
     metric('firstTowerKill', '拿下第一座塔', '', 'boolean'), metric('firstTowerAssist', '助攻第一座塔', '', 'boolean'), metric('firstInhibitorKill', '拿下首个召唤水晶', '', 'boolean'),
     metric('firstInhibitorAssist', '助攻首个召唤水晶', '', 'boolean'), metric('dragonKills', '击杀小龙'), metric('baronKills', '击杀纳什男爵')]],
   ['对局结果与海克斯判定', [metric('win', '本局结果', '', 'outcome'), metric('gameEndedInSurrender', '投降结束', '', 'boolean'), metric('gameEndedInEarlySurrender', '提前投降结束', '', 'boolean'),
-    metric('hexTimelineVerified', '击杀时间线核对通过', '所有人的击杀与死亡数都与赛后统计一致时，才使用时间线判定斩帅。', 'boolean'),
+    metric('hexTimelineVerified', '击杀时间线核对通过', '所有人的击杀与死亡数均与赛后统计一致。', 'boolean'),
+    metric('hexFollowupKills10s', '10秒内接杀次数', '顷刻炼化每次接杀增伤2%，每次亲手击杀重新计时。'),
+    metric('hexDeathTriples60s', '60秒内死亡3次的组数', '顷刻炼化每组扣5%，每次死亡只计入一组。'),
     metric('hexDamageLeaderKills', '击杀敌方伤害王次数', '对方原始对英雄伤害最高者；并列时合并计算。'), metric('subteamPlacement', '小队最终名次')]],
 ]
 

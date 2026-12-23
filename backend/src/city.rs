@@ -11,6 +11,8 @@ pub(crate) const LITTLE_K_ID: &str = "littleK";
 pub(crate) const DORM_VS_SOLO_ID: &str = "dormVsSolo";
 pub(crate) const HEARTSTEEL_ID: &str = "heartsteel";
 pub(crate) const QUICK_REFINE_ID: &str = "quickRefine";
+// Old burst_city rows resolve to quickRefine. New deals store the rule version in event_city.
+pub(crate) const QUICK_REFINE_STREAK_ID: &str = "quickRefineStreak";
 pub(crate) const CHAOS_ID: &str = "chaos";
 pub(crate) const PERFECT_FAREWELL_ID: &str = "perfectFarewell";
 pub(crate) const TOTAL_MADNESS_ID: &str = "totalMadness";
@@ -48,6 +50,7 @@ pub(crate) enum City {
     // Keep the original enum value for saved review contexts.
     QuickRefine,
     QuickRefineUnavailable,
+    QuickRefineStreak,
     PerfectFarewell,
     TotalMadness,
     Adventure(crate::adventure::Event),
@@ -60,6 +63,7 @@ impl City {
             Some(PERFECT_FAREWELL_ID) => return Some(Self::PerfectFarewell),
             Some(TOTAL_MADNESS_ID) => return Some(Self::TotalMadness),
             Some(QUICK_REFINE_ID) => return Some(Self::QuickRefineUnavailable),
+            Some(QUICK_REFINE_STREAK_ID) => return Some(Self::QuickRefineStreak),
             Some(HEARTSTEEL_ID) => return Some(Self::Heartsteel),
             Some(CHAOS_ID) => return Some(Self::chaos(chaos_cap_enabled)),
             _ => {}
@@ -89,7 +93,7 @@ impl City {
         match self {
             Self::LittleK => LITTLE_K_ID,
             Self::Heartsteel => HEARTSTEEL_ID,
-            Self::QuickRefine | Self::QuickRefineUnavailable => QUICK_REFINE_ID,
+            Self::QuickRefine | Self::QuickRefineUnavailable | Self::QuickRefineStreak => QUICK_REFINE_ID,
             Self::PerfectFarewell => PERFECT_FAREWELL_ID,
             Self::TotalMadness => TOTAL_MADNESS_ID,
             Self::Adventure(event) => event.id(),
@@ -116,7 +120,7 @@ impl City {
 
     pub(crate) fn solo_user_id(self) -> Option<i64> {
         match self {
-            Self::Adventure(_) | Self::LittleK | Self::Heartsteel | Self::Chaos | Self::ChaosUncapped | Self::QuickRefine | Self::QuickRefineUnavailable | Self::PerfectFarewell | Self::TotalMadness => None,
+            Self::Adventure(_) | Self::LittleK | Self::Heartsteel | Self::Chaos | Self::ChaosUncapped | Self::QuickRefine | Self::QuickRefineUnavailable | Self::QuickRefineStreak | Self::PerfectFarewell | Self::TotalMadness => None,
             Self::DormVsSolo(id, _) | Self::DormVsSoloReduced(id, _) | Self::Isolated(id, _) => Some(id),
         }
     }
@@ -166,8 +170,8 @@ pub(crate) async fn draw<'e>(
     participants: i64,
 ) -> Result<Option<City>, sqlx::Error> {
     let settings: Vec<(String, u8, bool)> = sqlx::query_as(
-        "SELECT id, probability, damage_cap_enabled FROM city_settings WHERE enabled=1 AND id<>? ORDER BY id",
-    ).bind(QUICK_REFINE_ID).fetch_all(executor).await?;
+        "SELECT id, probability, damage_cap_enabled FROM city_settings WHERE enabled=1 ORDER BY id",
+    ).fetch_all(executor).await?;
     let mut remaining = i64::from(roll);
     for (id, probability, damage_cap_enabled) in settings {
         remaining -= i64::from(probability);
@@ -177,6 +181,7 @@ pub(crate) async fn draw<'e>(
                 DORM_VS_SOLO_ID => solo_user_id.map(|id| City::Isolated(id, participants)),
                 TOTAL_MADNESS_ID => Some(City::TotalMadness),
                 HEARTSTEEL_ID => Some(City::Heartsteel),
+                QUICK_REFINE_ID => Some(City::QuickRefineStreak),
                 CHAOS_ID => Some(City::chaos(damage_cap_enabled)),
                 _ => crate::adventure::Event::parse(&id).filter(|event| event.eligible(participants)).map(City::Adventure),
             });
@@ -212,6 +217,8 @@ pub(crate) enum CityAdjustment {
     Heartsteel { equipped: Option<bool>, percent: i64 },
     QuickRefine { quick_kills: Option<i64>, percent: i64 },
     QuickRefineUnavailable,
+    QuickRefineStreak { followup_kills: i64, death_triples: i64, percent: i64 },
+    QuickRefineMissingTimeline,
     Chaos { kills: i64, deaths: i64, gain_percent: i64, loss_percent: i64, percent: i64 },
 }
 
@@ -225,7 +232,7 @@ pub(crate) fn award(city: City, report: &MatchReport, entrants: &[Entrant<'_>], 
         City::DormVsSolo(solo, participants) | City::DormVsSoloReduced(solo, participants) | City::Isolated(solo, participants) if duration >= 300 => {
             award_dorm_vs_solo(solo, participants, city.solo_bonus_percent()?, entrants, rows)
         }
-        City::Heartsteel | City::Chaos | City::ChaosUncapped | City::QuickRefine | City::QuickRefineUnavailable if duration >= 300 => {
+        City::Heartsteel | City::Chaos | City::ChaosUncapped | City::QuickRefine | City::QuickRefineUnavailable | City::QuickRefineStreak if duration >= 300 => {
             apply_damage_city(city, report, entrants, rows);
             None
         }
@@ -307,6 +314,22 @@ pub(crate) async fn farewell_history(
     Ok(history)
 }
 
+fn quick_refine_streak(stats: &std::collections::BTreeMap<String, i64>) -> Option<(i64, CityAdjustment)> {
+    let followup_kills = *stats.get("hexFollowupKills10s")?;
+    let death_triples = *stats.get("hexDeathTriples60s")?;
+    let kills = *stats.get("kills")?;
+    let deaths = *stats.get("deaths")?;
+    if stats.get("hexTimelineVerified") != Some(&1)
+        || kills < 0 || deaths < 0
+        || !(0..=(kills - 1).max(0)).contains(&followup_kills)
+        || !(0..=deaths / 3).contains(&death_triples)
+    {
+        return None;
+    }
+    let percent = followup_kills.checked_mul(2)?.checked_sub(death_triples.checked_mul(5)?)?;
+    Some((percent, CityAdjustment::QuickRefineStreak { followup_kills, death_triples, percent }))
+}
+
 fn apply_damage_city(city: City, report: &MatchReport, entrants: &[Entrant<'_>], rows: &mut [ResultRow]) {
     let Some(team) = entrants.first().map(|entrant| entrant.player.team_id) else { return };
     let chaos_totals = matches!(city, City::Chaos | City::ChaosUncapped)
@@ -326,6 +349,9 @@ fn apply_damage_city(city: City, report: &MatchReport, entrants: &[Entrant<'_>],
             };
             let percent = if equipped == Some(true) { 10 } else { 0 };
             (percent, CityAdjustment::Heartsteel { equipped, percent })
+        } else if city == City::QuickRefineStreak {
+            quick_refine_streak(&entrant.player.stats)
+                .unwrap_or((0, CityAdjustment::QuickRefineMissingTimeline))
         } else if city == City::QuickRefineUnavailable {
             (0, CityAdjustment::QuickRefineUnavailable)
         } else if city == City::QuickRefine {

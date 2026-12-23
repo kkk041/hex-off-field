@@ -766,7 +766,11 @@ pub(crate) async fn deal_round(
     .bind(simulation)
     .bind(city.and_then(City::finale_id))
     .bind(city_music_at)
-    .bind(city.filter(|c| matches!(c, City::Adventure(_))).map(City::id))
+    .bind(match city {
+        Some(City::Adventure(event)) => Some(event.id()),
+        Some(City::QuickRefineStreak) => Some(city::QUICK_REFINE_STREAK_ID),
+        _ => None,
+    })
     .fetch_one(&mut *connection)
     .await?;
     if city == Some(City::Adventure(crate::adventure::Event::Emperor)) {
@@ -1880,7 +1884,7 @@ mod unique_tests {
     }
 
     #[tokio::test]
-    async fn reopened_draft_does_not_inherit_quick_refine() {
+    async fn reopened_draft_keeps_only_the_new_quick_refine_rule() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("paused-city.sqlite")).await.unwrap();
         let owner = store.register("quick_refine_host", "Host", "test").await.unwrap().id;
@@ -1898,6 +1902,20 @@ mod unique_tests {
         let round = latest_round(&mut tx, room_id).await.unwrap().unwrap();
         assert_eq!(round.id, reopened);
         assert!(round.shared_city.is_none());
+
+        mark_party_round_started(&mut tx, room_id).await.unwrap();
+        sqlx::query("UPDATE city_settings SET enabled=1, probability=100 WHERE id='quickRefine'")
+            .execute(&mut *tx).await.unwrap();
+        let current = deal_round(&mut tx, room_id, vec![owner], None, false).await.unwrap();
+        let view = DraftView::load(&mut tx, room_id, owner).await.unwrap().unwrap();
+        assert_eq!(view.city, Some(city::QUICK_REFINE_ID));
+        let redealt = deal_round(&mut tx, room_id, vec![owner], Some(current), false).await.unwrap();
+        let round = latest_round(&mut tx, room_id).await.unwrap().unwrap();
+        assert_eq!(round.id, redealt);
+        assert_eq!(round.shared_city.as_deref(), Some(city::QUICK_REFINE_STREAK_ID));
+        lock_selection(&mut tx, redealt, owner, 0, None, None, round.deadline_at).await.unwrap();
+        let matched = match_round(&mut tx, room_id, round.deadline_at).await.unwrap().unwrap();
+        assert_eq!(matched.city, Some(City::QuickRefineStreak));
     }
 
     #[tokio::test]

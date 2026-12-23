@@ -288,7 +288,7 @@ function CityMatchNotice({ settlement, pendingReview, expanded, setExpanded, det
       <div id={detailsId} className="history-city-detail city-calculation" hidden={!expanded}>
         {adjusted.length ? <ul className="city-player-changes" aria-label="队友伤害变化">
           {adjusted.map(player => <li key={player.participantId}><details>
-            <summary><strong>{player.nickname}</strong><span>{cityOutcomeHeadline(player.postGame?.story?.cityResult) || cityAdjustmentText(player.cityAdjustment)}</span>
+            <summary><strong>{player.nickname}</strong><span>{cityOutcomeHeadline(player.postGame?.story?.cityResult) || cityAdjustmentText(player.cityAdjustment, true)}</span>
               <b>{display(player.preCityDamage)} → {display(player.adjustedDamage - (player.postGame?.lateBonus ?? 0))}</b><ChevronDown aria-hidden="true" /></summary>
             <CityOutcome result={player.postGame?.story?.cityResult} />{!player.postGame?.story?.cityResult && <p>{cityAdjustmentText(player.cityAdjustment)}</p>}
           </details></li>)}

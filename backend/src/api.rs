@@ -1623,9 +1623,6 @@ async fn save_admin_city(
         return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "触发概率需为 0–100 的整数。"));
     }
     let id = admin_city_id(&city)?;
-    if id == crate::city::QUICK_REFINE_ID && settings.enabled {
-        return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "顷刻炼化暂时停用，当前无法确认秒杀次数。"));
-    }
     if settings.damage_cap_enabled && id != crate::city::CHAOS_ID {
         return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "伤害幅度限制仅适用于混乱之地。"));
     }

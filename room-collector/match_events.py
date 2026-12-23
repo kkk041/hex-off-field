@@ -1,5 +1,5 @@
 """Optional, read-only LCU evidence for event-based cards; never infer missing events."""
-from collections import Counter
+from collections import Counter, defaultdict, deque
 
 
 def record_remaining_gold(report, frames):
@@ -31,6 +31,9 @@ def enrich_report(report, timeline=None, eog=None):
         kills, deaths, pairs = Counter(), Counter(), Counter()
         last_kill = {}
         quick_kills = Counter()
+        followup_kills = Counter()
+        recent_deaths = defaultdict(deque)
+        death_triples = Counter()
         revenge = Counter()
         unsettled_deaths = Counter()
         valid = True
@@ -54,10 +57,21 @@ def enrich_report(report, timeline=None, eog=None):
                     break
                 previous = timestamp
                 deaths[victim] += 1
+                window = recent_deaths[victim]
+                while window and timestamp - window[0] > 60_000:
+                    window.popleft()
+                window.append(timestamp)
+                if len(window) == 3:
+                    death_triples[victim] += 1
+                    window.clear()  # A death can only contribute to one penalty.
                 if killer:
                     kills[killer] += 1
-                    if killer in last_kill and timestamp - last_kill[killer] <= 1000:
-                        quick_kills[killer] += 1
+                    if killer in last_kill:
+                        elapsed = timestamp - last_kill[killer]
+                        if elapsed <= 1000:
+                            quick_kills[killer] += 1
+                        if elapsed <= 10_000:
+                            followup_kills[killer] += 1
                     last_kill[killer] = timestamp
                     pairs[killer, victim] += 1
                     if unsettled_deaths[killer, victim] > 0:
@@ -74,6 +88,8 @@ def enrich_report(report, timeline=None, eog=None):
                 targets = [e["participantId"] for e in enemies if e["stats"]["totalDamageDealtToChampions"] == highest]
                 p["stats"]["hexTimelineVerified"] = 1
                 p["stats"]["hexQuickKills"] = quick_kills[p["participantId"]]
+                p["stats"]["hexFollowupKills10s"] = followup_kills[p["participantId"]]
+                p["stats"]["hexDeathTriples60s"] = death_triples[p["participantId"]]
                 if p["participantId"] in last_kill:
                     p["stats"]["hexLastKillAtMs"] = last_kill[p["participantId"]]
                 p["stats"]["hexDamageLeaderKills"] = sum(pairs[p["participantId"], target] for target in targets)

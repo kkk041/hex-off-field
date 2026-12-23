@@ -1137,7 +1137,7 @@ async fn admin_permissions_versions_and_account_disable_are_enforced() {
         .unwrap();
     assert_eq!(api.state(&cookies[0]).await["user"]["isAdmin"], true);
     for (city, probability) in [
-        ("onePiece", 5), ("banquet", 5), ("treasury", 5), ("tournament", 3),
+        ("onePiece", 5), ("banquet", 5), ("treasury", 5), ("tournament", 3), ("quick-refine", 10),
         ("emperor", 4), ("deathBook", 3), ("shuffle", 2), ("rebellion", 2),
     ] {
         let route = format!("/admin/cities/{city}");

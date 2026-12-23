@@ -33,9 +33,8 @@ export const cityEvents = {
     route: 'quick-refine',
     name: '顷刻炼化',
     scope: '全房共享',
-    effect: '从你打伤对面英雄的第一下算起，1 秒内亲手把他秒掉，结算伤害就加 3%。',
-    detail: '这局第一杀也算，秒得越多加得越多，上不封顶。',
-    pausedReason: '赛后还查不到秒杀次数，这个城邦暂时抽不到。',
+    effect: '10 秒内再次亲手击杀敌方英雄，每次增伤 2%。60 秒内每死满 3 次，扣 5% 伤害。',
+    detail: '每次击杀刷新 10 秒计时。死亡满 3 次扣一次，已计算的死亡不再计入下一组。加减相抵后结算，伤害最低为 0。对局不足 5 分钟或时间线不完整时不加不扣。',
   },
   perfectFarewell: {
     route: 'perfect-farewell',
@@ -67,13 +66,25 @@ export function cityRuleDetail(city, damageCapPercent) {
     : city.detail
 }
 
-export function cityAdjustmentText(adjustment) {
+export function cityAdjustmentText(adjustment, compact = false) {
   if (adjustment.kind === 'adventure') return adjustment.text
   if (adjustment.kind === 'perfectFarewell') {
     const prior = Number(adjustment.previousDamage).toLocaleString('zh-CN')
     return '前 ' + adjustment.previousGames + ' 局共 ' + prior + ' 原始伤害 · 加上本局原始伤害后取平均'
   }
   if (adjustment.kind === 'totalMadness') return '倒序得到 ' + adjustment.reversedDigits
+  if (adjustment.kind === 'quickRefineMissingTimeline') return compact ? '时间线不完整' : '未获得完整的击杀与死亡记录，本局不加不扣。'
+  if (adjustment.kind === 'quickRefineStreak') {
+    const { followupKills, deathTriples, percent } = adjustment
+    const net = percent <= -100 ? '伤害扣至 0' : `净变化 ${percent > 0 ? '+' : ''}${percent}%`
+    if (compact) return net
+    if (!followupKills && !deathTriples) return '本局未触发连杀奖励或死亡扣减。'
+    const changes = []
+    if (followupKills) changes.push(`10 秒内接杀 ${followupKills} 次 +${followupKills * 2}%`)
+    if (deathTriples) changes.push(`60 秒内阵亡 3 次 × ${deathTriples} 组 −${deathTriples * 5}%`)
+    if (changes.length > 1 || percent <= -100) changes.push(net)
+    return changes.join(' · ')
+  }
   if (adjustment.kind === 'quickRefineUnavailable') return '这局查不到秒杀次数，伤害照常结算。'
   if (adjustment.kind === 'quickRefine') {
     if (adjustment.quickKills == null) return '旧规则 · 未读到完整击杀时间线'

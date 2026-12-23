@@ -7,23 +7,43 @@
 [data-gift='mixed'] { --gift: var(--accent); --angle: 0deg; }
 .reaction-corner {
   position: absolute; right: -4px; bottom: -3px; display: grid; place-items: center;
-  width: 18px; height: 18px; background: #10202e; color: var(--accent); border: 1px solid var(--ui-border);
+  width: 18px; height: 18px; background: rgb(var(--classic-panel, 16 32 46)); color: var(--accent); border: 1px solid var(--ui-border);
   border-radius: 50%; pointer-events: none; transition: transform .16s;
 }
 .reaction-corner svg { width: 11px; height: 11px; }
 .room-member-avatar-button:is(:hover, [aria-expanded='true']) .reaction-corner { transform: scale(1.18); }
-.room-member-popover.reaction-picker {
+:root .room-member-popover.reaction-picker[popover] {
+  --picker-bg: color-mix(in srgb, var(--accent) 7%, rgb(var(--classic-panel, 16 32 46)));
   width: min(276px, calc(100vw - 16px)); padding: 10px; border: 1px solid var(--ui-border);
-  border-radius: 15px; box-shadow: 0 14px 40px #0006; background: #10202e;
+  border-radius: 15px; background: var(--picker-bg); box-shadow: 0 10px 28px #01081355, inset 0 1px #ffffff0a;
+  transform-origin: var(--anchor-x) top;
 }
+:root .room-member-popover.reaction-picker[data-compact] {
+  width: max-content; max-width: calc(100vw - 16px); padding: 0; overflow: visible;
+  border-radius: 12px; box-shadow: 0 5px 16px #01081342, inset 0 1px #ffffff0d;
+}
+.reaction-picker[data-compact]::before {
+  content: ''; position: absolute; left: clamp(14px, var(--anchor-x), calc(100% - 14px)); top: -5px;
+  width: 8px; height: 8px; translate: -50% 0; rotate: 45deg; background: var(--picker-bg);
+  border-top: 1px solid var(--ui-border); border-left: 1px solid var(--ui-border); pointer-events: none;
+}
+.reaction-picker[data-side='top'][data-compact]::before { top: auto; bottom: -5px; rotate: 225deg; }
+.reaction-picker[data-side='right'][data-compact]::before { top: 50%; left: 0; translate: -50% -50%; rotate: -45deg; }
+.reaction-picker .reaction-open, .reaction-picker .reaction-unavailable {
+  gap: 6px; min-height: 34px; padding: 0 8px 0 11px; border-radius: 11px;
+  font: 500 13px/1.3 'Microsoft YaHei UI', sans-serif; color: #f5f8fc; white-space: nowrap;
+}
+.reaction-picker .reaction-unavailable { display: flex; align-items: center; margin: 0; padding-right: 13px; font-weight: 400; }
+.reaction-picker .reaction-open svg:first-child, .reaction-unavailable svg { width: 17px; height: 17px; color: var(--accent); }
+.reaction-picker .reaction-open svg:last-child { width: 14px; height: 14px; color: var(--muted); }
+.reaction-picker .reaction-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (pointer: coarse) { .reaction-picker .reaction-open { min-height: 44px; } }
 .reaction-picker > header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 4px; min-height: 32px; }
 .reaction-picker > header strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
 .reaction-picker > header span, .reaction-picker p { color: var(--muted); font-size: 12px; flex-shrink: 0; }
 .reaction-picker p { margin: 4px; }
 .reaction-picker p.error { color: #ffb4ae; }
 .reaction-picker button { display: flex; align-items: center; justify-content: center; border: 0; border-radius: 8px; background: transparent; cursor: pointer; }
-.reaction-picker > header button { flex-shrink: 0; color: var(--accent); font-size: 13px; gap: 5px; padding: 8px; }
-.reaction-picker > header button svg { width: 15px; height: 15px; }
 .reaction-picker button:disabled { opacity: .6; cursor: default; }
 .reaction-picker button:is(:hover, :focus-visible):enabled { background: var(--ui-hover); }
 .reaction-amount { display: flex; align-items: center; gap: 3px; padding: 3px; margin: 4px 1px 10px; background: #030a1466; border-radius: 10px; }
@@ -95,6 +115,9 @@
 .reaction-projectile[data-gift='pan'] svg { animation: pan-clang .32s calc(.49s + var(--delay)); }
 .reaction-projectile[data-gift='pardon'] svg { filter: drop-shadow(0 0 7px #ffca47); }
 @media (prefers-reduced-motion: no-preference) {
+  .reaction-open svg { transition: transform .18s ease; }
+  .reaction-open:hover svg:first-child { transform: rotate(-12deg); }
+  .reaction-open:hover svg:last-child { transform: translateX(2px); }
   .reaction-options button svg { transition: transform .18s; }
   .reaction-options button:hover svg { transform: translateY(-2px) rotate(var(--angle)) scale(1.12); }
   .reaction-picker:popover-open { animation: gift-show .16s ease-out; }

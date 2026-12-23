@@ -15,10 +15,28 @@ export function useMemberPopover() {
     function position() {
       const box = trigger.current.getBoundingClientRect()
       const right = Math.min(innerWidth, document.body.getBoundingClientRect().right)
-      const left = Math.min(box.left, right - panel.offsetWidth - 8)
-      const top = box.bottom + panel.offsetHeight + 16 <= innerHeight
-        ? box.bottom + 8 : box.top - panel.offsetHeight - 8
-      panel.style.left = `${Math.max(8, left)}px`
+      const center = box.left + box.width / 2
+      const anchor = panel.dataset.anchor === 'center' ? center - panel.offsetWidth / 2 : box.left
+      const member = panel.hasAttribute('data-compact') ? trigger.current.closest('.room-member-rows > li') : null
+      const slot = member?.getBoundingClientRect()
+      const stacked = member?.querySelector('.room-member-info')?.getBoundingClientRect().top >= box.bottom
+      const bottom = stacked ? slot.bottom : box.bottom
+      let left = Math.max(8, Math.min(anchor, right - panel.offsetWidth - 8))
+      const below = bottom + panel.offsetHeight + 16 <= innerHeight
+      let top = below ? bottom + 8 : box.top - panel.offsetHeight - 8
+      let side = below ? 'bottom' : 'top'
+      if (member && !stacked) {
+        const labels = member.querySelectorAll('.room-member-heading > *, .room-member-hex-line > *, .room-member-city-role, .room-member-prediction')
+        const afterLabels = Math.max(box.right, ...Array.from(labels, label => label.getBoundingClientRect().right)) + 12
+        if (afterLabels + panel.offsetWidth <= Math.min(slot.right, right - 8)) {
+          left = afterLabels
+          top = box.top + (box.height - panel.offsetHeight) / 2
+          side = 'right'
+        }
+      }
+      panel.dataset.side = side
+      panel.style.setProperty('--anchor-x', `${center - left}px`)
+      panel.style.left = `${left}px`
       panel.style.top = `${Math.max(8, Math.min(top, innerHeight - panel.offsetHeight - 8))}px`
       panel.style.visibility = 'visible'
     }
