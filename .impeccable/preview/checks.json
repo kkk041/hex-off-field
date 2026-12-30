@@ -1,0 +1,53 @@
+{
+  "checks": [
+    {
+      "name": "room",
+      "overflow": false,
+      "title": "开黑房间",
+      "columns": "none"
+    },
+    {
+      "name": "cards",
+      "overflow": false,
+      "title": "海克斯牌库",
+      "columns": "172.594px 172.594px 172.609px 172.594px 172.609px"
+    },
+    {
+      "name": "history",
+      "overflow": false,
+      "title": "对局战绩",
+      "columns": "none"
+    },
+    {
+      "name": "profile",
+      "overflow": false,
+      "title": "个人中心",
+      "columns": "none"
+    },
+    {
+      "name": "admin",
+      "overflow": false,
+      "title": "管理后台",
+      "columns": "none"
+    },
+    {
+      "name": "room-after-navigation",
+      "overflow": false,
+      "title": "开黑房间",
+      "columns": "none"
+    },
+    {
+      "name": "mobile-room",
+      "overflow": false,
+      "title": "开黑房间",
+      "columns": "none"
+    },
+    {
+      "name": "mobile-cards",
+      "overflow": false,
+      "title": "海克斯牌库",
+      "columns": "110.328px 110.328px 110.344px"
+    }
+  ],
+  "errors": []
+}

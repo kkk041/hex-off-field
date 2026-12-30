@@ -109,16 +109,21 @@
     width: min(274px,calc(100vw - 16px)); max-height: calc(100dvh - 16px);
     overflow: auto; overscroll-behavior: contain; color: #edf6ff;
   }
-  .room-manager-row { display: flex; align-items: center; gap: 10px; min-height: 54px; padding: 6px 0; }
+  .room-member-popover.room-management-panel { width: min(360px,calc(100vw - 16px)); max-height: min(440px,calc(100dvh - 16px)); }
+  .room-manager-group h3 { margin: 0; padding: 10px 0 2px; font-size: 12px; font-weight: 600; color: var(--accent); }
+  .room-manager-group + .room-manager-group { border-top: 1px solid var(--ui-divider); }
+  .room-manager-row { display: flex; align-items: center; gap: 8px; min-height: 50px; padding: 6px 0; }
   .room-manager-row + .room-manager-row { border-top: 1px solid var(--ui-divider); }
   .room-manager-row .avatar { flex: none; width: 32px; height: 32px; font-size: 14px; }
   .room-manager-row strong { flex: 1; min-width: 0; font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
   .room-manager-row button {
-    display: inline-flex; align-items: center; gap: 5px; padding: 8px; border: 0;
+    display: inline-flex; align-items: center; gap: 5px; padding: 8px 6px; border: 0; white-space: nowrap;
     border-radius: 8px; color: #ffacb3; background: transparent; font-size: 12px; cursor: pointer;
   }
   .room-manager-row button svg { width: 15px; height: 15px; }
   .room-manager-row button:is(:hover,:focus-visible) { background: #ff808b20; color: #ffc5c9; }
+  .room-manager-row .room-transfer-button { color: var(--accent); }
+  .room-manager-row .room-transfer-button:is(:hover,:focus-visible) { background: var(--ui-hover); color: var(--accent); }
   .room-leave-dialog.room-kick-dialog { width: min(420px,calc(100vw - 32px)); padding: 26px; border: 1px solid var(--ui-border); border-radius: 12px; background: var(--ui-panel); box-shadow: 0 24px 80px #020c2380; }
   .room-kick-identity { display: flex; align-items: center; gap: 13px; margin-bottom: 16px; }
   .room-kick-identity .avatar { width: 38px; height: 38px; flex: none; font-size: 16px; border: 1px solid #526b80; }

@@ -87,6 +87,7 @@ impl Gameflow {
             let gameflow: Gameflow = serde_json::from_str(&json)
                 .map_err(|error| sqlx::Error::Decode(Box::new(error)))?;
             Ok(ObservedGameflow {
+                champions: gameflow.champions,
                 phase: gameflow.phase,
                 game_id: gameflow.game_id,
                 party_puuids: gameflow.party_puuids,
@@ -103,6 +104,8 @@ impl Gameflow {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ObservedGameflow {
+    #[serde(skip)]
+    pub(crate) champions: std::collections::BTreeMap<String, i64>,
     pub(crate) phase: GamePhase,
     pub(crate) game_id: Option<String>,
     updated_at: i64,

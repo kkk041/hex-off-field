@@ -6,6 +6,7 @@ import Avatar from './Avatar.jsx'
 import MemberActions from './MemberActions.jsx'
 import { TeammateAvatar } from './MatchReactions.jsx'
 import HexDraft from './HexDraft.jsx'
+import { useArchmageGuide } from './ArchmageGuide.jsx'
 import { AdventurePanel, RedPacketInbox } from './Adventure.jsx'
 import HexCardBadge from './HexCardBadge.jsx'
 import { requiresConsent, targetSelectionClosed } from './card-constraints.js'
@@ -218,16 +219,22 @@ function RoomTargets({ members, selections, invite, adventure }) {
   </section>
 }
 
-function SpectatorSeats({ spectators, spectating, openSeats, roomCode, pending, act, viewerId }) {
+function SpectatorSeats({ spectators, spectating, owner, openSeats, roomCode, pending, act, viewerId }) {
+  async function changeSeat(event) {
+    const menu = event.currentTarget.closest('details')
+    const action = spectating ? 'seat' : 'spectate'
+    if (await act(action, `/rooms/${action}`, { code: roomCode })) menu.open = false
+  }
   return <section className="room-spectators" aria-labelledby="spectator-title">
     <div className="room-spectator-heading">
-      <h2 id="spectator-title"><Eye aria-hidden="true" />观众席 <span>{spectators.length}</span></h2>
-      {spectating && <button type="button" className="button primary room-seat-button"
-        disabled={openSeats === 0 || !!pending}
-        onClick={() => act('seat', '/rooms/seat', { code: roomCode })}>
-        {pending === 'seat' ? '正在加入…' : openSeats ? '加入对战席' : '对战席已满'}
+      <h2 id="spectator-title"><Eye aria-hidden="true" />观战席 <span>{spectators.length}</span></h2>
+      {!owner && <button type="button" className="button primary room-seat-button"
+        disabled={(spectating && openSeats === 0) || !!pending} onClick={changeSeat}>
+        {spectating ? (pending === 'seat' ? '正在加入…' : openSeats ? '加入对战席' : '对战席已满')
+          : (pending === 'spectate' ? '正在切换…' : '进入观战席')}
       </button>}
     </div>
+    {owner && <p className="room-spectator-empty">房主需先转让房主身份才能观战。</p>}
     {spectators.length > 0 ? <ul className="room-spectator-list">
       {spectators.map(person => <li key={person.id} data-self={person.id === viewerId || undefined}>
         <Avatar person={person} /><span>{person.nickname}</span>
@@ -251,8 +258,8 @@ export default function Room({ room, user, pending, error: actionError, syncErro
   const [confirmLeave, setConfirmLeave] = useState(false)
   const [confirmFarewell, setConfirmFarewell] = useState(false)
   const farewellDialog = useRef(null)
-  const [kickTarget, setKickTarget] = useState(null)
-  const kickDialog = useRef(null)
+  const [memberAction, setMemberAction] = useState(null)
+  const memberDialog = useRef(null)
   const codeRef = useRef(null)
   const leaveDialog = useRef(null)
   const lastOpenedRound = useRef(null)
@@ -274,28 +281,31 @@ export default function Room({ room, user, pending, error: actionError, syncErro
   const openSeats = room.capacity - room.members.length
   const knownParty = room.members.some(member => member.inLolParty != null)
   const inParty = room.members.filter(member => member.inLolParty === true).length
-  const canManageMembers = owner && room.canKickMembers && !incomingBinding && room.members.length > 1
+  const spectators = room.spectators ?? []
+  const canManageMembers = owner && room.canKickMembers && !incomingBinding && (room.members.length > 1 || spectators.length > 0)
   const teammates = canManageMembers ? room.members.filter(member => member.id !== user.id) : []
-  const memberToKick = teammates.find(member => member.id === kickTarget)
-  function requestKick(id) {
+  const managedMember = canManageMembers && memberAction && (memberAction.spectator ? spectators : teammates)
+    .find(member => member.id === memberAction.id)
+  const transferring = memberAction?.action === 'transfer-owner'
+  function requestMemberAction(action) {
     clearError()
-    setKickTarget(id)
+    setMemberAction(action)
   }
   const canStart = owner && !choosing && !draft?.prepared && !targetSelectionClosed(room.gameflow?.phase)
   const farewellActive = room.farewellActive || (draft?.city === 'perfectFarewell' && !draft.settled)
   const notices = { unpaired: desktop ? '确认游戏账号后，即可自动同步对局。' : '同局队友开着桌面版，就能同步战绩。全员用网页时，由房主启动采集器。', offline: '暂时连不上游戏客户端，恢复后会继续同步。', waitingForLol: '等待国服 LOL 客户端登录。', accountMismatch: '当前 LOL 账号与所选账号不同，请到个人中心切换。', identityConflict: '请检查游戏昵称和标签。' }
   useEffect(() => {
-    if (!confirmLeave && !memberToKick && canChoose && lastOpenedRound.current !== draft.id) {
+    if (!confirmLeave && !managedMember && canChoose && lastOpenedRound.current !== draft.id) {
       lastOpenedRound.current = draft.id
       setModalOpen(true)
     }
-  }, [confirmLeave, canChoose, draft?.id, memberToKick?.id])
+  }, [confirmLeave, canChoose, draft?.id, managedMember?.id])
   useEffect(() => {
-    if (!confirmLeave && !memberToKick && canChoose && endedInviteId != null && lastClosedInvite.current !== endedInviteId) {
+    if (!confirmLeave && !managedMember && canChoose && endedInviteId != null && lastClosedInvite.current !== endedInviteId) {
       lastClosedInvite.current = endedInviteId
       setModalOpen(true)
     }
-  }, [canChoose, confirmLeave, endedInviteId, memberToKick?.id])
+  }, [canChoose, confirmLeave, endedInviteId, managedMember?.id])
   useEffect(() => {
     if (!confirmLeave) return
     const element = leaveDialog.current
@@ -312,15 +322,19 @@ export default function Room({ room, user, pending, error: actionError, syncErro
     if (selected) setModalOpen(false)
   }, [selected?.id, draft?.id])
   useEffect(() => {
-    if (kickTarget != null && !memberToKick) setKickTarget(null)
-  }, [kickTarget, memberToKick])
+    if (memberAction && !managedMember) setMemberAction(null)
+  }, [memberAction, managedMember])
   useEffect(() => {
-    if (memberToKick?.id == null) return
-    const element = kickDialog.current
+    if (managedMember?.id == null) return
+    const element = memberDialog.current
     element.showModal()
     return () => element.close()
-  }, [memberToKick?.id])
-  function closeKick() { clearError(); setKickTarget(null) }
+  }, [managedMember?.id])
+  function closeMemberDialog() { clearError(); setMemberAction(null) }
+  async function confirmMemberAction() {
+    const { action, id } = memberAction
+    if (await act(action, `/rooms/${action}`, { roomCode: room.code, userId: id })) setMemberAction(null)
+  }
   async function copy() {
     try { await navigator.clipboard.writeText(room.code); setCopyStatus('已复制') }
     catch { codeRef.current?.select(); setCopyStatus('已选中，请手动复制') }
@@ -374,11 +388,11 @@ export default function Room({ room, user, pending, error: actionError, syncErro
               <LogOut aria-hidden="true" /><span>离开房间</span>
             </button>
   const notice = <details className="room-sidebar-footer"><summary>同步帮助</summary>{(owner || desktop) && !room.gameflow && notices[collectorStatus] && <p role="status">{notices[collectorStatus]}</p>}{!spectating && !user.riotId && <button className="button quiet" onClick={openSettings}>确认游戏账号</button>}</details>
-  const roomActionError = error && !['leave', 'kick', 'draft-start', 'draft-binding', 'farewell', 'reaction'].includes(error.action) && <p className="error room-action-error" role="alert">{error.message}</p>
+  const roomActionError = error && !['leave', 'kick', 'transfer-owner', 'draft-start', 'draft-binding', 'farewell', 'reaction'].includes(error.action) && <p className="error room-action-error" role="alert">{error.message}</p>
   const progress = draft && <div className="room-lock-progress"><span>本轮已准备</span><strong>{draft.locked} / {draft.participants}</strong><i style={{ '--progress': `${draft.locked / Math.max(1, draft.participants) * 100}%` }} /></div>
   const result = room.latestGame && <RoomResult key={`${room.code}/${room.latestGame.platformId}/${room.latestGame.gameId}`}
     latestGame={room.latestGame} viewerId={user.id} gameflow={room.gameflow} lowestDamageEffect={user.lowestDamageEffect} />
-  const spectatorSeats = <SpectatorSeats spectators={room.spectators ?? []} spectating={spectating} openSeats={openSeats}
+  const spectatorSeats = <SpectatorSeats spectators={spectators} owner={owner} spectating={spectating} openSeats={openSeats}
     roomCode={room.code} pending={pending} act={act} viewerId={user.id} />
   const spectatorWaiting = <section className="room-awaiting-game"><div className="room-awaiting-symbol"><Eye aria-hidden="true" /></div><h2>你正在观战</h2><p>房间打完后，这里会显示赛果。</p></section>
   const network = <div className="room-studio-network"><RoomNetworkStatus responseMs={siteResponseMs} syncError={syncError} /></div>
@@ -390,7 +404,8 @@ export default function Room({ room, user, pending, error: actionError, syncErro
   </button>
   const draftError = error?.action.startsWith('draft-') && error.action !== 'draft-binding' ? error : null
 
-  const draftVisible = modalOpen && !confirmLeave && !confirmFarewell && !incomingBinding && !memberToKick && !!(canChoose || selected)
+  const draftVisible = modalOpen && !confirmLeave && !confirmFarewell && !incomingBinding && !managedMember && !!(canChoose || selected)
+  const archmage = useArchmageGuide(room, user.id, syncError)
 
   return <main id="main" className="frame workspace room-page room-studio">
     <h1 className="visually-hidden" tabIndex={-1} ref={heading}>开黑房间</h1>
@@ -399,7 +414,7 @@ export default function Room({ room, user, pending, error: actionError, syncErro
         <header>
           {flow}{invite}
           {canManageMembers
-            ? <MemberActions teammates={teammates} capacity={room.capacity} pending={pending} onRemove={requestKick} />
+            ? <MemberActions teammates={teammates} spectators={spectators} capacity={room.capacity} pending={pending} onAction={requestMemberAction} />
             : <span className="room-member-count">{room.members.length} / {room.capacity}</span>}
           <div className="room-header-status">
             <details data-dismiss-outside className="room-header-spectators">
@@ -434,6 +449,7 @@ export default function Room({ room, user, pending, error: actionError, syncErro
         <RoomJourney room={room} syncError={syncError} />
       </section>
       <div className="room-session-notices">
+        {!draftVisible && archmage}
         <RoomDiagnostics connection={owner && !syncError && !room.gameflow && !choosing && notices[collectorStatus]}
           collectorStatus={collectorStatus} members={room.members} userId={user.id} openSettings={openSettings} />
         {farewellMessage && <div className="room-selection-reminder" role="status"><div><Castle aria-hidden="true" /><span>{farewellMessage}</span></div></div>}
@@ -448,7 +464,7 @@ export default function Room({ room, user, pending, error: actionError, syncErro
     <dialog ref={leaveDialog} className="room-leave-dialog" aria-labelledby="room-leave-title" aria-describedby="room-leave-description"
       onCancel={event => { event.preventDefault(); if (!pending) setConfirmLeave(false) }}>
       <h2 id="room-leave-title">确定离开房间？</h2>
-      <p id="room-leave-description">{spectating ? '离开观众席并返回大厅。' : room.members.length === 1 ? '你是最后一位队友，离开后房间会关闭。'
+      <p id="room-leave-description">{spectating ? '离开观战席并返回大厅。' : room.members.length === 1 ? '你是最后一位队友，离开后房间会关闭。'
         : owner ? '离开后，房主会交给另一位队友。' : '离开后，可以用房间码重新加入。'}</p>
       {error?.action === 'leave' && <p className="error" role="alert">{error.message}</p>}
       <div className="room-leave-actions">
@@ -458,16 +474,17 @@ export default function Room({ room, user, pending, error: actionError, syncErro
         </button>
       </div>
     </dialog>
-    {memberToKick && <dialog ref={kickDialog} className="room-leave-dialog room-kick-dialog" aria-labelledby="room-kick-title" aria-describedby="room-kick-description"
-      onCancel={event => { event.preventDefault(); if (!pending) closeKick() }}>
-      <div className="room-kick-identity"><Avatar person={memberToKick} /><h2 id="room-kick-title">将 {memberToKick.nickname} 移出房间？</h2></div>
-      <p id="room-kick-description">对方会回到大厅，之后仍可凭房间码加入。</p>
-      {error?.action === 'kick' && <p className="error" role="alert">{error.message}</p>}
+    {managedMember && <dialog ref={memberDialog} className="room-leave-dialog room-kick-dialog" aria-labelledby="room-member-title" aria-describedby="room-member-description"
+      onCancel={event => { event.preventDefault(); if (!pending) closeMemberDialog() }}>
+      <div className="room-kick-identity"><Avatar person={managedMember} /><h2 id="room-member-title">
+        {transferring ? `将房主转让给 ${managedMember.nickname}？` : `将${memberAction.spectator ? '观众' : '队员'} ${managedMember.nickname} 移出房间？`}
+      </h2></div>
+      <p id="room-member-description">{transferring ? '你将留在对战席，房间管理权限交给对方。' : '对方会回到大厅，之后仍可凭房间码加入。'}</p>
+      {error?.action === memberAction.action && <p className="error" role="alert">{error.message}</p>}
       <div className="room-leave-actions">
-        <button type="button" className="button quiet" autoFocus disabled={!!pending} onClick={closeKick}>取消</button>
-        <button type="button" className="button room-confirm-leave" disabled={!!pending}
-          onClick={() => act('kick', '/rooms/kick', { roomCode: room.code, userId: memberToKick.id })}>
-          {pending === 'kick' ? '正在移出…' : '确认移出'}
+        <button type="button" className="button quiet" autoFocus disabled={!!pending} onClick={closeMemberDialog}>取消</button>
+        <button type="button" className={transferring ? 'button primary' : 'button room-confirm-leave'} disabled={!!pending} onClick={confirmMemberAction}>
+          {transferring ? (pending === 'transfer-owner' ? '正在转让…' : '确认转让') : (pending === 'kick' ? '正在移出…' : '确认移出')}
         </button>
       </div>
     </dialog>}
@@ -487,10 +504,11 @@ export default function Room({ room, user, pending, error: actionError, syncErro
       </div>
     </dialog>}
     {!spectating && <DraftDialog open={draftVisible} close={() => setModalOpen(false)}>
+      {draftVisible && archmage}
       <HexDraft room={room} userId={user.id} isOwner={owner} pending={pending} error={draftError} act={act} visible={draftVisible} onPacket={setPacketSender} onClose={() => setModalOpen(false)} />
     </DraftDialog>}
     {!spectating && <RedPacketInbox key={draft?.id} room={room} userId={user.id} senderId={packetSender} select={setPacketSender}
-      onClose={() => setPacketSender(null)} blocked={!!(incomingBinding || confirmLeave || confirmFarewell || memberToKick)}
+      onClose={() => setPacketSender(null)} blocked={!!(incomingBinding || confirmLeave || confirmFarewell || managedMember)}
       pending={pending} error={error} act={act} />}
   </main>
 }

@@ -1,0 +1,103 @@
+.archmage {
+  container-type: inline-size;
+  color: #f4f7fa;
+  background: linear-gradient(110deg, #1d3040, #101c2a 68%);
+  border: 1px solid #ffffff24;
+  border-radius: 8px;
+  margin-block: 8px;
+  font-size: 13px;
+  line-height: 1.35;
+}
+.room-draft-dialog .archmage { margin: 0 0 16px; }
+.archmage-head, .archmage-skills, .archmage-switch, .archmage-build li, .archmage-haste {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.archmage-head { padding: 9px 14px; gap: 12px; flex-wrap: wrap; }
+.archmage-icon {
+  flex: none;
+  width: 29px;
+  aspect-ratio: 1;
+  background: #13212c url('./assets/archmage-icons.webp') no-repeat;
+  background-size: 1000% 1000%;
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1px #ffffff30;
+}
+.archmage-head > .archmage-icon { width: 36px; border-radius: 50%; outline: 1px solid #e6c78c; }
+.archmage-head > strong { font-size: 16px; }
+.archmage-head > strong span { margin-left: 10px; font-size: 13px; color: #efd49e; }
+.archmage button {
+  display: grid;
+  place-items: center;
+  background: transparent;
+  color: #c3ceda;
+  padding: 0 8px;
+  min-height: 28px;
+  border: 0;
+  border-radius: 5px;
+  font: inherit;
+  cursor: pointer;
+}
+.archmage-switch { background: #0004; gap: 2px; padding: 2px; border-radius: 6px; }
+.archmage button:hover { background: #ffffff17; }
+.archmage button[aria-pressed=true] { background: #415469; color: white; }
+.archmage-toggle { margin-left: auto; }
+.archmage-preview, .archmage-preview label { display: flex; align-items: center; gap: 8px; }
+.archmage-preview { margin-left: auto; color: #bccee0; font-size: 12px; }
+.archmage-preview select {
+  width: auto;
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid #ffffff30;
+  border-radius: 6px;
+  color: #f4f7fa;
+  background: #203449;
+  font: inherit;
+  cursor: pointer;
+}
+.archmage-preview + .archmage-toggle { margin-left: 0; }
+.archmage-toggle[aria-expanded=true] svg { transform: rotate(180deg); }
+.archmage-skills { color: #d5dfe9; }
+.archmage-skills b { color: #fff; font-size: 16px; }
+.archmage-skills svg { color: #9daec3; margin-inline: 4px; }
+.archmage-required { color: #dbc1ff; }
+.archmage-build {
+  --tone: #7de2bc;
+  display: grid;
+  grid-template-columns: 118px 126px minmax(0, 1fr);
+  align-items: center;
+  padding: 8px 15px;
+  border-top: 1px solid #ffffff17;
+  background: linear-gradient(90deg, color-mix(in srgb,var(--tone) 7%,transparent),transparent 50%);
+}
+.archmage-build[data-mage=true] { --tone: #d4afff; }
+.archmage-condition strong, .archmage-haste b { color: var(--tone); }
+.archmage-condition small { display: block; color: #c4cddd; font-size: 11px; }
+.archmage-haste { color: #c4cddd; font-size: 12px; }
+.archmage-haste b { font-size: 23px; font-variant-numeric: tabular-nums; }
+.archmage-build ol {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  margin: 0;
+  padding: 0;
+  gap: 6px;
+  list-style: none;
+  font-size: 12px;
+}
+@container (max-width: 940px) {
+  .archmage-build li { flex-direction: column; text-align: center; gap: 4px; }
+  .archmage-build { grid-template-columns: 108px 90px minmax(0, 1fr); }
+  .archmage-haste { flex-direction: column; align-items: flex-start; gap: 0; }
+}
+@container (max-width: 675px) {
+  .archmage-head { padding: 8px 10px; gap: 8px; }
+  .archmage-head > strong { font-size: 14px; }
+  .archmage-skills { order: 1; flex-basis: 100%; }
+  .archmage-required { order: 2; }
+  .archmage-build { grid-template-columns: 1fr auto; padding: 8px 10px; gap: 8px; }
+  .archmage-haste { flex-direction: row; align-items: center; gap: 5px; }
+  .archmage-build ol { grid-column: 1 / -1; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .archmage-build li { flex-direction: row; text-align: left; font-size: 11px; }
+  .archmage-build .archmage-icon { width: 24px; }
+}

@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react'
-import { ChevronDown, UserMinus } from 'lucide-react'
+import { ChevronDown, Crown, UserMinus } from 'lucide-react'
 import Avatar from './Avatar.jsx'
 import './friends.css'
 
@@ -60,23 +60,42 @@ export function useMemberPopover() {
   return { id, trigger, popover, open, setOpen }
 }
 
-export default function MemberActions({ teammates, capacity, pending, onRemove }) {
+export default function MemberActions({ teammates, spectators, capacity, pending, onAction }) {
   const { id, trigger, popover, open, setOpen } = useMemberPopover()
-  return <>
-    <button ref={trigger} type="button" className="room-member-manager" popoverTarget={id}
-      title="队员管理 · 移出队友" aria-haspopup="dialog" aria-expanded={open}>
-      队员管理 <span>{teammates.length + 1}/{capacity}</span><ChevronDown aria-hidden="true" />
-    </button>
-    <div ref={popover} id={id} popover="auto" role="dialog" aria-label="队员管理" className="room-member-popover"
-      onToggle={event => setOpen(event.newState === 'open')}>
-      {open && teammates.map(member => <div className="room-manager-row" key={member.id}>
+
+  function request(action, member, spectator) {
+    popover.current.hidePopover()
+    onAction({ action, id: member.id, spectator })
+  }
+
+  function group(members, spectator) {
+    if (!members.length) return null
+    return <section className="room-manager-group">
+      <h3>{spectator ? '观战席' : '对战席'}</h3>
+      {members.map(member => <div className="room-manager-row" key={member.id}>
         <Avatar person={member} />
-        <strong>{member.nickname}</strong>
+        <strong title={member.nickname}>{member.nickname}</strong>
+        {!spectator && <button type="button" className="room-transfer-button" disabled={!!pending}
+          aria-label={`转让房主给${member.nickname}`} aria-haspopup="dialog" onClick={() => request('transfer-owner', member, false)}>
+          <Crown aria-hidden="true" />转让房主
+        </button>}
         <button type="button" disabled={!!pending} aria-label={`移出${member.nickname}`} aria-haspopup="dialog"
-          onClick={() => { popover.current.hidePopover(); onRemove(member.id) }}>
+          onClick={() => request('kick', member, spectator)}>
           <UserMinus aria-hidden="true" />移出
         </button>
       </div>)}
+    </section>
+  }
+
+  return <>
+    <button ref={trigger} type="button" className="room-member-manager" popoverTarget={id}
+      title="转让房主、移出队员或观众" aria-haspopup="dialog" aria-expanded={open}>
+      队员管理 <span>{teammates.length + 1}/{capacity}</span><ChevronDown aria-hidden="true" />
+    </button>
+    <div ref={popover} id={id} popover="auto" role="dialog" aria-label="队员管理" className="room-member-popover room-management-panel"
+      onToggle={event => setOpen(event.newState === 'open')}>
+      {open && group(teammates, false)}
+      {open && group(spectators, true)}
     </div>
   </>
 }

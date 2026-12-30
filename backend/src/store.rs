@@ -36,7 +36,9 @@ pub enum StoreError {
     RoomMissing,
     RoomFull,
     NotSpectating,
+    OwnerCannotSpectate,
     RoomOwnerOnly,
+    InvalidTransferTarget,
     InvalidKickTarget,
     CollectorUnauthorized,
     CollectorForbidden,
@@ -203,6 +205,13 @@ struct Spectator {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+struct ChampionSelection {
+    champion_id: i64,
+    attempt_id: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Room {
     code: String,
     owner_id: i64,
@@ -214,6 +223,8 @@ pub struct Room {
     latest_game: Option<LatestRoomGame>,
     damage_leaders: RoomDamageLeaders,
     gameflow: Option<ObservedGameflow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    champion_selection: Option<ChampionSelection>,
     can_kick_members: bool,
     farewell_queued: bool,
     farewell_active: bool,
@@ -245,6 +256,21 @@ pub(crate) async fn find_viewed_room(
             (SELECT room_id FROM members WHERE user_id=?1),
             (SELECT room_id FROM room_spectators WHERE user_id=?1))",
     ).bind(user_id).fetch_optional(connection).await
+}
+
+async fn find_owned_room(
+    connection: &mut SqliteConnection,
+    actor_id: i64,
+    room_code: &str,
+) -> Result<RoomRow, StoreError> {
+    let room = find_viewed_room(connection, actor_id)
+        .await?
+        .filter(|room| room.code == room_code)
+        .ok_or(StoreError::RoomMissing)?;
+    if room.owner_id != actor_id {
+        return Err(StoreError::RoomOwnerOnly);
+    }
+    Ok(room)
 }
 
 pub(crate) async fn add_member(
@@ -691,6 +717,17 @@ impl Store {
                 _ => None,
             }.map(str::to_owned);
         }
+        let champion_selection = gameflow.as_ref()
+            .filter(|flow| !spectating && matches!(flow.phase, GamePhase::ChampSelect))
+            .and_then(|flow| {
+                let viewer = members.iter().find(|member| {
+                    member.id == user_id && member.identity_issue.is_none() && member.in_lol_party == Some(true)
+                })?;
+                Some(ChampionSelection {
+                    champion_id: *flow.champions.get(viewer.puuid.as_ref()?)?,
+                    attempt_id: flow.champ_select_id.clone(),
+                })
+            });
         if gameflow.as_ref().is_some_and(|flow| matches!(flow.phase, GamePhase::InProgress | GamePhase::InGame)) {
             for member in &mut members {
                 member.in_match = member.identity_verified && member.account_status.is_none()
@@ -709,6 +746,7 @@ impl Store {
             latest_game,
             damage_leaders,
             gameflow,
+            champion_selection,
             can_kick_members: room.owner_id == user_id,
             farewell_queued,
             farewell_active,
@@ -795,6 +833,60 @@ impl Store {
         Ok(())
     }
 
+    pub async fn move_to_spectators(&self, user_id: i64, code: &str) -> Result<(), StoreError> {
+        let mut tx = self.room_write().await?;
+        let room = find_viewed_room(&mut tx, user_id)
+            .await?
+            .filter(|room| room.code == code)
+            .ok_or(StoreError::RoomMissing)?;
+        if room.owner_id == user_id {
+            return Err(StoreError::OwnerCannotSpectate);
+        }
+        let removed = sqlx::query("DELETE FROM members WHERE user_id=? AND room_id=?")
+            .bind(user_id)
+            .bind(room.id)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+        if removed == 1 {
+            sqlx::query("INSERT INTO room_spectators (user_id,room_id,joined_at) VALUES (?,?,?)")
+                .bind(user_id)
+                .bind(room.id)
+                .bind(now())
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub async fn transfer_owner(
+        &self,
+        actor_id: i64,
+        room_code: &str,
+        target_id: i64,
+    ) -> Result<(), StoreError> {
+        let mut tx = self.room_write().await?;
+        let room = find_owned_room(&mut tx, actor_id, room_code).await?;
+        if target_id == actor_id {
+            return Err(StoreError::InvalidTransferTarget);
+        }
+        let updated = sqlx::query(
+            "UPDATE rooms SET owner_id=?1 WHERE id=?2
+             AND EXISTS (SELECT 1 FROM members WHERE room_id=?2 AND user_id=?1)",
+        )
+        .bind(target_id)
+        .bind(room.id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if updated != 1 {
+            return Err(StoreError::InvalidTransferTarget);
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
     pub async fn kick_member(
         &self,
         actor_id: i64,
@@ -802,15 +894,7 @@ impl Store {
         target_id: i64,
     ) -> Result<(), StoreError> {
         let mut tx = self.room_write().await?;
-        let room = find_room(&mut tx, actor_id)
-            .await?
-            .ok_or(StoreError::RoomMissing)?;
-        if room.code != room_code {
-            return Err(StoreError::RoomMissing);
-        }
-        if room.owner_id != actor_id {
-            return Err(StoreError::RoomOwnerOnly);
-        }
+        let room = find_owned_room(&mut tx, actor_id, room_code).await?;
         if target_id == actor_id {
             return Err(StoreError::InvalidKickTarget);
         }
@@ -820,8 +904,16 @@ impl Store {
             .execute(&mut *tx)
             .await?
             .rows_affected();
-        if removed != 1 {
-            return Err(StoreError::InvalidKickTarget);
+        if removed == 0 {
+            let spectators_removed = sqlx::query("DELETE FROM room_spectators WHERE room_id=? AND user_id=?")
+                .bind(room.id)
+                .bind(target_id)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+            if spectators_removed == 0 {
+                return Err(StoreError::InvalidKickTarget);
+            }
         }
         // Keep selected hands and saved game snapshots: removing someone from
         // the lobby must not erase their participation in a game already played.

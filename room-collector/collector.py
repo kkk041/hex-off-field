@@ -386,7 +386,8 @@ def gameflow_from_session(session):
     data = session.get("gameData")
     game_id = game_id_text(data.get("gameId")) if isinstance(data, dict) and phase in game_phases else None
     flow = {"phase": phase, "gameId": game_id}
-    if isinstance(data, dict):
+    # During selection only the current myTeam snapshot can confirm a pick or trade.
+    if phase != "ChampSelect" and isinstance(data, dict):
         champions = {}
         for team in (data.get("teamOne"), data.get("teamTwo")):
             champions.update(champion_roster(team))
@@ -413,9 +414,16 @@ def monitor_delay(config, gameflow):
 class PartyRoster:
     def __init__(self):
         self.recent = None
+        self.attempt = None
 
-    def observe(self, gameflow, read, owner_puuid):
+    def observe(self, gameflow, read, owner_puuid, selection_team=None):
         phase = gameflow and gameflow["phase"]
+        attempt = gameflow.get("champSelectId") if phase == "ChampSelect" else None
+        if self.attempt and (phase != "ChampSelect" or (attempt and self.attempt != attempt)):
+            self.recent = None
+            self.attempt = None
+        if attempt:
+            self.attempt = attempt
         if phase not in PARTY_PHASES:
             self.recent = None
             return
@@ -432,9 +440,14 @@ class PartyRoster:
         elif phase != "ChampSelect" and isinstance(members, list) and owner_puuid not in puuids:
             # The client explicitly stopped reporting the room owner in this party.
             self.recent = None
-        elif phase == "ChampSelect" and self.recent and time.monotonic() - self.recent[0] <= 30:
-            # The lobby endpoint can disappear before we sample Matchmaking or ReadyCheck.
-            gameflow["partyPuuids"] = self.recent[1]
+        elif phase == "ChampSelect" and self.recent and owner_puuid in self.recent[1]:
+            # Extend a confirmed party only while the same selection still accounts for it.
+            timestamp, party = self.recent
+            now = time.monotonic()
+            if now - timestamp <= 30:
+                gameflow["partyPuuids"] = party
+                if attempt and selection_team and set(party).issubset(selection_team):
+                    self.recent = (now, party)
 
 
 class AccountChanged(CollectorError):
@@ -468,6 +481,7 @@ def monitor_once(args, config, credentials, results, history_results=None, party
             gameflow = gameflow_from_session({"phase": phase})
         except CollectorError:
             pass
+    selection_team = set()
     if gameflow and gameflow["phase"] == "ChampSelect":
         try:
             selection = read("/lol-champ-select/v1/session")
@@ -476,12 +490,16 @@ def monitor_once(args, config, credentials, results, history_results=None, party
         attempt = game_id_text(selection.get("gameId")) if isinstance(selection, dict) else None
         if attempt:
             gameflow["champSelectId"] = attempt
-        if isinstance(selection, dict):
-            champions = champion_roster(selection.get("myTeam", []))
+        if isinstance(selection, dict) and isinstance(selection.get("myTeam"), list):
+            team = selection["myTeam"]
+            # A teammate can be in the selection session before choosing a champion.
+            selection_team = {row["puuid"] for row in team
+                              if isinstance(row, dict) and isinstance(row.get("puuid"), str)}
+            champions = champion_roster(team)
             if champions:
                 gameflow["champions"] = champions
     if party_roster is not None:
-        party_roster.observe(gameflow, read, identity["puuid"] if identity else config["puuid"])
+        party_roster.observe(gameflow, read, identity["puuid"] if identity else config["puuid"], selection_team)
     heartbeat = {"status": state, "gameflow": gameflow}
     if identity is not None:
         heartbeat["identity"] = identity

@@ -6,7 +6,7 @@ export const desktop = isTauri()
 const TAB_KEY = 'bridge-tab'
 const errorCopy = new Map([
   ['请求必须使用 JSON。', '这次操作没成功，请刷新后再试。'],
-  ['接口不存在。', '暂时打不开，请刷新后再试。'],
+  ['接口不存在。', '当前服务暂不支持此操作，请联系管理员更新服务。'],
 ])
 let tab
 

@@ -134,10 +134,12 @@ impl From<StoreError> for ApiError {
                 Self::new(StatusCode::NOT_FOUND, "找不到这个房间，请核对房间码。")
             }
             StoreError::RoomFull => Self::new(StatusCode::CONFLICT, "对战席已满，可以继续观战。"),
-            StoreError::NotSpectating => Self::new(StatusCode::CONFLICT, "你已不在观众席。"),
-            StoreError::RoomOwnerOnly => Self::new(StatusCode::FORBIDDEN, "只有房主可以移出队员。"),
+            StoreError::NotSpectating => Self::new(StatusCode::CONFLICT, "你已不在观战席。"),
+            StoreError::OwnerCannotSpectate => Self::new(StatusCode::CONFLICT, "请先转让房主，再进入观战席。"),
+            StoreError::RoomOwnerOnly => Self::new(StatusCode::FORBIDDEN, "只有房主可以管理房间成员。"),
+            StoreError::InvalidTransferTarget => Self::new(StatusCode::CONFLICT, "只能将房主转让给本房间对战席的其他队员。"),
             StoreError::InvalidKickTarget => {
-                Self::new(StatusCode::CONFLICT, "该队员已不在房间，或不能移出自己。")
+                Self::new(StatusCode::CONFLICT, "该成员已离开房间，或你选择了自己。")
             }
             StoreError::CollectorUnauthorized => Self::new(
                 StatusCode::UNAUTHORIZED,
@@ -320,6 +322,8 @@ pub(crate) fn router_with_release(
         .route("/rooms", post(create_room))
         .route("/rooms/join", post(join_room))
         .route("/rooms/seat", post(take_room_seat))
+        .route("/rooms/spectate", post(move_to_spectators))
+        .route("/rooms/transfer-owner", post(transfer_owner))
         .route("/rooms/invite", post(invite_to_room))
         .route("/rooms/invitations/respond", post(respond_room_invitation))
         .route("/rooms/leave", post(leave_room))
@@ -904,17 +908,40 @@ async fn take_room_seat(
     snapshot(&app, Some(user)).await
 }
 
+async fn move_to_spectators(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<JoinRequest>, JsonRejection>,
+) -> ApiResult<Json<Snapshot>> {
+    let user = require_user(&app, &headers).await?;
+    app.store.move_to_spectators(user.id, &json_body(body)?.code).await?;
+    snapshot(&app, Some(user)).await
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct KickRequest {
+struct RoomMemberRequest {
     room_code: String,
     user_id: i64,
+}
+
+async fn transfer_owner(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<RoomMemberRequest>, JsonRejection>,
+) -> ApiResult<Json<Snapshot>> {
+    let user = require_user(&app, &headers).await?;
+    let request = json_body(body)?;
+    app.store
+        .transfer_owner(user.id, &request.room_code, request.user_id)
+        .await?;
+    snapshot(&app, Some(user)).await
 }
 
 async fn kick_member(
     State(app): State<App>,
     headers: HeaderMap,
-    body: Result<Json<KickRequest>, JsonRejection>,
+    body: Result<Json<RoomMemberRequest>, JsonRejection>,
 ) -> ApiResult<Json<Snapshot>> {
     let user = require_user(&app, &headers).await?;
     let request = json_body(body)?;

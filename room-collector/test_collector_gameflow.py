@@ -6,6 +6,40 @@ from room_results import RoomResults
 
 
 class GameflowTests(unittest.TestCase):
+    def test_selection_follows_trades_and_never_reuses_game_data(self):
+        config = {"puuid": "host", "server": "http://127.0.0.1:5173", "token": "test-token"}
+        session = {"phase": "ChampSelect", "gameData": {"teamOne": [{"puuid": "host", "championId": 81}]}}
+        with patch("collector.probe_lcu", return_value=((1, "test"), {"puuid": "host"})), \
+                patch("collector.bind_once"), patch("collector.web_request") as web, \
+                patch("collector.lcu_request") as read:
+            for host, guest in [(53, 22), (22, 53), (0, 53)]:
+                team = [{"puuid": "host", "championId": host, "championPickIntent": 81},
+                        {"puuid": "guest", "championId": guest}]
+                read.side_effect = [session, {"gameId": 123, "myTeam": team}]
+                collector.monitor_once(None, config, None, Mock())
+                expected = {"guest": guest}
+                if host:
+                    expected["host"] = host
+                self.assertEqual(web.call_args.args[3]["gameflow"]["champions"], expected)
+            for selection in [collector.CollectorError("cancelled"), {"gameId": 456, "myTeam": []}]:
+                read.side_effect = [session, selection]
+                collector.monitor_once(None, config, None, Mock())
+                self.assertNotIn("champions", web.call_args.args[3]["gameflow"])
+
+    def test_confirmed_party_can_survive_long_selection_but_not_a_new_attempt(self):
+        roster = collector.PartyRoster()
+        read = Mock(return_value=[{"puuid": "host"}, {"puuid": "guest"}])
+        with patch("collector.time.monotonic", side_effect=[0, 20, 40, 60]):
+            roster.observe({"phase": "ReadyCheck"}, read, "host")
+            read.side_effect = collector.CollectorError("not available")
+            for picks in [{"host": 22}, {"host": 22, "guest": 53}, {"host": 53, "guest": 22}]:
+                flow = {"phase": "ChampSelect", "champSelectId": "123", "champions": picks}
+                roster.observe(flow, read, "host", {"host", "guest", "other"})
+                self.assertEqual(flow["partyPuuids"], ["guest", "host"])
+            new_flow = {"phase": "ChampSelect", "champSelectId": "456"}
+            roster.observe(new_flow, read, "host")
+            self.assertNotIn("partyPuuids", new_flow)
+
     def test_champion_roster_carries_only_valid_identity_and_hero_pairs(self):
         rows = [{"puuid": "player-1", "championId": 22}, {"puuid": "player-2", "championId": 16},
                 {"puuid": "", "championId": 1}, {"puuid": "player-3", "championId": True},

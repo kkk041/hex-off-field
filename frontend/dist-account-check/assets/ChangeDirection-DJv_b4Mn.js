@@ -1,0 +1,1 @@
+import{j as s}from"./index-CFus4ZOh.js";const r={up:"↑",down:"↓"};function i({direction:n,label:a}){return Object.hasOwn(r,n)?s.jsxs("span",{className:"change-direction","data-direction":n,children:[s.jsx("span",{"aria-hidden":"true",children:r[n]}),a&&s.jsx("span",{className:"visually-hidden",children:a})]}):null}export{i as C};

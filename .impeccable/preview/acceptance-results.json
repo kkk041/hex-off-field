@@ -1,0 +1,67 @@
+[
+  {
+    "name": "房间精简与同步图标",
+    "ok": true
+  },
+  {
+    "name": "踢人浮层与取消无布局抖动",
+    "ok": true
+  },
+  {
+    "name": "战绩切换与展开",
+    "ok": true
+  },
+  {
+    "name": "room全站好友抽屉",
+    "ok": true
+  },
+  {
+    "name": "cards全站好友抽屉",
+    "ok": true
+  },
+  {
+    "name": "history全站好友抽屉",
+    "ok": true
+  },
+  {
+    "name": "profile全站好友抽屉",
+    "ok": true
+  },
+  {
+    "name": "admin全站好友抽屉",
+    "ok": true
+  },
+  {
+    "name": "牌库选中详情及金紫分类",
+    "ok": true
+  },
+  {
+    "name": "透明度端点与五页面滚动",
+    "ok": true
+  },
+  {
+    "name": "room窄屏",
+    "ok": true
+  },
+  {
+    "name": "cards窄屏",
+    "ok": true
+  },
+  {
+    "name": "history窄屏",
+    "ok": true
+  },
+  {
+    "name": "profile窄屏",
+    "ok": true
+  },
+  {
+    "name": "admin窄屏",
+    "ok": true
+  },
+  {
+    "name": "浏览器运行错误",
+    "ok": true,
+    "errors": []
+  }
+]

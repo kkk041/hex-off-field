@@ -1,0 +1,25 @@
+Generated with the user-authorized openai-image MCP. Visual concept only; sample statistics are illustrative.
+
+Use case: ui-mockup.
+Create ONE high-fidelity Chinese desktop app UI design preview for HexOffField, focused on the expanded post-game damage settlement area. Landscape 1536x1024, flat straight-on crisp screenshot, realistic implementable React interface, no perspective, no device frame, no annotated design sheet. This is a proposed redesign of existing crowded details, not a marketing landing page.
+Visual style: refined Apple macOS/iOS controls adapted to a dark League of Legends companion app. Subdued blurred icy blue bridge backdrop, deep navy glass panels with sufficiently opaque backing for sharp Chinese text, thin low-contrast dividers, restrained corner radii 12px, excellent spacing and aligned tabular numerals, familiar Chinese sans serif. White main text, muted slate secondary text, mint positive values, coral negative values, soft gold only for hex/city identity. Small clean outline icons. No excessive cards within cards, no ornamental numbering, no giant titles. All supplied Chinese copy must render correctly.
+
+Composition:
+Fill the image with one comfortably spacious settlement panel with 36px outer margins. Top left small title '最近一局战绩'. A compact segmented control underneath '海克斯结算' selected and '原始战绩'. At right '数据表' selected and '图表'.
+
+A compact city summary below the toolbar, about 135px tall. Header gold small castle icon and '城邦 · 孤立无援', right understated gold status '孤立者胜出'. Beneath, balanced two-column comparison: left muted label '四人团队', large number '56,901', small explanation '227,602 ÷ 4 人'; right label '孤立者 · 老B毛', large number '90,184', small explanation '69,372 × 130%'. A single subtle link '查看成员伤害' with chevron at bottom left. No player roster repeated here.
+
+Below this is one expanded player settlement card, main focus. Summary row: small round champion portrait emblem (generic fantasy armored warrior, no external copyrighted portrait necessary), 'kkk' with small '我' tag, tasteful tiny gold outlined '战神' pill and muted '团队' pill. To the right horizontally aligned original '原始伤害 69,629', mint '净变化 −12,728' MUST use coral for negative value, final bold '最终伤害 56,901', far right '收起' chevron. A small subdued coral '伤害最低' marker near name, NO large chains across text. If red chains are used, only extremely faint peripheral fragments at card corners at 8% opacity, nothing intersecting characters.
+
+Expanded content uses TWO flat calculation rows below the summary, aligned like a high-quality settings list:
+row 1: gold hex icon, '战神', secondary '19 次击杀 · 累计加成 13.3%', right mint '+9,260', a small chevron indicating that its calculation is expanded.
+Under row 1, a single inset quiet dark-blue disclosure region about 76px tall, no giant heading. Show exactly:
+'69,629 × 19 × 0.7% = 9,260'
+Below it in small muted type '加成向下取整'
+At its far right show '结算后 78,889'. Preserve all digits. The arithmetic is rounded down.
+row 2: small castle icon, '孤立无援', secondary '团队成员 · 按四人平均伤害结算', right coral '−21,988', a subtle link '查看城邦计算'. No repeated full roster or full city rules.
+Bottom of this card small muted text '最终伤害' and prominent readable '56,901' aligned right only if it fits without redundancy; preferably OMIT this bottom total because it already exists in summary.
+
+Last a SECOND compact player card lower down demonstrating an alternative hex type. Name '刚哥', muted pill '肉身成圣', values '原始伤害 42,000' and '最终伤害 56,901'. Its expanded section is compact with two rows: first '肉身成圣' / '承受伤害 90,000 × 80%' / '替换为 72,000'; second '孤立无援' / '按团队平均伤害结算' / '调整为 56,901'. This is a visual alternative demonstration using illustrative damage inputs, not another roster expansion. Keep it fully inside frame. Use consistent row structure, distinguish replacement from additive arithmetic.
+
+Hierarchy is critical: the damage results dominate, actual effect explanations are one line, only one deeper calculation disclosed. Do not repeat card rule paragraphs. No author names, no developer terms, no backend field names, no English UI labels except HexOffField. Chinese must be highly legible. All text and panels fully inside canvas, no cropping.

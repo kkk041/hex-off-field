@@ -1,0 +1,10 @@
+{
+  "checks": [
+    "menu exclusivity, outside click, Escape and fixed transparency",
+    "profile sections, inline validation, select click and keyboard",
+    "uncontrolled form select and nested Escape",
+    "library filter controlled select",
+    "four profile sections and select at 390px"
+  ],
+  "errors": []
+}

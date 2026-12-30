@@ -1,0 +1,11 @@
+{
+  "checks": [
+    "close animation and focus button",
+    "close animation and focus escape",
+    "close animation and focus backdrop",
+    "reduced motion",
+    "presets and slider keyboard",
+    "four themes and four backgrounds solid statistics"
+  ],
+  "errors": []
+}

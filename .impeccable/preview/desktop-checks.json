@@ -1,0 +1,30 @@
+{
+  "checks": [
+    {
+      "name": "desktop-room",
+      "overflow": false,
+      "rail": true
+    },
+    {
+      "name": "desktop-cards",
+      "overflow": false,
+      "rail": true
+    },
+    {
+      "name": "desktop-history",
+      "overflow": false,
+      "rail": true
+    },
+    {
+      "name": "desktop-profile",
+      "overflow": false,
+      "rail": true
+    },
+    {
+      "name": "desktop-admin",
+      "overflow": false,
+      "rail": true
+    }
+  ],
+  "errors": []
+}

@@ -421,6 +421,31 @@ async fn only_room_owner_can_kick_a_current_teammate_without_erasing_hands() {
             .len(),
         3
     );
+
+    let seat = json!({"code":code});
+    assert_eq!(api.post("/rooms/spectate", seat.clone(), owner).await.status(), 409);
+    for _ in 0..2 {
+        assert_eq!(api.post("/rooms/spectate", seat.clone(), other).await.status(), 200);
+    }
+    assert_eq!(api.state(other).await["room"]["spectating"], true);
+    assert_eq!(api.state(owner).await["room"]["spectators"].as_array().unwrap().len(), 1);
+    assert_eq!(api.post("/rooms/seat", seat.clone(), other).await.status(), 200);
+    assert_eq!(api.state(other).await["room"]["spectating"], false);
+    assert_eq!(api.post("/rooms/spectate", seat, other).await.status(), 200);
+
+    let transfer = "/rooms/transfer-owner";
+    let target = |id: i64| json!({"roomCode":code,"userId":id});
+    assert_eq!(api.post(transfer, target(*owner_id), guest).await.status(), 403);
+    for invalid in [*owner_id, *other_id, *outsider_id] {
+        assert_eq!(api.post(transfer, target(invalid), owner).await.status(), 409);
+    }
+    assert_eq!(api.post(transfer, target(*guest_id), owner).await.status(), 200);
+    assert_eq!(api.state(owner).await["room"]["canKickMembers"], false);
+    assert_eq!(api.state(guest).await["room"]["ownerId"], *guest_id);
+    assert_eq!(api.post("/rooms/kick", target(*other_id), owner).await.status(), 403);
+    assert_eq!(api.post("/rooms/kick", target(*other_id), guest).await.status(), 200);
+    assert!(api.state(other).await["room"].is_null());
+    assert_eq!(api.state(guest).await["room"]["spectators"], json!([]));
 }
 
 #[tokio::test]
@@ -2788,12 +2813,23 @@ async fn desktop_members_collect_for_web_host_and_concurrent_reports_settle_once
     let solo = json!({"status":"ready","gameflow":{"phase":"Lobby","partyPuuids":["lcu-2"]}});
     assert_eq!(api.bearer(heartbeat_path, Some(solo), &tokens[0]).await.status(), heartbeat_status);
     assert!(api.state(host_cookie).await["room"]["gameflow"].is_null());
-    let selecting = json!({"status":"ready","gameflow":{"phase":"ChampSelect","champSelectId":"54321","partyPuuids":["lcu-1","lcu-2","lcu-3"]}});
+    let mut selecting = json!({"status":"ready","gameflow":{"phase":"ChampSelect","champSelectId":"54321",
+        "partyPuuids":["lcu-1","lcu-2","lcu-3"],"champions":{"lcu-1":53,"lcu-2":22}}});
     for token in &tokens {
         assert_eq!(api.bearer(heartbeat_path, Some(selecting.clone()), token).await.status(), heartbeat_status);
     }
     let room = api.state(host_cookie).await["room"].clone();
     assert_eq!(room["gameflow"]["phase"], "ChampSelect");
+    assert_eq!(room["championSelection"], json!({"championId":53,"attemptId":"54321"}));
+    assert!(room["gameflow"].get("champions").is_none());
+    assert_eq!(api.state(first_cookie).await["room"]["championSelection"]["championId"], 22);
+    assert!(api.state(second_cookie).await["room"].get("championSelection").is_none());
+    selecting["gameflow"]["champions"] = json!({"lcu-1":22,"lcu-2":53});
+    for token in &tokens {
+        assert_eq!(api.bearer(heartbeat_path, Some(selecting.clone()), token).await.status(), heartbeat_status);
+    }
+    assert_eq!(api.state(host_cookie).await["room"]["championSelection"]["championId"], 22);
+    assert_eq!(api.state(first_cookie).await["room"]["championSelection"]["championId"], 53);
     assert!(room["draft"].is_object());
     sqlx::query("UPDATE hex_hands SET selected_slot = 0, locked_at = ? WHERE round_id = ?")
         .bind(now()).bind(room["draft"]["id"].as_i64().unwrap()).execute(&store.0).await.unwrap();
