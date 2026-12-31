@@ -1,3 +1,5 @@
+import { invoke } from '@tauri-apps/api/core'
+import { desktop } from './api.js'
 import { useEffect, useState } from 'react'
 import { ArrowLeft, KeyRound, MailCheck, Send } from 'lucide-react'
 import { request } from './api.js'
@@ -69,6 +71,7 @@ export function SecurityForm({ purpose, maskedEmail, done, back }) {
     setError('')
     try {
       const result = await request(bind ? '/profile/email' : '/auth/password', { ...values, purpose })
+      if (desktop && !bind) await invoke('credentials', { action: 'clear' }).catch(() => {})
       done(result)
     } catch (err) { setError(err.message) }
     finally { setBusy(false) }

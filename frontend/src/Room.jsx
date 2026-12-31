@@ -1,3 +1,4 @@
+import { DraftPreference, restoreDraft } from './DesktopOptions.jsx'
 import { desktop } from './api.js'
 import { Fragment, lazy, useEffect, useRef, useState } from 'react'
 import { ArrowRight, ArrowUpRight, Castle, Check, ChevronDown, Copy, Crown, Crosshair, Ellipsis, Eye, Flame, Flower2, LogOut, Plus, Radio, Sparkles, Stamp, Swords, UserRoundSearch, UsersRound } from 'lucide-react'
@@ -71,7 +72,7 @@ function RoomDiagnostics({ connection, collectorStatus, members, userId, openSet
       <ChevronDown aria-hidden="true" />
     </summary>
     {connection && <section aria-label="自动发牌提醒">
-      <p>{connection} {download && <a href="/downloads/HexOffField-Collector.cmd" download>下载房主采集器</a>}</p>
+      <p>{connection} {download && <a href="/downloads/HexOffField-Collector.exe" download>下载房主采集器</a>}</p>
       <button type="button" className="button quiet" onClick={openSettings}>检查连接</button>
     </section>}
     {!!issues.length && <section aria-label="房间游戏账号提醒">
@@ -322,14 +323,6 @@ export default function Room({ room, user, pending, error: actionError, syncErro
     if (selected) setModalOpen(false)
   }, [selected?.id, draft?.id])
   useEffect(() => {
-    const open = () => setModalOpen(true)
-    window.addEventListener('hexofffield-open-draft', open)
-    return () => window.removeEventListener('hexofffield-open-draft', open)
-  }, [])
-  useEffect(() => {
-    if (desktop && canChoose && !selected) window.dispatchEvent(new Event('hexofffield-draft-reminder'))
-  }, [canChoose, desktop, selected?.id, draft?.id])
-  useEffect(() => {
     if (memberAction && !managedMember) setMemberAction(null)
   }, [memberAction, managedMember])
   useEffect(() => {
@@ -508,9 +501,10 @@ export default function Room({ room, user, pending, error: actionError, syncErro
         </button>
       </div>
     </dialog>}
-    {!spectating && <DraftDialog open={draftVisible} close={() => setModalOpen(false)}>
+    {!spectating && <DraftDialog open={draftVisible} close={() => { setModalOpen(false); restoreDraft() }}>
+      {desktop && <DraftPreference />}
       {draftVisible && archmage}
-      <HexDraft room={room} userId={user.id} isOwner={owner} pending={pending} error={draftError} act={act} visible={draftVisible} onPacket={setPacketSender} banquet={banquet} onClose={() => setModalOpen(false)} />
+      <HexDraft room={room} userId={user.id} isOwner={owner} pending={pending} error={draftError} act={act} visible={draftVisible} onPacket={setPacketSender} banquet={banquet} onClose={() => { setModalOpen(false); restoreDraft() }} />
     </DraftDialog>}
     {!spectating && <RedPacketInbox key={draft?.id} room={room} userId={user.id} senderId={packetSender} select={setPacketSender}
       onClose={() => setPacketSender(null)} blocked={!!(incomingBinding || confirmLeave || confirmFarewell || managedMember)}

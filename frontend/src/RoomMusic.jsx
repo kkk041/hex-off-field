@@ -28,13 +28,13 @@ function readVolume() {
     const saved = Number(localStorage.getItem(volumeKey))
     if (Number.isInteger(saved) && saved > 0 && saved <= 100) return saved
   } catch { /* Storage may be disabled. */ }
-  return 20
+  return 10
 }
 
 function readLoginVolume() {
   try {
     const saved = Number(localStorage.getItem(loginVolumeKey))
-    if (Number.isInteger(saved) && saved >= 0 && saved <= 100) return saved
+    if (Number.isInteger(saved) && saved > 0 && saved <= 100) return saved
   } catch { /* Storage may be disabled. */ }
   return 5
 }
@@ -222,7 +222,7 @@ export function RoomMusicProvider({ room, loginScreen, children }) {
       try { localStorage.setItem(loginVolumeKey, String(value)) } catch { /* Keep current setting in memory. */ }
     } else setVolume(value)
     if (!enabled || blocked) changeEnabled(true)
-    try { localStorage.setItem(volumeKey, String(value)) } catch { /* Keep the current setting in memory. */ }
+    if (!loginScreen) try { localStorage.setItem(volumeKey, String(value)) } catch { /* Keep the current setting in memory. */ }
   }
 
   return <RoomMusic.Provider value={{ enabled: enabled || cuePlaying, blocked, changeEnabled, volume: cueVolume ?? (loginScreen ? loginVolume : volume), changeVolume, loginScreen, cuePlaying }}>

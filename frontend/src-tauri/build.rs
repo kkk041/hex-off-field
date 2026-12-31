@@ -13,7 +13,7 @@ fn main() {
     );
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
-            "api_request",
+            "collector_mode", "credentials", "window_action", "api_avatar", "api_request",
             "collector_status",
             "collector_pair",
             "collector_stop",

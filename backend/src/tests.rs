@@ -1157,8 +1157,9 @@ async fn history_pages_filter_the_entire_dataset_and_keep_more_than_fifty_matche
         .await
         .unwrap();
     sqlx::query("INSERT INTO collectors(user_id,token_hash,puuid) VALUES(?,'collector-token','history-puuid')").bind(own.id).execute(&store.0).await.unwrap();
+    let base_time = now() - 9_000_000;
     for id in 1..=65 {
-        let game=serde_json::from_value(json!({"platformId":"HN1","gameId":id.to_string(),"startedAt":id*1000,"duration":900,"queueId":if id%2==0 {450}else{2400},"gameMode":"ARAM","players":[{"participantId":1,"teamId":100,"puuid":"history-puuid","riotId":"玩家#CN1","championId":22,"spells":[],"win":true,"stats":{"totalDamageDealtToChampions":10000}}]})).unwrap();
+        let game=serde_json::from_value(json!({"platformId":"HN1","gameId":id.to_string(),"startedAt":base_time+id*1000,"duration":900,"queueId":if id%2==0 {450}else{2400},"gameMode":"ARAM","players":[{"participantId":1,"teamId":100,"puuid":"history-puuid","riotId":"玩家#CN1","championId":22,"spells":[],"win":true,"stats":{"totalDamageDealtToChampions":10000}}]})).unwrap();
         store.save_history("collector-token", game).await.unwrap();
     }
     let first = store.history_page(own.id, 1, 10, None).await.unwrap();
@@ -1202,7 +1203,7 @@ async fn history_pages_filter_the_entire_dataset_and_keep_more_than_fifty_matche
 
     store.create_room(own.id).await.unwrap();
     let snapshot = json!([{"userId":own.id,"puuid":"history-puuid","nickname":"当时的昵称","riotId":"玩家#CN1"}]);
-    sqlx::query("INSERT INTO match VALUES('HN1','65',65000,900,'ARAM',12,2400,100)")
+    sqlx::query("INSERT INTO match VALUES('HN1','65',?,900,'ARAM',12,2400,100)").bind(base_time + 65000)
         .execute(&store.0).await.unwrap();
     sqlx::query("INSERT INTO match_player VALUES('HN1','65','history-puuid',1,'玩家#CN1',22,100,10000,'{}')")
         .execute(&store.0).await.unwrap();

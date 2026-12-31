@@ -6,7 +6,7 @@ import { localUpdates } from './dev-reload.mjs'
 import { musicApi } from './music-api.mjs'
 
 function localCollectorDownload() {
-  const downloads = new Set(['/downloads/HexOffField-Collector.cmd','/downloads/HexOffField-Setup-x64.exe','/downloads/HexOffField-Setup-x86.exe'])
+  const downloads = new Set(['/downloads/HexOffField-Collector.exe','/downloads/HexOffField-Collector.cmd','/downloads/HexOffField-Setup-x64.exe','/downloads/HexOffField-Setup-x86.exe'])
   function installDownload(server) {
     server.middlewares.use(async (request, response, next) => {
       if (!downloads.has(request.url) || !['GET', 'HEAD'].includes(request.method)) return next()

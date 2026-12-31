@@ -1,3 +1,4 @@
+import { ClosePrompt } from './DesktopOptions.jsx'
 import { createRoot } from 'react-dom/client'
 import App from './App.jsx'
 import { desktop } from './api.js'
@@ -11,4 +12,4 @@ import './series-themes.css'
 import './classic-themes.css'
 
 applySiteAppearance()
-createRoot(document.getElementById('root')).render(desktop ? <DesktopUpdates><App /></DesktopUpdates> : <App />)
+createRoot(document.getElementById('root')).render(desktop ? <><DesktopUpdates><App /></DesktopUpdates><ClosePrompt /></> : <App />)

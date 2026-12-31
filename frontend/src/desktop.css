@@ -69,12 +69,7 @@
   font-size: 14px;
 }
 .desktop-identity:hover { color: var(--accent); }
-.desktop-toast { position: fixed; z-index: 20; right: 20px; bottom: 20px; display:flex; align-items:center; gap:12px; max-width:440px; padding:13px 14px; border:1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); border-radius:12px; background:color-mix(in srgb, var(--paper) 96%, transparent); box-shadow:0 14px 38px #0005; }
-.desktop-toast > div { display:grid; gap:3px; min-width:0; }
-.desktop-toast strong { font-size:13px; }
-.desktop-toast span { color:var(--muted); font-size:12px; }
-.desktop-toast .icon-button { flex:none; min-width:32px; padding:6px; }
-.desktop-exit-dialog { position:fixed; inset:50% auto auto 50%; transform:translate(-50%,-50%); width:min(440px,calc(100vw - 32px)); padding:22px; border:1px solid var(--line); border-radius:14px; background:var(--paper); color:var(--ink); box-shadow:0 24px 80px #0008; }
+.desktop-exit-dialog { position:fixed; inset:0; margin:auto; max-height:95vh; width:min(440px,calc(100vw - 32px)); padding:22px; border:1px solid var(--line); border-radius:8px; background:var(--paper); color:var(--ink); box-shadow:0 24px 80px #0008; }
 .desktop-exit-dialog::backdrop { background:#06111d99; }
 .desktop-exit-dialog h2 { margin:0 0 8px; font-size:18px; }
 .desktop-exit-dialog p { margin:0 0 16px; color:var(--muted); font-size:13px; }
@@ -137,3 +132,33 @@
   .desktop-connection { padding-inline: 3px; gap: 4px; }
   .desktop-user-actions .button:first-child { display: none; }
 }
+#root .desktop-tools { padding-inline:16px; min-height:56px; background:color-mix(in srgb,var(--paper) 64%,transparent); backdrop-filter:blur(16px); }
+#root .desktop-tools .desktop-connection { min-width:0; padding:5px 10px; border-radius:8px; gap:9px; color:var(--accent); background:color-mix(in srgb,currentColor 8%,transparent); }
+#root .desktop-connection[data-ready=true] { color:#76dabb; }
+#root .desktop-tools .desktop-connection svg {display:block; width:18px;height:18px}
+#root .desktop-connection svg:last-child {width:14px;opacity:.7}
+#root .desktop-tools .desktop-connection span {display:block;color:var(--ink);font-size:13px}
+#root .desktop-connection small {color:var(--muted);max-width:180px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-left:1px solid var(--line);padding-left:10px;font-size:12px}
+#root .desktop-tools-actions {gap:3px}
+#root .desktop-tools-actions .button {background:none;border:none;color:var(--muted)}
+#root .desktop-tools-actions .button:hover {background:var(--raised);color:var(--accent)}
+#root .desktop-identity {padding:0 12px; margin:0 4px; gap:8px}
+#root .desktop-identity .avatar {width:30px;height:30px}
+#root .desktop-exit-dialog {background:var(--paper,#122438);color:var(--ink);line-height:1.65}
+#root .desktop-exit-dialog input,#root .draft-pref input,#root .client-preferences input,#root .remember-login input {min-height:0;width:15px;height:15px;padding:0;accent-color:var(--accent)}
+#root .draft-pref {display:flex;align-items:center;gap:6px;justify-content:center;font-size:13px;color:var(--ink);padding:6px;position:relative;z-index:3}
+#root .mini-sync {display:none}
+body[data-mini=true]:not([data-floating]) #root .desktop-app {display:block}
+body[data-mini=true]:not([data-floating]) #root :is(.desktop-workspace,.desktop-rail,.room-friends-tab) {display:none}
+body[data-mini=true]:not([data-floating]) #root .mini-sync {display:block;padding:12px 20px;background:var(--paper);min-height:100vh}
+.mini-sync header,.mini-sync strong {display:flex;gap:8px;align-items:center}
+.mini-sync header {font-size:13px;color:var(--muted)}
+.mini-sync header button {margin-left:auto}
+.mini-sync strong {font-size:18px;margin-top:8px;color:var(--accent)}
+.mini-sync small {display:block;margin:8px 0 12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mini-sync button + button {margin-left:8px}
+@media(max-width:700px){#root .desktop-connection small,#root .desktop-tools .desktop-connection svg:last-child,#root .desktop-identity span:not(.avatar){display:none}#root .desktop-tools{padding-inline:4px}#root .desktop-tools .desktop-connection{padding-inline:4px;gap:3px}}
+#root .client-preferences select {font:inherit;border:1px solid var(--line);background:var(--paper);color:var(--ink);padding:7px;border-radius:6px}
+#root .client-preferences {border-top:1px solid var(--line)}
+#root .desktop-exit-dialog{max-height:calc(100dvh - 12px);overflow:auto}
+@media(max-height:300px){#root .desktop-exit-dialog{padding:10px}#root .desktop-exit-dialog p{display:none}#root .desktop-exit-dialog .desktop-update-actions{margin-top:8px}}

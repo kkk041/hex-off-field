@@ -96,6 +96,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let address = listener.local_addr()?;
     let simulation_enabled = cfg!(debug_assertions) && address.ip().is_loopback() && !secure_cookie;
     println!("同桌 API  http://{address}");
+    store.prune_matches(history::cutoff()).await.map_err(|e| format!("Match cleanup failed: {e:?}"))?;
+    let cleanup = store.clone();
+    tokio::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+            if let Err(err) = cleanup.prune_matches(history::cutoff()).await {
+                eprintln!("Match cleanup failed: {err:?}");
+            }
+        }
+    });
     axum::serve(
         listener,
         api::router_with_release(store, secure_cookie, simulation_enabled, config,

@@ -43,7 +43,7 @@ hexofffield.com, www.hexofffield.com {
 		header Content-Disposition "attachment; filename=HexOffField-Windows-x64.zip"
 		file_server
 	}
-	@installers path /downloads/HexOffField-Setup-x64.exe /downloads/HexOffField-Setup-x86.exe
+	@installers path /downloads/HexOffField-Collector.exe /downloads/HexOffField-Setup-x64.exe /downloads/HexOffField-Setup-x86.exe
 	handle @installers {
 		root * /srv
 		header Cache-Control "no-cache"

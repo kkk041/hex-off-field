@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod api;
+mod credentials;
+mod windows;
 mod collector;
 mod updates;
 
@@ -12,6 +14,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .manage(collector::Collector::default())
         .manage(updates::Updates::default())
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .setup(windows::setup)
         .invoke_handler(tauri::generate_handler![
             api::api_request,
             api::api_avatar,
@@ -21,7 +24,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             updates::desktop_check_update,
             updates::desktop_install_update,
             updates::desktop_exit,
-            updates::desktop_hide_window
+            credentials::credentials,
+            windows::collector_mode,
+            windows::window_action
         ])
         .build(tauri::generate_context!())?
         .run(|app, event| {

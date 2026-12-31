@@ -8,8 +8,6 @@ use crate::{
     store::{Store, StoreError},
 };
 
-
-
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryMatch {
@@ -157,12 +155,31 @@ fn read_match(raw: &str) -> Result<HistoryMatch, StoreError> {
         .map_err(|error| StoreError::Database(sqlx::Error::Decode(Box::new(error))))
 }
 
+pub(crate) fn cutoff() -> i64 {
+    crate::store::now() - 30 * 86_400_000
+}
+
 impl Store {
+    pub async fn prune_matches(&self, before: i64) -> Result<(), StoreError> {
+        let mut tx = self.room_write().await?;
+        for sql in [
+            "DELETE FROM official_history WHERE started_at < ?",
+            "DELETE FROM match_claim_votes WHERE (platform_id,game_id) IN (SELECT platform_id,game_id FROM match WHERE started_at < ?)",
+            "DELETE FROM room_match WHERE (platform_id,game_id) IN (SELECT platform_id,game_id FROM match WHERE started_at < ?)",
+            "DELETE FROM match_player WHERE (platform_id,game_id) IN (SELECT platform_id,game_id FROM match WHERE started_at < ?)",
+            "DELETE FROM match WHERE started_at < ?",
+        ] {
+            sqlx::query(sql).bind(before).execute(&mut *tx).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
     pub async fn history_keys(&self, hash: &str) -> Result<Vec<GameKey>, StoreError> {
         let mut conn = self.0.acquire().await?;
         let (id, puuid) = history_owner(&mut conn, hash).await?;
         let rows: Vec<(String, String)> = sqlx::query_as(
-            concat!("SELECT platform_id, game_id FROM official_history WHERE user_id = ? AND puuid = ? AND started_at >= ", "(unixepoch('now') * 1000 - 30 * 24 * 60 * 60 * 1000)"),
+            "SELECT platform_id, game_id FROM official_history WHERE user_id = ? AND puuid = ? AND started_at >= (unixepoch('now') - 2592000) * 1000",
         )
         .bind(id)
         .bind(puuid)
@@ -183,9 +200,9 @@ impl Store {
         if game.players.iter().filter(|p| p.puuid == puuid).count() != 1 {
             return Err(StoreError::InvalidMatch);
         }
+        if game.started_at < cutoff() { return Ok(()); }
         let raw = serde_json::to_string(&game)
             .map_err(|error| StoreError::Database(sqlx::Error::Decode(Box::new(error))))?;
-        sqlx::query(concat!("DELETE FROM official_history WHERE started_at < ", "(unixepoch('now') * 1000 - 30 * 24 * 60 * 60 * 1000)")).execute(&mut *tx).await?;
         sqlx::query("INSERT INTO official_history VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(user_id, puuid, platform_id, game_id) DO UPDATE SET started_at = excluded.started_at, details = excluded.details")
             .bind(id).bind(&puuid).bind(&game.platform_id).bind(&game.game_id).bind(game.started_at).bind(raw).execute(&mut *tx).await?;
         tx.commit().await?;
@@ -193,7 +210,7 @@ impl Store {
     }
 
     pub async fn history(&self, id: i64) -> Result<Vec<Summary>, StoreError> {
-        let rows: Vec<(String, String)> = sqlx::query_as(concat!("SELECT h.puuid, h.details FROM official_history h JOIN users u ON u.id = h.user_id AND u.puuid = h.puuid WHERE h.user_id = ? AND h.started_at >= ", "(unixepoch('now') * 1000 - 30 * 24 * 60 * 60 * 1000)", " ORDER BY h.started_at DESC, h.game_id DESC LIMIT 50"))
+        let rows: Vec<(String, String)> = sqlx::query_as("SELECT h.puuid, h.details FROM official_history h JOIN users u ON u.id = h.user_id AND u.puuid = h.puuid WHERE h.user_id = ? AND h.started_at >= (unixepoch('now') - 2592000) * 1000 ORDER BY h.started_at DESC, h.game_id DESC LIMIT 50")
             .bind(id).fetch_all(&self.0).await?;
         rows.iter()
             .map(|(puuid, raw)| read_match(raw)?.summary(puuid))
@@ -208,12 +225,12 @@ impl Store {
         queue: Option<i64>,
     ) -> Result<serde_json::Value, StoreError> {
         let mut tx = self.0.begin().await?;
-        let total:i64=sqlx::query_scalar(concat!("SELECT count(*) FROM official_history h JOIN users u ON u.id=h.user_id AND u.puuid=h.puuid WHERE h.user_id=? AND h.started_at >= ", "(unixepoch('now') * 1000 - 30 * 24 * 60 * 60 * 1000)", " AND (? IS NULL OR json_extract(h.details,'$.queueId')=?)")).bind(id).bind(queue).bind(queue).fetch_one(&mut *tx).await?;
+        let total:i64=sqlx::query_scalar("SELECT count(*) FROM official_history h JOIN users u ON u.id=h.user_id AND u.puuid=h.puuid WHERE h.user_id=? AND h.started_at >= (unixepoch('now') - 2592000) * 1000 AND (? IS NULL OR json_extract(h.details,'$.queueId')=?)").bind(id).bind(queue).bind(queue).fetch_one(&mut *tx).await?;
         let page = page
             .max(1)
             .min(((total + page_size - 1) / page_size).max(1));
-        let rows:Vec<(String,String)>=sqlx::query_as(concat!("SELECT h.puuid,h.details FROM official_history h JOIN users u ON u.id=h.user_id AND u.puuid=h.puuid WHERE h.user_id=? AND h.started_at >= ", "(unixepoch('now') * 1000 - 30 * 24 * 60 * 60 * 1000)", " AND (? IS NULL OR json_extract(h.details,'$.queueId')=?) ORDER BY h.started_at DESC,h.game_id DESC LIMIT ? OFFSET ?")).bind(id).bind(queue).bind(queue).bind(page_size).bind((page-1)*page_size).fetch_all(&mut *tx).await?;
-        let filters:Vec<(i64,String)>=sqlx::query_as(concat!("SELECT DISTINCT CAST(json_extract(h.details,'$.queueId') AS INTEGER),json_extract(h.details,'$.gameMode') FROM official_history h JOIN users u ON u.id=h.user_id AND u.puuid=h.puuid WHERE h.user_id=? AND h.started_at >= ", "(unixepoch('now') * 1000 - 30 * 24 * 60 * 60 * 1000)", " ORDER BY 1")).bind(id).fetch_all(&mut *tx).await?;
+        let rows:Vec<(String,String)>=sqlx::query_as("SELECT h.puuid,h.details FROM official_history h JOIN users u ON u.id=h.user_id AND u.puuid=h.puuid WHERE h.user_id=? AND h.started_at >= (unixepoch('now') - 2592000) * 1000 AND (? IS NULL OR json_extract(h.details,'$.queueId')=?) ORDER BY h.started_at DESC,h.game_id DESC LIMIT ? OFFSET ?").bind(id).bind(queue).bind(queue).bind(page_size).bind((page-1)*page_size).fetch_all(&mut *tx).await?;
+        let filters:Vec<(i64,String)>=sqlx::query_as("SELECT DISTINCT CAST(json_extract(h.details,'$.queueId') AS INTEGER),json_extract(h.details,'$.gameMode') FROM official_history h JOIN users u ON u.id=h.user_id AND u.puuid=h.puuid WHERE h.user_id=? AND h.started_at >= (unixepoch('now') - 2592000) * 1000 ORDER BY 1").bind(id).fetch_all(&mut *tx).await?;
         tx.commit().await?;
         let items = rows
             .iter()
@@ -230,7 +247,7 @@ impl Store {
         platform: &str,
         game_id: &str,
     ) -> Result<Option<MatchDetail>, StoreError> {
-        let row: Option<(String, String)> = sqlx::query_as(concat!("SELECT h.puuid, h.details FROM official_history h JOIN users u ON u.id = h.user_id AND u.puuid = h.puuid WHERE h.user_id = ? AND h.started_at >= ", "(unixepoch('now') * 1000 - 30 * 24 * 60 * 60 * 1000)", " AND h.platform_id = ? AND h.game_id = ?"))
+        let row: Option<(String, String)> = sqlx::query_as("SELECT h.puuid, h.details FROM official_history h JOIN users u ON u.id = h.user_id AND u.puuid = h.puuid WHERE h.user_id = ? AND h.started_at >= (unixepoch('now') - 2592000) * 1000 AND h.platform_id = ? AND h.game_id = ?")
             .bind(id).bind(platform).bind(game_id).fetch_optional(&self.0).await?;
         let Some((puuid, raw)) = row else {
             return Ok(None);
@@ -253,4 +270,17 @@ impl Store {
             .collect();
         Ok(Some(MatchDetail { summary, players }))
     }
+}
+
+#[tokio::test]
+async fn retention_keeps_boundary_and_recent_games() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("retention.sqlite")).await.unwrap();
+    for date in [999, 1000, 1001] {
+        sqlx::query("INSERT INTO match(platform_id,game_id,started_at,duration_seconds,game_mode,map_id) VALUES('HN1',?,?,900,'ARAM',12)")
+            .bind(date.to_string()).bind(date).execute(&store.0).await.unwrap();
+    }
+    store.prune_matches(1000).await.unwrap();
+    let dates:Vec<i64> = sqlx::query_scalar("SELECT started_at FROM match ORDER BY started_at").fetch_all(&store.0).await.unwrap();
+    assert_eq!(dates, vec![1000,1001]);
 }

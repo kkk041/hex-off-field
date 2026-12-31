@@ -1,3 +1,5 @@
+import { desktop } from './api.js'
+import { ClientPreferences } from './DesktopOptions.jsx'
 import ValidatedForm from './ValidatedForm.jsx'
 import { useEffect, useRef, useState } from 'react'
 import { BarChart3, Camera, Check, ChevronRight, Copy, Gamepad2, Palette, PencilLine, Sparkles, Trash2, UserRound } from 'lucide-react'
@@ -10,27 +12,6 @@ import './profile-settings.css'
 import AccountSecurity from './AccountSecurity.jsx'
 import { ShieldCheck } from 'lucide-react'
 import './profile-ios.css'
-
-function ClientPreferences() {
-  const [remember, setRemember] = useState(() => {
-    try { return localStorage.getItem('hexofffield.remember-login') === 'yes' } catch { return false }
-  })
-  const [draftReminder, setDraftReminder] = useState(() => {
-    try { return localStorage.getItem('hexofffield.desktop-draft-reminder') !== 'never' } catch { return true }
-  })
-  const [exitPrompt, setExitPrompt] = useState(() => {
-    try { return localStorage.getItem('hexofffield.exit-prompt') !== 'never' } catch { return true }
-  })
-  function save(key, value) {
-    try { localStorage.setItem(key, value ? 'yes' : 'no') } catch { /* Optional preference. */ }
-  }
-  return <section className="profile-settings-group client-preferences" aria-label="客户端偏好">
-    <h2>客户端偏好</h2>
-    <label><input type="checkbox" checked={remember} onChange={event => { const value = event.currentTarget.checked; setRemember(value); save('hexofffield.remember-login', value); if (!value) localStorage.removeItem('hexofffield.saved-login') }} /> 记住登录密码 30 天</label>
-    <label><input type="checkbox" checked={draftReminder} onChange={event => { const value = event.currentTarget.checked; setDraftReminder(value); save('hexofffield.desktop-draft-reminder', value) }} /> 进入选人阶段时弹出选牌提醒</label>
-    <label><input type="checkbox" checked={exitPrompt} onChange={event => { const value = event.currentTarget.checked; setExitPrompt(value); try { localStorage.setItem('hexofffield.exit-prompt', value ? 'ask' : 'never') } catch {} }} /> 退出客户端时先询问缩小到托盘</label>
-  </section>
-}
 
 async function prepareAvatar(file) {
   if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 8 * 1024 * 1024) {
@@ -249,8 +230,7 @@ export default function Profile({ user, pending, error, heading, clearError, sav
             </ValidatedForm>}
             {accounts.filter(account => account.lookupError).map(account => <p key={account.id} className="error profile-tool-message" role="alert">没有找到 {account.riotId}，请检查昵称和标签。修改后可重新添加，或选择其他账号。</p>)}
           </div>
-            <CollectorDownload />
-            <ClientPreferences />
+            {desktop ? <ClientPreferences /> : <CollectorDownload />}
           </section>
         </div>}
         {section === 'appearance' && <AppearanceSettings appearance={appearance} />}

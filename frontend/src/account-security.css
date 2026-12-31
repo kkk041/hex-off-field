@@ -18,10 +18,10 @@
 #root > .site-filing { margin-top:auto; background:#06121de6; color:#c6d5e2; width:100%; padding:14px; }
 #root > .site-filing a { color:inherit; }
 #root > .auth-home { min-height:0; flex:1; padding-block:24px; }
-#root .music-login .music-toggle { background:#0a182cec; color:white; border:1px solid #fff9; width:40px; height:40px; border-radius:50%; }
-#root .music-login .music-toggle svg { width:23px; height:23px; }
-#root .music-login .music-toggle[aria-pressed=true] { background:var(--ui-primary); }
-#root .music-login .music-toggle { box-shadow: 0 5px 18px #06111d66; border-color: color-mix(in srgb, var(--ui-primary) 55%, white); }
+
+
+
+
 .remember-login { display:flex; align-items:center; gap:8px; margin-top:2px; color:var(--muted); font-size:12px; cursor:pointer; }
 .remember-login input { accent-color:var(--ui-primary); }
 @media(max-width:900px){
@@ -46,3 +46,11 @@
   .profile-ios .profile-settings-navigation { overflow-x: auto; }
   .profile-ios .profile-settings-navigation button { flex: 1 0 auto; white-space: nowrap; padding-inline: 8px; }
 }
+#root .music-controls.music-login {display:flex;align-items:center;gap:8px;background:color-mix(in srgb,var(--paper) 72%,transparent);color:var(--ink);padding:4px 12px 4px 5px;border:1px solid var(--line);border-radius:22px;backdrop-filter:blur(14px)}
+#root .desktop-app > .music-login {position:absolute;right:24px;top:20px;z-index:5}
+#root .music-login .music-toggle {display:grid;place-items:center;width:30px;height:30px;color:var(--accent);background:transparent;border:0;border-radius:50%}
+#root .music-login .music-toggle:hover {background:var(--raised)}
+#root .music-login .music-toggle svg {width:17px;height:17px}
+#root .music-login .music-volume {display:flex;align-items:center;gap:6px;font-size:12px}
+#root .music-login .music-volume input {width:76px}
+#root .win-install small {display:block;color:var(--muted);margin-bottom:13px}

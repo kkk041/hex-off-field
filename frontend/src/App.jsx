@@ -1,3 +1,5 @@
+import { invoke } from '@tauri-apps/api/core'
+import { useDraftWindow } from './DesktopOptions.jsx'
 import useDismissibleMenus from './useDismissibleMenus.js'
 import ValidatedForm from './ValidatedForm.jsx'
 import { EmailFields, SecurityForm } from './AccountSecurity.jsx'
@@ -98,15 +100,37 @@ function Auth({ pending, error, submit, clearError }) {
   useEffect(() => { sessionStorage.removeItem('password-changed') }, [])
   const [register, setRegister] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
-  const [rememberPassword, setRememberPassword] = useState(() => {
-    try { return localStorage.getItem('hexofffield.remember-login') === 'yes' } catch { return false }
-  })
-  const savedLogin = (() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem('hexofffield.saved-login') || 'null')
-      return saved && saved.expiresAt > Date.now() ? saved : null
-    } catch { return null }
-  })()
+  const [remember, setRemember] = useState(false)
+  const [saved, setSaved] = useState(null)
+  const touched = useRef(false)
+  useEffect(() => {
+    try { localStorage.removeItem('hexofffield.saved-login') } catch {}
+    if (!desktop || changed) return
+    let alive = true
+    invoke('credentials', { action: 'read' }).then(value => {
+      if (alive && value && !touched.current && value.expires * 1000 > Date.now()) {
+        setSaved(value)
+        setRemember(true)
+      }
+    }).catch(() => {})
+    return () => { alive = false }
+  }, [changed])
+  useEffect(() => {
+    if (!saved) return
+    let timer
+    function checkExpiry() {
+      const remaining = saved.expires * 1000 - Date.now()
+      if (remaining > 0) {
+        timer = setTimeout(checkExpiry, Math.min(86400000, remaining))
+        return
+      }
+      setSaved(null)
+      setRemember(false)
+      void invoke('credentials', { action: 'read' }).catch(() => {})
+    }
+    checkExpiry()
+    return () => clearTimeout(timer)
+  }, [saved])
 
   function switchMode(next) {
     if (register === next) return
@@ -118,7 +142,7 @@ function Auth({ pending, error, submit, clearError }) {
 
   function onSubmit(event) {
     event.preventDefault()
-    submit(register ? 'register' : 'login', Object.fromEntries(new FormData(event.currentTarget)))
+    void submit(register ? 'register' : 'login', Object.fromEntries(new FormData(event.currentTarget)), remember)
   }
 
   return (
@@ -127,7 +151,7 @@ function Auth({ pending, error, submit, clearError }) {
         <div className="auth-intro">
           <h2>HexOffField</h2>
           <p>鹅毛山见，今晚谁登顶？</p>
-          {!desktop && <div className="win-install"><h3>下载桌面客户端</h3><DesktopDownload /></div>}
+          {!desktop && <div className="win-install"><h3>下载桌面客户端</h3><small>内置采集器 · 选牌自动提醒</small><DesktopDownload /></div>}
         </div>
       </section>
       <section className="auth-form-area" aria-labelledby="auth-title">
@@ -139,9 +163,9 @@ function Auth({ pending, error, submit, clearError }) {
           <button type="button" aria-pressed={!register} onClick={() => switchMode(false)} disabled={!!pending}>登录</button>
           <button type="button" aria-pressed={register} onClick={() => switchMode(true)} disabled={!!pending}>注册</button>
         </div>
-        <ValidatedForm key={String(register)} className="auth-form" onSubmit={onSubmit} onChange={clearError}>
+        <ValidatedForm key={String(register) + (!register && !!saved)} className="auth-form" onInput={e => { touched.current = true; if (saved && e.target.name === "username") { e.currentTarget.elements.password.value = "" } }} onSubmit={onSubmit} onChange={clearError}>
           <label htmlFor="username">账号</label>
-          <input id="username" name="username" defaultValue={savedLogin?.username ?? ''} autoComplete="username" autoCapitalize="none" spellCheck={false}
+          <input id="username" name="username" defaultValue={register ? '' : saved?.username ?? ''} autoComplete="username" autoCapitalize="none" spellCheck={false}
             placeholder={register ? '3–24 位字母、数字或下划线' : '输入账号'} required maxLength={24}
             pattern={register ? '[A-Za-z0-9_]{3,24}' : undefined} />
           {register && <>
@@ -159,7 +183,7 @@ function Auth({ pending, error, submit, clearError }) {
             {!register && <button type="button" disabled={!!pending} onClick={() => { setReset(true); clearError(); setChanged(false); setShowPassword(false) }}>忘记密码？</button>}
           </div>
           <div className="password-field">
-            <input id="password" name="password" defaultValue={!register ? savedLogin?.password ?? '' : ''} type={showPassword ? 'text' : 'password'} required maxLength={128}
+            <input id="password" name="password" defaultValue={!register ? saved?.password ?? '' : ''} type={showPassword ? 'text' : 'password'} required maxLength={128}
               minLength={register ? 8 : undefined} autoComplete={register ? 'new-password' : 'current-password'}
               placeholder={register ? '至少 8 个字符' : '输入密码'} />
             <button className="button quiet icon-button" type="button" aria-label={showPassword ? '隐藏密码' : '显示密码'}
@@ -167,10 +191,10 @@ function Auth({ pending, error, submit, clearError }) {
               {showPassword ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
             </button>
           </div>
-          {!register && <label className="remember-login"><input type="checkbox" name="rememberPassword" checked={rememberPassword} onChange={event => {
-            setRememberPassword(event.currentTarget.checked)
-            try { localStorage.setItem('hexofffield.remember-login', event.currentTarget.checked ? 'yes' : 'no') } catch { /* Optional preference. */ }
-          }} /> <span>记住密码 30 天</span></label>}
+          {desktop && !register && <label className="remember-login"><input type="checkbox" checked={remember} onChange={event => {
+            setRemember(event.target.checked)
+            if (!event.target.checked) void invoke('credentials', { action: 'clear' }).catch(() => {})
+          }} />记住密码 30 天</label>}
           {error && <p className="error" role="alert">{error}</p>}
           <button type="submit" className="button primary submit" disabled={!!pending}>
             {pending ? (register ? '正在注册…' : '正在登录…') : (register ? '注册并登录' : '登录')}
@@ -262,6 +286,7 @@ function LiveApp({ showHistory, historySelection, showAdmin, showLibrary, showPr
     return () => window.removeEventListener('room-select-hex', close)
   }, [])
   const screen = state && (user && showUpdates ? 'updates' : user && showProfile ? 'profile' : user && showLibrary ? 'cards' : user && showAdmin ? 'admin' : user && showHistory ? 'history' : room ? 'room' : user ? 'lobby' : 'auth')
+  useDraftWindow(room, user, screen)
   const clearError = () => setError(null)
   const logout = () => act('logout', '/auth/logout')
   const openSettings = () => { clearError(); window.location.hash = "profile" }
@@ -332,7 +357,7 @@ function LiveApp({ showHistory, historySelection, showAdmin, showLibrary, showPr
 
   useEffect(() => { heading.current?.focus() }, [screen])
 
-  async function act(action, path, body = {}) {
+  async function act(action, path, body = {}, remember = false) {
     if (mutating.current) return
     mutating.current = true
     inFlight.current?.abort()
@@ -345,18 +370,14 @@ function LiveApp({ showHistory, historySelection, showAdmin, showLibrary, showPr
       const result = await request(path, body, draftAction ? timeoutSignal(5000) : undefined)
       setState(result)
       setSyncError(false)
-      if (action === 'login') {
-        try {
-          if (body.rememberPassword) localStorage.setItem('hexofffield.saved-login', JSON.stringify({ username: body.username, password: body.password, expiresAt: Date.now() + 30 * 24 * 60 * 60 * 1000 }))
-          else localStorage.removeItem('hexofffield.saved-login')
-        } catch { /* Login still succeeds when storage is unavailable. */ }
+      if (desktop && action === 'login') {
+        await invoke('credentials', remember ? { action: 'save', username: body.username, password: body.password } : { action: 'clear' })
+          .catch(() => setError({ action, message: 'Windows 凭据管理器不可用，登录偏好未保存。' }))
       }
       if (action === 'join' || action === 'logout') setCode('')
       return true
     } catch (failure) {
-      if (action === 'login' && failure.status === 401) {
-        try { localStorage.removeItem('hexofffield.saved-login') } catch { /* Ignore storage failures. */ }
-      }
+      if (desktop && action === 'login' && failure.status === 401) await invoke('credentials', { action: 'clear' }).catch(() => {})
       const identityError = action === 'bind' ? identityErrors[failure.status] : null
       setError({ action, code: failure.code, roundId: draftAction ? body.roundId : undefined, message: identityError ?? failure.message })
       syncDraft = draftAction && failure.status !== 401
@@ -388,7 +409,7 @@ function LiveApp({ showHistory, historySelection, showAdmin, showLibrary, showPr
         {syncError && <button className="button secondary" onClick={() => void refresh()}>重试</button>}
       </main>}
       {screen === 'auth' && <Auth pending={pending} error={error?.message} clearError={clearError}
-        submit={(action, body) => act(action, `/auth/${action}`, body)} />}
+        submit={(action, body, remember) => act(action, `/auth/${action}`, body, remember)} />}
       {screen === 'lobby' && <Lobby code={code} setCode={setCode} pending={pending} error={error} act={act} clearError={clearError} heading={heading} />}
       {screen === 'room' && <Room key={room.code} room={room} user={user} pending={pending} error={error} syncError={syncError} siteResponseMs={siteResponseMs}
         act={act} openFriends={() => setFriendsOpen(true)} heading={heading} collectorStatus={collectorStatus} openSettings={openSettings} clearError={clearError} incomingBinding={incomingBinding || showBrand} />}

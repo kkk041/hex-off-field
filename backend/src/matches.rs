@@ -833,7 +833,7 @@ impl Store {
         hash: &str,
         mut report: MatchReport,
     ) -> Result<ReportReceipt, StoreError> {
-        if report.platform_id == SIMULATION_PLATFORM {
+        if report.platform_id == SIMULATION_PLATFORM || report.started_at < crate::history::cutoff() {
             return Err(StoreError::InvalidMatch);
         }
         let mut tx = self.room_write().await?;
