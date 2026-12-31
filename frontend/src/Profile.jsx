@@ -7,6 +7,8 @@ import PickAnalytics from './PickAnalytics.jsx'
 import LowestDamageSeal, { lowestDamageEffects, resolveLowestDamageEffect } from './LowestDamageSeal.jsx'
 import AppearanceSettings from './AppearanceSettings.jsx'
 import './profile-settings.css'
+import AccountSecurity from './AccountSecurity.jsx'
+import { ShieldCheck } from 'lucide-react'
 import './profile-ios.css'
 
 async function prepareAvatar(file) {
@@ -141,6 +143,7 @@ export default function Profile({ user, pending, error, heading, clearError, sav
 
   const sections = [
     ['account', UserRound, '账号与游戏'],
+    ['security', ShieldCheck, '账号安全'],
     ['appearance', Palette, '外观设置'],
     ['effects', Sparkles, '结算特效'],
     ['analytics', BarChart3, '选牌统计'],
@@ -159,6 +162,7 @@ export default function Profile({ user, pending, error, heading, clearError, sav
       </aside>
       <div className="profile-settings-content">
         <header className="profile-settings-title"><h1 ref={heading} tabIndex={-1}>{currentSection[2]}</h1></header>
+        {section === 'security' && <AccountSecurity />}
         {section === 'account' && <div className="profile-settings-section">
           <section className="profile-settings-group" aria-label="个人资料">
             <div className="profile-setting-row"><span className="profile-setting-icon"><UserRound aria-hidden="true" /></span><span className="profile-setting-label">网站昵称</span><strong>{user.nickname}</strong>

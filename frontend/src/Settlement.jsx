@@ -84,7 +84,7 @@ function SettlementRow({ player, rank, game, renderIcon, onReview, pendingReview
     </div>
     {result.displayDamage != null && <p className="settlement-reverse">两极反转彩蛋 <strong>{result.displayDamage}</strong><span>仅倒序展示，排名按真实分数</span></p>}
     {result.cardDisabled && <p className="settlement-card-status">{result.reason}</p>}
-    {!pendingReview && <PostGameOutcome outcome={result.postGame} excluded={result.excludedFromRanking} />}
+    {!pendingReview && <PostGameOutcome result={result} />}
     {result.manualReview && <div className="settlement-review">
       <div><strong>{result.damagePrediction && '土块 · '}{reviewLabels[result.manualReview]}</strong>
         {result.damagePrediction && <dl className="settlement-prediction" aria-label="土块达标核对">

@@ -890,6 +890,92 @@ async fn only_the_unique_super_admin_can_delegate_and_revoke_access() {
 }
 
 #[tokio::test]
+async fn owner_room_rules_are_scoped() {
+    use sha2::Digest;
+    let dir=tempfile::tempdir().unwrap();
+    let store=Store::open(&dir.path().join("rules.sqlite")).await.unwrap();
+    let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api=Api{client:Client::new(),url:format!("http://{}",listener.local_addr().unwrap())};
+    let router=api::router(store.clone(),false,false);
+    tokio::spawn(async move {axum::serve(listener,router).await.unwrap()});
+    let mut rooms=vec![];
+    for name in ["a","b"] {
+        let uid=store.register(name,name,"unused").await.unwrap().id;
+        store.create_room(uid).await.unwrap();
+        let token=name.repeat(64);
+        store.add_session(&hex::encode(sha2::Sha256::digest(&token)),uid,now()+60000).await.unwrap();
+        let row:(i64,String)=sqlx::query_as("SELECT id,code FROM rooms WHERE owner_id=?").bind(uid).fetch_one(&store.0).await.unwrap();
+        rooms.push((row.0,row.1,format!("tongzhuo_session={token}")));
+    }
+    let (id,code,cookie)=&rooms[0];
+    let path=format!("/rooms/rules?roomCode={code}");
+    let read=|| api.call(&path,None,cookie,"");
+    let settings:Value=read().await.json().await.unwrap();
+    let mut body=json!({"roomCode":code,"blocked":["rebel_hunt"],"cities":{}});
+    for city in settings["cities"].as_array().unwrap(){
+        let key=city["id"].as_str().unwrap();
+        body["cities"][key]=json!({"enabled":false});
+    }
+    body["cities"]["littleK"]=json!({"enabled":true,"probability":100});
+    assert!(!api.post("/rooms/rules",body.clone(),&rooms[1].2).await.status().is_success());
+    let saved=api.post("/rooms/rules",body.clone(),cookie).await;
+    assert!(saved.status().is_success(),"{}",saved.text().await.unwrap());
+    assert_eq!(crate::city::draw(&store.0,*id,99,None,3).await.unwrap(),Some(crate::city::City::LittleK));
+    assert_ne!(crate::city::draw(&store.0,rooms[1].0,99,None,3).await.unwrap(),Some(crate::city::City::LittleK));
+    body["cities"]["heartsteel"]=json!({"enabled":true,"probability":1});
+    assert_eq!(api.post("/rooms/rules",body,cookie).await.status(),400);
+    assert_eq!(api.post("/rooms/rules",json!({"roomCode":code,"blocked":[],"cities":{}}),cookie).await.status(),200);
+    assert_eq!(read().await.json::<Value>().await.unwrap(),settings);
+}
+
+#[tokio::test]
+async fn email_recovery_and_binding() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::open(&dir.path().join("mail.sqlite")).await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = Api { client: Client::new(), url: format!("http://{}", listener.local_addr().unwrap()) };
+    let router = api::router(store.clone(), false, false);
+    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let email = "owner@example.org";
+    let send = json!({"purpose":"register","email":email});
+    assert_eq!(api.post("/auth/email-code", send.clone(), "").await.status(),200);
+    assert_eq!(api.post("/auth/email-code", send, "").await.status(),429);
+    let body=json!({"username":"owner","nickname":"房主","email":email,"emailCode":"012345","password":"original1"});
+    let r=api.post("/auth/register",body.clone(),"").await;
+    assert_eq!(r.status(),201);
+    let cookie=r.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap();
+    assert_eq!(api.post("/auth/register",body,"").await.status(),400);
+    let change=json!({"purpose":"change","emailCode":"012345","password":"modified2","currentPassword":"original1"});
+    let reset=json!({"purpose":"reset","email":email,"emailCode":"012345","password":"recovered3"});
+    // Restart the isolated router to advance past the rate limit without sleeping.
+    let restart=|| async {
+        let listener=tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let router=api::router(store.clone(),false,false);
+        let next=Api{client:Client::new(),url:format!("http://{}",listener.local_addr().unwrap())};
+        tokio::spawn(async move { axum::serve(listener,router).await.unwrap() });
+        next
+    };
+    let api=restart().await;
+    assert_eq!(api.post("/auth/email-code",json!({"purpose":"change"}),cookie).await.status(),200);
+    assert_eq!(api.post("/auth/password",reset.clone(),"").await.status(),400);
+    assert_eq!(api.post("/auth/password",change,cookie).await.status(),200);
+    assert!(api.state(cookie).await["user"].is_null());
+    let api=restart().await;
+    assert_eq!(api.post("/auth/email-code",json!({"purpose":"reset","email":email}),"").await.status(),200);
+    assert_eq!(api.post("/auth/password",reset.clone(),"").await.status(),200);
+    assert_eq!(api.post("/auth/password",reset,"").await.status(),400);
+    let login=api.post("/auth/login",json!({"username":"owner","password":"recovered3"}),"").await;
+    assert_eq!(login.status(),200);
+    let cookie=login.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap();
+    sqlx::query("UPDATE users SET verified_email=NULL").execute(&store.0).await.unwrap();
+    let bind=json!({"purpose":"bind","email":"new@example.org","emailCode":"012345","currentPassword":"recovered3"});
+    assert_eq!(api.post("/auth/email-code",bind.clone(),cookie).await.status(),200);
+    let bound=api.post("/profile/email",bind,cookie).await;
+    assert_eq!(bound.json::<Value>().await.unwrap()["maskedEmail"],"n***@example.org");
+    assert!(!api.state(cookie).await.to_string().contains("new@example.org"));
+}
+
+#[tokio::test]
 async fn local_registration_checks_supplied_invite() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("registration.sqlite")).await.unwrap();
@@ -902,7 +988,14 @@ async fn local_registration_checks_supplied_invite() {
     let mut body = json!({"username":"guest","nickname":"朋友","password":"long-password","inviteCode":"012345"});
     assert_eq!(api.post("/auth/register", body.clone(), "").await.status(), 403);
     body["inviteCode"] = json!("");
-    assert_eq!(api.post("/auth/register", body, "").await.status(), 201);
+    assert_eq!(api.post("/auth/register", body.clone(), "").await.status(), 400);
+    body["email"] = json!("Guest@example.org");
+    body["riotId"]=json!("游戏昵称#12345");
+    body["emailCode"] = json!("012345");
+    assert_eq!(api.post("/auth/email-code", json!({"purpose":"register","email":"guest@example.org"}), "").await.status(), 200);
+    let r=api.post("/auth/register",body,"").await;
+    assert_eq!(r.status(),201);
+    assert!(r.text().await.unwrap().contains("游戏昵称"));
 }
 
 #[tokio::test]
@@ -943,7 +1036,10 @@ async fn production_origin_invitation_cookie_flags_and_login_rate_limits() {
     assert_eq!(code.len(), 6);
     assert!(code.bytes().all(|digit| digit.is_ascii_digit()));
     assert!((299_000..=300_000).contains(&(invite["expiresAt"].as_i64().unwrap() - invite["serverNow"].as_i64().unwrap())));
-    let body = json!({"username":"friend","nickname":"朋友","password":"long-password","inviteCode":code});
+    let send = |email: &str| client.post(format!("{url}/api/auth/email-code"))
+        .header("Origin","https://play.example.com").json(&json!({"purpose":"register","email":email}));
+    assert_eq!(send("friend@example.org").send().await.unwrap().status(),200);
+    let body = json!({"username":"friend","nickname":"朋友","password":"long-password","inviteCode":code,"email":"friend@example.org","emailCode":"012345"});
     assert_eq!(
         client
             .post(format!("{url}/api/auth/register"))
@@ -995,10 +1091,14 @@ async fn production_origin_invitation_cookie_flags_and_login_rate_limits() {
     assert_eq!(client.post(format!("{url}/api/auth/register"))
         .header("Origin", "https://play.example.com").json(&replay)
         .send().await.unwrap().status(), 403);
-    for registration in [
+    for mut registration in [
         json!({"username":"no_code","nickname":"朋友","password":"long-password"}),
         json!({"username":"blank_code","nickname":"朋友","password":"long-password","inviteCode":"  "}),
     ] {
+        let email = format!("{}@example.org",registration["username"].as_str().unwrap());
+        assert_eq!(send(&email).send().await.unwrap().status(),200);
+        registration["email"]=json!(email);
+        registration["emailCode"]=json!("012345");
         let response = client.post(format!("{url}/api/auth/register"))
             .header("Origin", "https://play.example.com")
             .json(&registration).send().await.unwrap();
@@ -1380,7 +1480,7 @@ async fn admin_permissions_versions_and_account_disable_are_enforced() {
         .json()
         .await
         .unwrap();
-    assert_eq!(overview["counts"]["cards"], 88);
+    assert_eq!(overview["counts"]["cards"], 86);
     assert!(
         overview["cards"]
             .as_array()

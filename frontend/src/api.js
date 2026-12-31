@@ -93,6 +93,7 @@ export async function request(path, body, signal) {
     throw Object.assign(new Error(message), {
       status: response.status,
       code: data?.code,
+      retryAfter: data?.retryAfter,
     })
   }
   return data

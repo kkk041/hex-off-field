@@ -18,6 +18,16 @@ pub(crate) struct Config {
 #[derive(Clone, Default)]
 pub(crate) struct Limits(Arc<Mutex<HashMap<String, (Instant, u32)>>>);
 impl Limits {
+    pub(crate) fn wait_seconds(&self, key: &str, max: u32, seconds: u64) -> u64 {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(key)
+            .filter(|(_, count)| *count >= max)
+            .map_or(0, |(start, _)| {
+                seconds.saturating_sub(start.elapsed().as_secs())
+            })
+    }
     pub(crate) fn allow(&self, key: String, maximum: u32, window: Duration) -> bool {
         let now = Instant::now();
         let mut entries = self.0.lock().unwrap_or_else(|e| e.into_inner());
@@ -38,7 +48,7 @@ impl Limits {
         *count += 1;
         true
     }
-    pub(crate) fn request_allowed(&self, request: &Request, trust_proxy: bool) -> bool {
+    fn client_ip(request: &Request, trust_proxy: bool) -> String {
         let direct = request
             .extensions()
             .get::<ConnectInfo<SocketAddr>>()
@@ -53,16 +63,32 @@ impl Limits {
         } else {
             None
         };
-        let ip = proxy
+        proxy
             .or(direct)
             .map(|x| x.to_string())
-            .unwrap_or_else(|| "local".into());
+            .unwrap_or_else(|| "local".into())
+    }
+    pub(crate) fn email_wait(&self, request: &Request, trust_proxy: bool) -> u64 {
+        self.wait_seconds(
+            &format!("{}:email-code", Self::client_ip(request, trust_proxy)),
+            10,
+            600,
+        )
+        .max(1)
+    }
+    pub(crate) fn request_allowed(&self, request: &Request, trust_proxy: bool) -> bool {
+        let ip = Self::client_ip(request, trust_proxy);
         let path = request.uri().path();
         let (bucket, max, seconds) = if path.ends_with("/auth/register") {
             // Bound total guesses even when requests come from multiple addresses.
             return self.allow(format!("{ip}:register"), 5, Duration::from_secs(300))
                 && self.allow("register:all".into(), 60, Duration::from_secs(300));
-        } else if path.ends_with("/auth/login") {
+        } else if path.ends_with("/auth/email-code") {
+            ("email-code", 10, 600)
+        } else if path.ends_with("/auth/login")
+            || path.ends_with("/auth/password")
+            || path.ends_with("/profile/email")
+        {
             ("login", 15, 300)
         } else if path.contains("/admin") {
             ("admin", 180, 60)
@@ -96,11 +122,7 @@ pub(crate) fn allowed_origin(headers: &HeaderMap, config: &Config, path: &str) -
     };
     match headers.get("origin") {
         Some(actual) => actual.as_bytes() == expected.as_bytes(),
-        None => {
-            !headers.contains_key("cookie")
-                && !path.ends_with("/auth/login")
-                && !path.ends_with("/auth/register")
-        }
+        None => !headers.contains_key("cookie") && !path.contains("/auth/"),
     }
 }
 

@@ -22,7 +22,9 @@ export const themeOptions = [
   { id: 'frost', label: '霜白', accent: '#e2efff', hover: '#f7fbff', surface: '#425572', panel: '37 50 73', backgrounds: classic },
 ]
 
-if ((import.meta.env.DEV || import.meta.env.MODE === 'desktop') && desktop) {
+// Keep the series artwork and saved wallpaper choices for a later release.
+const showSeriesThemes = false
+if (showSeriesThemes && (import.meta.env.DEV || import.meta.env.MODE === 'desktop') && desktop) {
   const { desktopThemes } = await import('./desktop-themes.js')
   themeOptions.push(...desktopThemes)
 }

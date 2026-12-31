@@ -42,17 +42,50 @@
 }
 .desktop-nav a:hover, .desktop-connection:hover { background: var(--raised); color: var(--ink); }
 .desktop-nav [aria-current='page'] { border-color: var(--line); background: var(--accent-surface); color: var(--accent); }
-.desktop-rail-footer { margin-top: auto; border-top: 1px solid var(--line); padding-top: 8px; }
-.desktop-connection { width: 100%; min-width: 0; gap: 6px; padding-inline: 6px; text-align: left; font-size: 12px; font-weight: 400; line-height: 20px; }
+.desktop-tools, .desktop-tools-actions, .desktop-identity { display: flex; align-items: center; gap: 6px; }
+.desktop-tools {
+  min-height: 54px;
+  padding: 6px 20px;
+  background: color-mix(in srgb, var(--paper) 88%, transparent);
+  border-bottom: 1px solid var(--line);
+}
+.desktop-tools .desktop-connection {
+  display: flex;
+  width: auto;
+  margin-right: auto;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--ink);
+}
+.desktop-tools .desktop-connection i { order: -1; margin: 0; background: var(--accent); }
+.desktop-tools .desktop-connection i[data-ready='true'] { background: #8adbbb; }
+.desktop-tools .desktop-connection svg { display: none; }
+.desktop-identity {
+  margin-left: 6px;
+  padding-inline: 16px 8px;
+  border-left: 1px solid var(--line);
+  color: var(--ink);
+  text-decoration: none;
+  font-size: 14px;
+}
+.desktop-identity:hover { color: var(--accent); }
+.desktop-identity .avatar { width: 30px; height: 30px; }
+.desktop-identity span { max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.desktop-tools-actions .button { min-width: 34px; min-height: 34px; }
+@media (min-width: 620px) {
+  .desktop-tools .desktop-connection span { display: inline; }
+}
+@media (max-width: 619px) {
+  .desktop-tools { padding-inline: 6px; gap: 2px; }
+  .desktop-tools .desktop-connection svg { display: block; }
+  .desktop-identity span { display: none; }
+  .desktop-identity { margin: 0; padding-inline: 6px; }
+  .desktop-tools-actions { gap: 1px; }
+}
 .desktop-connection > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .desktop-connection svg { flex: none; width: 14px; height: 14px; }
 .desktop-connection i { flex: none; width: 7px; height: 7px; margin-left: auto; border-radius: 50%; background: var(--danger); }
 .desktop-connection i[data-ready='true'] { background: #8adbbb; }
-.desktop-user { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 9px; }
-.desktop-user .avatar { width: 28px; height: 28px; font-size: 13px; }
-.desktop-user strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
-.desktop-user-actions { display: flex; gap: 4px; }
-.desktop-user-actions .button { min-width: 36px; min-height: 36px; }
 .desktop-workspace { min-width: 0; }
 
 @media (max-width: 1172px) and (min-width: 961px) {

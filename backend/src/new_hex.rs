@@ -24,6 +24,10 @@ static GENDERS: LazyLock<GenderTable> = LazyLock::new(|| {
 pub(crate) fn description(rule: &Rule) -> Option<(&'static str, &'static str)> {
     Some(match rule {
         Rule::Milestone { variant } => match variant.as_str() {
+            "femaleKillsEnemy" => (
+                "每击杀一名敌方女性英雄加1.2%。敌方没有女性英雄时，群雄争霸直接加12%。",
+                "同一英雄可重复计数，无上限。千珏计为女性英雄。只看敌方五人的阵容，群雄争霸和击杀加成不叠加。",
+            ),
             "femaleKills" => (
                 "本局每亲手击杀敌方女性英雄1次，结算伤害增加原始伤害的1.2%，可无限叠加。",
                 "同一个英雄可以重复计数，击杀3次就加3.6%。千珏算女性英雄。双方都没有女性英雄时，触发「群雄争霸」，伤害加10%。",
@@ -39,6 +43,10 @@ pub(crate) fn description(rule: &Rule) -> Option<(&'static str, &'static str)> {
             "roomAverageFlexible" => (
                 "同队开黑满3人时，用其他房间队友的原始伤害平均值替代你的伤害。",
                 "3人取另外2人，4人取另外3人，5人取另外4人。平均值向下取整，好友互动仍可影响结算。",
+            ),
+            "slowCookThreeStages" => (
+                "每满1分钟加伤。前10分钟每分钟0.5%，接着10分钟每分钟1.0%，之后每分钟1.2%。",
+                "按原始伤害分段累计。10分钟加5%，20分钟加15%，25分钟加21%。",
             ),
             "slowCookTiered" => (
                 "前10分钟不加伤。之后每满1分钟加1.0%，20分钟后每满1分钟加1.2%。",
@@ -117,19 +125,19 @@ fn add_bonus(raw: i64, per_mille: i128) -> i64 {
     (i128::from(raw) + i128::from(raw) * per_mille / 1000).clamp(0, i128::from(i64::MAX)) as i64
 }
 
-fn female_kills(report: &MatchReport, own: &Entrant<'_>, raw: i64) -> (i64, String) {
-    if report.players.len() != 10
-        || report.players.iter().any(|p| {
+fn female_kills(report: &MatchReport, own: &Entrant<'_>, raw: i64, enemy_only: bool) -> (i64, String) {
+    let mut roster = report.players.iter().filter(|p| !enemy_only || p.team_id != own.player.team_id);
+    if roster.clone().count() != (if enemy_only { 5 } else { 10 })
+        || roster.clone().any(|p| {
             !GENDERS.male.contains(&p.champion_id) && !GENDERS.female.contains(&p.champion_id)
         })
     {
         return (raw, "英雄性别资料不全，本局未判定。".into());
     }
-    if report
-        .players
-        .iter()
-        .all(|p| GENDERS.male.contains(&p.champion_id))
-    {
+    if roster.all(|p| GENDERS.male.contains(&p.champion_id)) {
+        if enemy_only {
+            return (add_bonus(raw, 120), "群雄争霸 · 敌方无女性英雄，伤害加12%。".into());
+        }
         return (
             add_bonus(raw, 100),
             "彩蛋「群雄争霸」触发。全局无女性英雄，伤害加10%。".into(),
@@ -204,7 +212,7 @@ pub(crate) fn personal(
         return Some((raw, "本牌在房间伤害结算时判定。".into()));
     };
     Some(match variant.as_str() {
-        "femaleKills" => female_kills(report, own, raw),
+        "femaleKills" | "femaleKillsEnemy" => female_kills(report, own, raw, variant == "femaleKillsEnemy"),
         "changeDigit" => change_digit(report, own.player.participant_id, raw),
         "roomAverage" | "roomAverageFlexible" => {
             let peers: Vec<_> = room
@@ -229,6 +237,13 @@ pub(crate) fn personal(
                     format!("另外 {count} 位同队房间队友的原始伤害合计 {sum}，平均 {average}（向下取整），替代原始伤害。"),
                 )
             }
+        }
+        "slowCookThreeStages" => {
+            let start = minutes.clamp(0, 10);
+            let middle = (minutes - 10).clamp(0, 10);
+            let end = (minutes - 20).max(0);
+            let rate = start * 5 + middle * 10 + end * 12;
+            (add_bonus(raw, rate), format!("{start} 分钟 × 0.5% ＋ {middle} 分钟 × 1.0% ＋ {end} 分钟 × 1.2% ＝ 原伤的 {}.{}%。", rate / 10, rate % 10))
         }
         "slowCookTiered" => {
             let first = (minutes - 10).clamp(0, 10);

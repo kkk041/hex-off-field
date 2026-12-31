@@ -1,11 +1,26 @@
-.post-game-outcome { display:grid; gap:7px; margin-top:10px; padding:11px 13px; border:1px solid #53647c; border-radius:8px; background:#152332; }
-.post-game-badges { display:flex; flex-wrap:wrap; gap:7px; }
+.post-game-outcome { margin-top:6px; padding-top:5px; border-top:1px solid var(--ui-border); }
+.post-game-badges { display:flex; flex-wrap:wrap; gap:6px 16px; align-items:center; cursor:pointer; list-style:none; font-size:14px; }
+.post-game-badges::-webkit-details-marker { display:none; }
+.post-game-badges strong { gap:5px; align-items:center; }
+.post-game-badges strong svg { width:15px; height:15px; }
+.post-game-more { margin-left:auto; color:var(--muted); font-size:13px; min-height:30px; }
+.outcome-mark { display:inline-flex; align-items:center; gap:6px; color:var(--ink); font-variant-numeric:tabular-nums; min-width:0; max-width:100%; }
+.outcome-mark svg { width:17px; height:17px; color:var(--accent); }
+.outcome-mark:is([data-kind=receive],[data-kind=send]) svg { color:#fa9281; }
+.outcome-mark > span:first-of-type { max-width:17em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.outcome-mark [data-sign] { white-space:nowrap; }
+.outcome-mark [data-sign="1"], .city-mark [data-sign="1"] { color:#7ce2b1; }
+.outcome-mark [data-sign="-1"], .city-mark [data-sign="-1"] { color:#ff9a94; }
+.post-game-outcome details[open] .post-game-more svg { transform:rotate(180deg); }
+.city-mark { flex-wrap:wrap; color:var(--ink); }
+.city-mark svg { color:var(--accent); }
+.city-mark progress { width:65px; accent-color:var(--accent); }
 .post-game-badges:empty { display:none; }
 .post-game-badges strong { display:inline-flex; padding:5px 9px; border:1px solid; border-radius:5px; font-size:12px; }
 .post-game-penalty { color:#ffd393; background:#4c331c; border-color:#b58a4c !important; }
 .post-game-restored { color:#a3e5cc; background:#193c32; border-color:#578b75 !important; }
 .post-game-blocked { color:#ffbbc7; background:#452331; border-color:#b26d80 !important; }
-.post-game-outcome p { margin:0; color:#cad6e0; font-size:12px; line-height:1.7; }
+.post-game-outcome p { margin:5px 0; color:var(--ink); font-size:14px; line-height:1.6; overflow-wrap:anywhere; }
 .post-game-outcome small { color:#9aafc2; font-size:11px; }
 .post-game-chart-summary { display:grid; gap:10px; margin-top:18px; }
 .post-game-chart-summary h3 { margin:0; font-size:16px; }

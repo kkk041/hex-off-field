@@ -11,8 +11,7 @@ import { ReactionField, ReactionMarks, ReactionContext } from './MatchReactions.
 import Pagination from './Pagination.jsx'
 import PostGameOutcome from './PostGameOutcome.jsx'
 import ShuffleTransfers from './ShuffleTransfer.jsx'
-import CityOutcome from './CityOutcome.jsx'
-import { cityOutcomeHeadline } from './city-outcomes.js'
+import CityOutcome, { CityMark, BanquetReplay } from './CityOutcome.jsx'
 import { cityAdjustmentText, cityEvents, isCityTie } from './city-events.js'
 import matchAssets from './match-art/catalog.json'
 import './history.css'
@@ -280,6 +279,7 @@ function CityMatchNotice({ settlement, pendingReview, expanded, setExpanded, det
     return <section ref={detailsRef} className="history-city-result history-city-comparison" aria-label="城邦结算">
       <div className="history-city-heading">
         <strong><Castle aria-hidden="true" />城邦 · {city.name}</strong>
+        {settlement.city === 'banquet' && !pendingReview && <BanquetReplay players={adjusted}/>}
         <button type="button" className="button quiet settlement-detail-button" aria-label={`${city.name}的计算详情`}
           aria-expanded={expanded} aria-controls={detailsId} onClick={() => setExpanded(value => !value)}>
           {expanded ? '收起' : '详情'}{expanded ? <ChevronUp aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
@@ -288,7 +288,7 @@ function CityMatchNotice({ settlement, pendingReview, expanded, setExpanded, det
       <div id={detailsId} className="history-city-detail city-calculation" hidden={!expanded}>
         {adjusted.length ? <ul className="city-player-changes" aria-label="队友伤害变化">
           {adjusted.map(player => <li key={player.participantId}><details>
-            <summary><strong>{player.nickname}</strong><span>{cityOutcomeHeadline(player.postGame?.story?.cityResult) || cityAdjustmentText(player.cityAdjustment, true)}</span>
+            <summary><strong>{player.nickname}</strong><CityMark result={player.postGame?.story?.cityResult} adjustment={player.cityAdjustment}/>
               <b>{display(player.preCityDamage)} → {display(player.adjustedDamage - (player.postGame?.lateBonus ?? 0))}</b><ChevronDown aria-hidden="true" /></summary>
             <CityOutcome result={player.postGame?.story?.cityResult} />{!player.postGame?.story?.cityResult && <p>{cityAdjustmentText(player.cityAdjustment)}</p>}
           </details></li>)}
@@ -335,7 +335,7 @@ function AdjustedMatch({ game, assets, chart, onReview, onVote, lowestDamageEffe
       lowest={pendingReview || isCityTie(game.settlement) ? new Set() : lowestSettlementIds(game.settlement.players)} />
       : <SettlementBoard game={game} players={players} onReview={onReview} pendingReview={pendingReview} lowestDamageEffect={lowestDamageEffect} onShowCityDetails={showCityDetails}
         renderIcon={player => <AssetIcon kind="champion" id={player.championId} assets={assets} />} />}
-    {chart && !pendingReview && players.some(p => p.result.postGame) && <section className="post-game-chart-summary" aria-label="本局赛后互动"><h3>赛后互动</h3>{players.filter(p => p.result.postGame).map(p => <article key={p.participantId}><strong>{p.result.nickname}</strong><PostGameOutcome outcome={p.result.postGame} excluded={p.result.excludedFromRanking} /></article>)}</section>}
+    {chart && !pendingReview && players.some(p => p.result.postGame || p.result.teamEffects?.length) && <section className="post-game-chart-summary" aria-label="本局赛后互动"><h3>赛后互动</h3>{players.filter(p => p.result.postGame || p.result.teamEffects?.length).map(p => <article key={p.participantId}><strong>{p.result.nickname}</strong><PostGameOutcome result={p.result} /></article>)}</section>}
   </>
 }
 

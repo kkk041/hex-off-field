@@ -1219,5 +1219,17 @@
       "kind": "postGame",
       "variant": "amnesty"
     }
+  },
+  {
+    "id": "v16_city_brass_blast",
+    "category": "增伤",
+    "name": "黄铜爆音",
+    "effect": "局内选择黄铜爆音后，在大喇叭城邦中结算时增加10%伤害。",
+    "detail": "这是游戏内海克斯，不会出现在本系统的局外牌池。结算时读取客户端记录的局内海克斯，确认选中后按原始伤害增加10%。",
+    "rule": {
+      "kind": "boost",
+      "condition": "brassBlast",
+      "rate": 0.1
+    }
   }
 ]

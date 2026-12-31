@@ -1969,5 +1969,61 @@
         "variant": "commanderBannerV2"
       }
     }
+  },
+  {
+    "family": "v15_slow_cook", "replaces": "v15_slow_cook_r2",
+    "card": {
+      "id": "v15_slow_cook_r3", "category": "增伤", "name": "慢炖", "effect": "",
+      "rule": { "kind": "milestone", "variant": "slowCookThreeStages" }
+    }
+  },
+  {
+    "family": "v15_female_kills",
+    "card": {
+      "id": "v15_female_kills_r2", "category": "增伤", "name": "那女孩靠得太近了", "effect": "",
+      "rule": { "kind": "milestone", "variant": "femaleKillsEnemy" }
+    }
+  },
+  {
+    "family": "v4_tactic_commander_banner", "replaces": "v4_tactic_commander_banner_r2",
+    "card": {
+      "id": "v4_tactic_commander_banner_r3", "category": "增伤", "name": "斩帅夺旗", "effect": "",
+      "rule": { "kind": "milestone", "variant": "commanderBannerV3" }
+    }
+  },
+  {
+    "family": "v12_team_theft",
+    "card": {
+      "id": "v12_team_theft_r2", "category": "趣味", "name": "梁上君子", "effect": "",
+      "rule": { "kind": "interaction", "variant": "theft4" }
+    }
+  },
+  {
+    "family": "v2_tactic_06", "replaces": "v2_tactic_06_balance_20261213",
+    "card": {
+      "id": "v2_tactic_06_r4", "category": "增伤", "name": "控场时刻", "effect": "",
+      "rule": { "kind": "boost", "condition": "cc25", "rate": 0.18 }
+    }
+  },
+  {
+    "family": "v2_tactic_10", "replaces": "v2_tactic_10_balance_20261213", "enabled": false,
+    "card": {
+      "id": "v2_tactic_10_paused", "category": "增伤", "name": "扛住了", "effect": "",
+      "rule": { "kind": "boost", "condition": "frontline", "rate": 0.15 }
+    }
+  },
+  {
+    "family": "v2_tactic_15", "replaces": "v2_tactic_15_balance_20261213", "enabled": false,
+    "card": {
+      "id": "v2_tactic_15_paused", "category": "增伤", "name": "站稳再打", "effect": "",
+      "rule": { "kind": "boost", "condition": "alive120", "rate": 0.18 }
+    }
+  },
+  {
+    "family": "v2_tactic_17", "replaces": "v2_tactic_17_balance_20261213", "enabled": false,
+    "card": {
+      "id": "v2_tactic_17_paused", "category": "增伤", "name": "连贯节奏", "effect": "",
+      "rule": { "kind": "boost", "condition": "spree3", "rate": 0.18 }
+    }
   }
 ]

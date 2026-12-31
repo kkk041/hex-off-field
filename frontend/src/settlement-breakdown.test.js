@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { settlementBreakdown } from './settlement-breakdown.js'
+import { calculationFacts } from './settlement-math.js'
 import { cityAdjustmentText } from './city-events.js'
 
 const player = { participantId: 1, teamId: 100, stats: { kills: 19, deaths: 0, assists: 5, totalDamageTaken: 90000 } }
@@ -8,6 +9,32 @@ function gameFor(result, city = null, comparison = null, others = []) {
   return { duration: 1200, players: [player], settlement: { city, cityComparison: comparison, players: [result, ...others] } }
 }
 const base = { participantId: 1, nickname: '测试', originalDamage: 69629, adjustedDamage: 78889, card: { name: '战神', rule: { kind: 'milestone', variant: 'warGod07' } }, reason: '19次击杀，加分9260。', teamEffects: [] }
+
+test('current and saved cards show their own rates', () => {
+  const game = gameFor(base)
+  const facts = (variant, kind = 'milestone') => Object.fromEntries(calculationFacts({ ...base, card:{rule:{kind, variant}} }, game))
+  for (const [duration, expected] of [[599,'4.5%'],[600,'5.0%'],[1200,'15.0%'],[1260,'16.2%'],[1500,'21.0%']]) {
+    game.duration = duration
+    assert.equal(facts('slowCookThreeStages')['累计加成'], expected)
+  }
+  assert.equal(facts('slowCookTiered')['累计加成'], '16.0%')
+  assert.match(facts('theft4', 'interaction')['偷取比例'], /4%/)
+  assert.match(facts('theft', 'interaction')['偷取比例'], /3%/)
+  assert.match(facts('femaleKillsEnemy')['群雄争霸'], /敌方.*12%/)
+  assert.match(facts('femaleKills')['群雄争霸'], /双方.*10%/)
+})
+
+test('commander facts use tied enemy kill leaders and independently credited nexus', () => {
+  const game = gameFor(base)
+  game.players = [{ ...player, stats:{ kills:2, hexKillBreakdownVerified:1, hexKillsAgainst6:1, hexKillsAgainst7:1, nexusKills:1 } },
+    ...[8,8,3,1,0].map((kills, i)=>({ teamId:200, participantId:6+i, gameName:'对手'+i, stats:{kills} }))]
+  const facts = () => Object.fromEntries(calculationFacts({ ...base, card:{rule:{kind:'milestone',variant:'commanderBannerV3'}} }, game))
+  assert.match(facts()['敌方击杀王'], /对手0、对手1/)
+  assert.equal(facts()['斩帅'], '击杀 2 / 2 次')
+  delete game.players[0].stats.hexKillBreakdownVerified
+  assert.match(facts()['斩帅'], /缺少/)
+  assert.match(facts()['夺旗'], /最后一击/)
+})
 
 test('quick refine distinguishes disjoint death penalties, unavailable timelines and historic kills', () => {
   const summary = cityAdjustment => {

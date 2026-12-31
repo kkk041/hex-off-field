@@ -415,6 +415,7 @@ class PartyRoster:
     def __init__(self):
         self.recent = None
         self.attempt = None
+        self.champions = {}
 
     def observe(self, gameflow, read, owner_puuid, selection_team=None):
         phase = gameflow and gameflow["phase"]
@@ -424,6 +425,20 @@ class PartyRoster:
             self.attempt = None
         if attempt:
             self.attempt = attempt
+
+        # The LCU session can drop teamOne/teamTwo as soon as the match starts.
+        # Carry the confirmed champion roster across that short transition so
+        # the room can keep showing the matching guide during the game.
+        if phase == "ChampSelect":
+            current = gameflow.get("champions")
+            if isinstance(current, dict) and current:
+                self.champions = dict(current)
+        elif phase in {"GameStart", "InProgress", "InGame", "Reconnect"}:
+            if self.champions and "champions" not in gameflow:
+                gameflow["champions"] = dict(self.champions)
+        else:
+            self.champions = {}
+
         if phase not in PARTY_PHASES:
             self.recent = None
             return

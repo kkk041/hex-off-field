@@ -34,9 +34,15 @@ pub(crate) fn card_index(slot: usize, refreshed: i64) -> usize {
 pub(crate) const REBEL_HUNT_ID: &str = "rebel_hunt";
 pub(crate) static REBEL_HUNT: LazyLock<Card> = LazyLock::new(|| {
     let mut card = Card {
-        id: REBEL_HUNT_ID.into(), category: "趣味".into(), name: "讨伐反贼".into(),
-        effect: String::new(), detail: None, halve_on_high_death_share: false,
-        rule: Some(crate::hex_rules::Rule::PostGame { variant: "rebelHunt".into() }),
+        id: REBEL_HUNT_ID.into(),
+        category: "趣味".into(),
+        name: "讨伐反贼".into(),
+        effect: String::new(),
+        detail: None,
+        halve_on_high_death_share: false,
+        rule: Some(crate::hex_rules::Rule::PostGame {
+            variant: "rebelHunt".into(),
+        }),
     };
     assert!(crate::hex_rules::normalize_card(&mut card));
     card
@@ -52,7 +58,11 @@ pub(crate) struct Card {
     pub detail: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rule: Option<crate::hex_rules::Rule>,
-    #[serde(default, rename = "halveOnHighDeathShare", skip_serializing_if = "std::ops::Not::not")]
+    #[serde(
+        default,
+        rename = "halveOnHighDeathShare",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
     pub halve_on_high_death_share: bool,
 }
 impl Card {
@@ -101,10 +111,21 @@ pub(crate) static LEGACY_CARDS: LazyLock<Vec<Card>> = LazyLock::new(|| {
 pub(crate) fn catalog_status(family: &str, enabled: Option<bool>) -> &'static str {
     match enabled {
         Some(true) => "enabled",
-        Some(false) if matches!(family,
-            "v2_convert_08" | "v2_tactic_20" | "v2_team_01" | "v2_team_03" | "v2_team_06"
-            | "v2_team_07" | "v2_team_08" | "v2_team_09"
-        ) || LEGACY_CARDS.iter().any(|card| card.id == family) => "retired",
+        Some(false)
+            if matches!(
+                family,
+                "v2_convert_08"
+                    | "v2_tactic_20"
+                    | "v2_team_01"
+                    | "v2_team_03"
+                    | "v2_team_06"
+                    | "v2_team_07"
+                    | "v2_team_08"
+                    | "v2_team_09"
+            ) || LEGACY_CARDS.iter().any(|card| card.id == family) =>
+        {
+            "retired"
+        }
         Some(false) => "disabled",
         None if family == REBEL_HUNT_ID => "enabled",
         None => "retired",
@@ -366,7 +387,18 @@ pub(crate) async fn match_round(
     let round: Option<(i64, i64, bool, Option<i64>, bool, bool, Option<String>, bool, bool)> = sqlx::query_as(
         "SELECT id, deadline_at, little_k, city_solo_user_id, reduced_city_bonus, isolated_city, COALESCE(finale_city, event_city, CASE WHEN burst_city=1 THEN 'quickRefine' ELSE shared_city END) AS shared_city, chaos_cap_enabled, cancelled FROM hex_rounds WHERE room_id = ? AND simulation=0 AND COALESCE(original_deadline_at, deadline_at) - 60000 - CASE WHEN event_city='onePiece' THEN 12000 ELSE 0 END <= ? ORDER BY id DESC LIMIT 1"
     ).bind(room_id).bind(started_at).fetch_optional(&mut *connection).await?;
-    let Some((round_id, deadline_at, little_k, solo, reduced, isolated, shared, chaos_cap_enabled, false)) = round else {
+    let Some((
+        round_id,
+        deadline_at,
+        little_k,
+        solo,
+        reduced,
+        isolated,
+        shared,
+        chaos_cap_enabled,
+        false,
+    )) = round
+    else {
         return Ok(None);
     };
     // LCU's match timestamp can precede the end of the visible selection timer.
@@ -381,8 +413,20 @@ pub(crate) async fn match_round(
         return Ok(None);
     }
     let hands = locked_hands(connection, round_id).await?;
-    let city = City::for_round(little_k, solo, hands.len() as i64, reduced, isolated, shared.as_deref(), chaos_cap_enabled);
-    Ok(Some(MatchedRound { id: round_id, hands, city }))
+    let city = City::for_round(
+        little_k,
+        solo,
+        hands.len() as i64,
+        reduced,
+        isolated,
+        shared.as_deref(),
+        chaos_cap_enabled,
+    );
+    Ok(Some(MatchedRound {
+        id: round_id,
+        hands,
+        city,
+    }))
 }
 
 pub(crate) async fn locked_hands(
@@ -445,7 +489,18 @@ pub(crate) async fn simulation_hands(
     if round.locked != round.participants {
         return Err(DraftError::Active.into());
     }
-    Ok((locked_hands(connection, round_id).await?, City::for_round(round.little_k, round.city_solo_user_id, round.participants, round.reduced_city_bonus, round.isolated_city, round.shared_city.as_deref(), round.chaos_cap_enabled)))
+    Ok((
+        locked_hands(connection, round_id).await?,
+        City::for_round(
+            round.little_k,
+            round.city_solo_user_id,
+            round.participants,
+            round.reduced_city_bonus,
+            round.isolated_city,
+            round.shared_city.as_deref(),
+            round.chaos_cap_enabled,
+        ),
+    ))
 }
 
 async fn load_hand(
@@ -477,7 +532,8 @@ async fn check_target_timing(
     connection: &mut SqliteConnection,
     room_id: i64,
 ) -> Result<(), StoreError> {
-    let started = Gameflow::load(connection, room_id).await?
+    let started = Gameflow::load(connection, room_id)
+        .await?
         .is_some_and(|flow| flow.phase.has_started());
     if started {
         return Err(DraftError::GameStarted.into());
@@ -532,25 +588,42 @@ impl DraftView {
                 let card = saved_card(connection, &ids[hand.index(slot)]).await?;
                 options.push(OptionView {
                     previous_half_damage: None,
-                    refreshable: slot < REFRESHABLE_SLOTS && crate::adventure::variant(&card) != Some("loveHate"),
+                    refreshable: slot < REFRESHABLE_SLOTS
+                        && crate::adventure::variant(&card) != Some("loveHate"),
                     card,
                     refreshed: hand.refreshed(slot),
                 });
             }
         }
-        if !round.settled && hand.as_ref().is_some_and(|hand| hand.selected_slot.is_none() && hand.binding_card_id.is_none()) {
+        if !round.settled
+            && hand
+                .as_ref()
+                .is_some_and(|hand| hand.selected_slot.is_none() && hand.binding_card_id.is_none())
+        {
             if let Some(option) = options.iter_mut().find(|option| {
-                option.card.rule.as_ref().is_some_and(crate::hex_rules::Rule::uses_previous_half)
+                option
+                    .card
+                    .rule
+                    .as_ref()
+                    .is_some_and(crate::hex_rules::Rule::uses_previous_half)
             }) {
                 let puuid = match hand.as_ref().and_then(|hand| hand.puuid_at_deal.clone()) {
                     Some(puuid) => Some(puuid),
-                    None => sqlx::query_scalar::<_, Option<String>>("SELECT puuid FROM users WHERE id=?")
-                        .bind(user_id).fetch_one(&mut *connection).await?,
+                    None => {
+                        sqlx::query_scalar::<_, Option<String>>(
+                            "SELECT puuid FROM users WHERE id=?",
+                        )
+                        .bind(user_id)
+                        .fetch_one(&mut *connection)
+                        .await?
+                    }
                 };
                 if let Some(puuid) = puuid {
                     let cutoff = round.original_deadline_at.unwrap_or(round.deadline_at) - ROUND_MS;
-                    option.previous_half_damage = crate::matches::previous_damage(connection, &puuid, cutoff)
-                        .await?.map(|damage| damage / 2);
+                    option.previous_half_damage =
+                        crate::matches::previous_damage(connection, &puuid, cutoff)
+                            .await?
+                            .map(|damage| damage / 2);
                 }
             }
         }
@@ -568,9 +641,15 @@ impl DraftView {
             .bind(round.id)
             .fetch_all(&mut *connection)
             .await?;
-        let can_supervise = if locked_hands.iter().any(|hand| hand.predicted_damage.is_some()) {
+        let can_supervise = if locked_hands
+            .iter()
+            .any(|hand| hand.predicted_damage.is_some())
+        {
             sqlx::query_scalar::<_, bool>("SELECT owner_id=? FROM rooms WHERE id=?")
-                .bind(user_id).bind(room_id).fetch_one(&mut *connection).await?
+                .bind(user_id)
+                .bind(room_id)
+                .fetch_one(&mut *connection)
+                .await?
         } else {
             false
         };
@@ -581,8 +660,18 @@ impl DraftView {
                     user_id: hand.user_id,
                     card: hand.card()?,
                     automatic: hand.automatic,
-                    target_user_id: hand.target_user_id.filter(|_| hand.user_id == user_id || hand.card().ok().as_ref().and_then(crate::adventure::variant) != Some("undercover")),
-                    predicted_damage: hand.predicted_damage.filter(|_| hand.user_id == user_id || can_supervise),
+                    target_user_id: hand.target_user_id.filter(|_| {
+                        hand.user_id == user_id
+                            || hand
+                                .card()
+                                .ok()
+                                .as_ref()
+                                .and_then(crate::adventure::variant)
+                                != Some("undercover")
+                    }),
+                    predicted_damage: hand
+                        .predicted_damage
+                        .filter(|_| hand.user_id == user_id || can_supervise),
                 })
             })
             .collect::<Result<_, sqlx::Error>>()?;
@@ -592,8 +681,17 @@ impl DraftView {
         } else {
             None
         };
-        let city = City::for_round(round.little_k, round.city_solo_user_id, round.participants, round.reduced_city_bonus, round.isolated_city, round.shared_city.as_deref(), round.chaos_cap_enabled);
-        let adventure = crate::adventure::view(connection, round.id, user_id, !round.settled).await?;
+        let city = City::for_round(
+            round.little_k,
+            round.city_solo_user_id,
+            round.participants,
+            round.reduced_city_bonus,
+            round.isolated_city,
+            round.shared_city.as_deref(),
+            round.chaos_cap_enabled,
+        );
+        let adventure =
+            crate::adventure::view(connection, round.id, user_id, !round.settled).await?;
         Ok(Some(Self {
             adventure,
             id: round.id,
@@ -610,14 +708,27 @@ impl DraftView {
             locked: round.locked,
             settled: round.settled,
             prepared: !round.simulation && !round.party_started && !round.settled,
-            party_started_with_confirmed_roster: round.party_confirmed && round.party_started
-                && !round.simulation && !round.settled,
+            party_started_with_confirmed_roster: round.party_confirmed
+                && round.party_started
+                && !round.simulation
+                && !round.settled,
             options,
             selections,
             dealt_user_ids,
             binding_invite,
             twin_bound_at: round.twin_bound_at.filter(|_| !round.settled),
-            city_music_at: round.city_music_at.filter(|_| !round.settled && matches!(city, Some(City::LittleK | City::Heartsteel | City::TotalMadness | City::Adventure(_)))),
+            city_music_at: round.city_music_at.filter(|_| {
+                !round.settled
+                    && matches!(
+                        city,
+                        Some(
+                            City::LittleK
+                                | City::Heartsteel
+                                | City::TotalMadness
+                                | City::Adventure(_)
+                        )
+                    )
+            }),
             selected_slot: hand.as_ref().and_then(|hand| hand.selected_slot),
             automatic: hand.is_some_and(|hand| hand.automatic),
         }))
@@ -635,14 +746,17 @@ async fn draft_members(
          WHERE m.room_id=? AND u.disabled=0 AND u.account_status IS NULL AND u.binding_error IS NULL
          AND (? IS NULL OR u.puuid IN (SELECT value FROM json_each(?))) ORDER BY u.id",
     )
-        .bind(room_id)
-        .bind(&party)
-        .bind(&party)
-        .fetch_all(connection)
-        .await
+    .bind(room_id)
+    .bind(&party)
+    .bind(&party)
+    .fetch_all(connection)
+    .await
 }
 
-async fn previous_rebel(connection: &mut SqliteConnection, room_id: i64) -> Result<Option<(i64, i64)>, sqlx::Error> {
+async fn previous_rebel(
+    connection: &mut SqliteConnection,
+    room_id: i64,
+) -> Result<Option<(i64, i64)>, sqlx::Error> {
     sqlx::query_as(
         "WITH previous AS (
             SELECT rm.hex_round_id, rm.hex_result, rm.member_snapshot, rm.platform_id, rm.game_id
@@ -677,17 +791,31 @@ pub(crate) async fn deal_round(
           AND r.id=(SELECT max(id) FROM hex_rounds WHERE room_id=r.room_id)
           AND r.simulation=? AND r.party_started=0 AND r.cancelled=0 AND NOT EXISTS(SELECT 1 FROM room_match WHERE hex_round_id=r.id)",
     ).bind(room_id).bind(simulation).fetch_optional(&mut *connection).await?;
-    let mut adventure = crate::adventure::prepare(connection, room_id, &members, simulation).await?;
+    let mut adventure =
+        crate::adventure::prepare(connection, room_id, &members, simulation).await?;
     let participants = members.len() as i64;
-    let solo = if participants >= 4 { members.choose(&mut rand::rng()).copied() } else { None };
-    let rebel = if !simulation && members.len() >= 2 {
-        previous_rebel(connection, room_id).await?.filter(|(target, _)| members.contains(target))
+    let solo = if participants >= 4 {
+        members.choose(&mut rand::rng()).copied()
+    } else {
+        None
+    };
+    let hunt_allowed: bool = sqlx::query_scalar(
+        "SELECT NOT EXISTS(SELECT 1 FROM room_card_blocks WHERE room_id=? AND family='rebel_hunt')",
+    )
+    .bind(room_id)
+    .fetch_one(&mut *connection)
+    .await?;
+    let rebel = if hunt_allowed && !simulation && members.len() >= 2 {
+        previous_rebel(connection, room_id)
+            .await?
+            .filter(|(target, _)| members.contains(target))
     } else {
         None
     };
     adventure.pending_hunt = rebel.is_some();
     if let Some((target, issuer)) = rebel {
-        adventure.rebellion_ready &= adventure.rebel == Some(target) && adventure.emperor == Some(issuer);
+        adventure.rebellion_ready &=
+            adventure.rebel == Some(target) && adventure.emperor == Some(issuer);
         adventure.rebel = Some(target);
         adventure.emperor = Some(issuer);
     }
@@ -695,17 +823,25 @@ pub(crate) async fn deal_round(
     let farewell_queued = if simulation {
         sqlx::query_scalar::<_, bool>(
             "UPDATE rooms SET farewell_queued=0 WHERE id=? AND farewell_queued=1 RETURNING 1",
-        ).bind(room_id).fetch_optional(&mut *connection).await?.unwrap_or(false)
+        )
+        .bind(room_id)
+        .fetch_optional(&mut *connection)
+        .await?
+        .unwrap_or(false)
     } else {
         sqlx::query_scalar("SELECT farewell_queued FROM rooms WHERE id=?")
-            .bind(room_id).fetch_one(&mut *connection).await?
+            .bind(room_id)
+            .fetch_one(&mut *connection)
+            .await?
     };
-    let continuing_farewell = previous.as_ref().is_some_and(|(_, _, _, shared, _)| {
-        shared.as_deref() == Some(city::PERFECT_FAREWELL_ID)
-    });
+    let continuing_farewell = previous
+        .as_ref()
+        .is_some_and(|(_, _, _, shared, _)| shared.as_deref() == Some(city::PERFECT_FAREWELL_ID));
     let rebellion = crate::adventure::Event::Rebellion;
     let linked = adventure.rebellion_ready && rebellion.eligible(participants)
-        && city::settings(&mut *connection, rebellion.id()).await?.enabled;
+        && city::settings(&mut *connection, rebellion.id()).await?.enabled
+        && !sqlx::query_scalar::<_,bool>("SELECT EXISTS(SELECT 1 FROM room_city_rules WHERE room_id=? AND city='rebellion' AND enabled=0)")
+            .bind(room_id).fetch_one(&mut *connection).await?;
     // A finale or guaranteed story takes precedence without consuming a queued test.
     let forced = if simulation || farewell_queued || continuing_farewell || linked {
         None
@@ -718,39 +854,87 @@ pub(crate) async fn deal_round(
         Some(City::Adventure(rebellion))
     } else if forced.is_some() {
         forced
-    } else if let Some((previous_id, little_k, solo, shared, chaos_cap_enabled)) = previous.clone() {
+    } else if let Some((previous_id, little_k, solo, shared, chaos_cap_enabled)) = previous.clone()
+    {
         let solo = if solo.is_some() {
-            let previous_members: Vec<i64> = sqlx::query_scalar("SELECT user_id FROM hex_hands WHERE round_id=? ORDER BY user_id")
-                .bind(previous_id).fetch_all(&mut *connection).await?;
+            let previous_members: Vec<i64> = sqlx::query_scalar(
+                "SELECT user_id FROM hex_hands WHERE round_id=? ORDER BY user_id",
+            )
+            .bind(previous_id)
+            .fetch_all(&mut *connection)
+            .await?;
             members.sort_unstable();
             solo.filter(|_| members == previous_members)
         } else {
             None
         };
-        City::for_round(little_k, solo, participants, false, true, shared.as_deref(), chaos_cap_enabled)
+        City::for_round(
+            little_k,
+            solo,
+            participants,
+            false,
+            true,
+            shared.as_deref(),
+            chaos_cap_enabled,
+        )
     } else {
-        city::draw(&mut *connection, rand::random_range(0..100), solo, participants).await?
+        city::draw(
+            &mut *connection,
+            room_id,
+            rand::random_range(0..100),
+            solo,
+            participants,
+        )
+        .await?
     };
     // Retired rules can still appear on an existing round, but must not carry into a new deal.
     let city = city.filter(|city| *city != City::QuickRefineUnavailable);
     // A personal rematch cannot rotate into another player's hand.
-    let has_cold_palace = members.iter().any(|&id| adventure.earned(id) == Some("loveHate"));
-    let city = city.filter(|city| !has_cold_palace || *city != City::Adventure(crate::adventure::Event::Shuffle));
+    let has_cold_palace = members
+        .iter()
+        .any(|&id| adventure.earned(id) == Some("loveHate"));
+    let city = city.filter(|city| {
+        !has_cold_palace || *city != City::Adventure(crate::adventure::Event::Shuffle)
+    });
     // These two cities replace individual rankings. Give the guaranteed rematch priority.
-    let city = city.filter(|city| rebel.is_none() || !matches!(city, City::LittleK | City::Isolated(..) | City::Adventure(crate::adventure::Event::Shuffle)));
+    let city = city.filter(|city| {
+        rebel.is_none()
+            || !matches!(
+                city,
+                City::LittleK
+                    | City::Isolated(..)
+                    | City::Adventure(crate::adventure::Event::Shuffle)
+            )
+    });
     let city = city.filter(|city| match city {
-        City::Adventure(crate::adventure::Event::Emperor) => adventure.previous.iter().any(|(id,p)| p.top && members.contains(id)),
+        City::Adventure(crate::adventure::Event::Emperor) => adventure
+            .previous
+            .iter()
+            .any(|(id, p)| p.top && members.contains(id)),
         City::Adventure(crate::adventure::Event::Rebellion) => linked,
         _ => true,
     });
     let opened_at = now();
-    let city_music_at = if matches!(city, Some(City::LittleK | City::Heartsteel | City::TotalMadness | City::Adventure(_))) {
-        if forced.is_none() && previous.as_ref().is_some_and(|(_, little_k, _, shared, _)| {
-            if city == Some(City::LittleK) { *little_k } else { shared.as_deref() == city.map(City::id) }
-        }) {
+    let city_music_at = if matches!(
+        city,
+        Some(City::LittleK | City::Heartsteel | City::TotalMadness | City::Adventure(_))
+    ) {
+        if forced.is_none()
+            && previous
+                .as_ref()
+                .is_some_and(|(_, little_k, _, shared, _)| {
+                    if city == Some(City::LittleK) {
+                        *little_k
+                    } else {
+                        shared.as_deref() == city.map(City::id)
+                    }
+                })
+        {
             // Roster changes may deal a new hand without drawing a new city.
             sqlx::query_scalar::<_, Option<i64>>("SELECT city_music_at FROM hex_rounds WHERE id=?")
-                .bind(previous.as_ref().unwrap().0).fetch_one(&mut *connection).await?
+                .bind(previous.as_ref().unwrap().0)
+                .fetch_one(&mut *connection)
+                .await?
         } else {
             Some(opened_at)
         }
@@ -775,20 +959,35 @@ pub(crate) async fn deal_round(
     .bind(match city {
         Some(City::Adventure(event)) => Some(event.id()),
         Some(City::QuickRefineStreak) => Some(city::QUICK_REFINE_STREAK_ID),
+        Some(City::BrassBlast) => Some(city::BRASS_BLAST_ID),
         _ => None,
     })
     .fetch_one(&mut *connection)
     .await?;
     if city == Some(City::Adventure(crate::adventure::Event::Emperor)) {
-        adventure.emperor = adventure.previous.iter().find(|(_,p)| p.top).map(|(id,_)| *id);
+        adventure.emperor = adventure
+            .previous
+            .iter()
+            .find(|(_, p)| p.top)
+            .map(|(id, _)| *id);
     }
     adventure.round_id = round_id;
     adventure.started_at = opened_at;
-    adventure.deadline_at = opened_at + ROUND_MS + if city == Some(City::Adventure(crate::adventure::Event::OnePiece)) { 12_000 } else { 0 };
+    adventure.share_contested_treasure =
+        city == Some(City::Adventure(crate::adventure::Event::OnePiece));
+    adventure.deadline_at = opened_at
+        + ROUND_MS
+        + if city == Some(City::Adventure(crate::adventure::Event::OnePiece)) {
+            12_000
+        } else {
+            0
+        };
     crate::adventure::save(connection, &adventure).await?;
     let bodies: Vec<String> = sqlx::query_scalar(
-        "SELECT body FROM hex_catalog WHERE enabled=1 AND current=1 ORDER BY id",
+        "SELECT body FROM hex_catalog WHERE enabled=1 AND current=1 AND family NOT IN
+            (SELECT family FROM room_card_blocks WHERE room_id=?) ORDER BY id",
     )
+    .bind(room_id)
     .fetch_all(&mut *connection)
     .await?;
     let mut pool: Vec<Card> = bodies
@@ -798,19 +997,27 @@ pub(crate) async fn deal_round(
     if let Some(city) = city {
         pool.retain(|card| city.allows_card(card));
     }
-    let win_streak_card = pool.iter().find(|card| crate::round_effects::variant(Some(card)) == Some("winStreak"));
-    let loss_streak_card = pool.iter()
+    let win_streak_card = pool
+        .iter()
+        .find(|card| crate::round_effects::variant(Some(card)) == Some("winStreak"));
+    let loss_streak_card = pool
+        .iter()
         .find(|card| crate::round_effects::variant(Some(card)) == Some("lossStreak"));
     let multiplayer = members.len() >= 2;
     let mut earned_cards = std::collections::HashMap::new();
     if !simulation && multiplayer && (win_streak_card.is_some() || loss_streak_card.is_some()) {
         let room_key: String = sqlx::query_scalar("SELECT room_key FROM rooms WHERE id=?")
-            .bind(room_id).fetch_one(&mut *connection).await?;
+            .bind(room_id)
+            .fetch_one(&mut *connection)
+            .await?;
         let cutoff = now();
         for &member in &members {
-            for (card, top, required) in [(loss_streak_card, false, 3), (win_streak_card, true, 5)] {
+            for (card, top, required) in [(loss_streak_card, false, 3), (win_streak_card, true, 5)]
+            {
                 let Some(card) = card else { continue };
-                let streak = crate::round_effects::load_streak(connection, member, cutoff, top, &room_key).await?;
+                let streak =
+                    crate::round_effects::load_streak(connection, member, cutoff, top, &room_key)
+                        .await?;
                 if streak >= required {
                     earned_cards.insert(member, card);
                     break;
@@ -820,32 +1027,68 @@ pub(crate) async fn deal_round(
     }
     for &member in &members {
         if let Some(kind) = adventure.earned(member) {
-            if let Some(card) = pool.iter().find(|card| crate::adventure::variant(card) == Some(kind)) { earned_cards.insert(member, card); }
+            if let Some(card) = pool
+                .iter()
+                .find(|card| crate::adventure::variant(card) == Some(kind))
+            {
+                earned_cards.insert(member, card);
+            }
         }
     }
-    let damage_pool: Vec<_> = pool.iter().filter(|card| {
-        card.category == "增伤"
-            && !matches!(crate::round_effects::variant(Some(card)), Some("lossStreak" | "winStreak"))
-    }).collect();
-    let fun_pool: Vec<_> = pool.iter().filter(|card| card.category == "趣味"
-        && !matches!(crate::adventure::variant(card), Some("loveHate" | "usurp" | "eradicate" | "amnesty"))
-        && (crate::adventure::variant(card) != Some("regent") || adventure.previous.iter().any(|(id,p)| p.top && members.contains(id)))
-        && (crate::adventure::variant(card) != Some("consorts") || members.len() >= 3)).collect();
-    if damage_pool.iter().filter(|card| card.unique_key().is_none()).count() < FUN_INDEX {
+    let damage_pool: Vec<_> = pool
+        .iter()
+        .filter(|card| {
+            card.category == "增伤"
+                && !matches!(
+                    crate::round_effects::variant(Some(card)),
+                    Some("lossStreak" | "winStreak")
+                )
+        })
+        .collect();
+    let fun_pool: Vec<_> = pool
+        .iter()
+        .filter(|card| {
+            card.category == "趣味"
+                && !matches!(
+                    crate::adventure::variant(card),
+                    Some("loveHate" | "usurp" | "eradicate" | "amnesty")
+                )
+                && (crate::adventure::variant(card) != Some("regent")
+                    || adventure
+                        .previous
+                        .iter()
+                        .any(|(id, p)| p.top && members.contains(id)))
+                && (crate::adventure::variant(card) != Some("consorts") || members.len() >= 3)
+        })
+        .collect();
+    if damage_pool
+        .iter()
+        .filter(|card| card.unique_key().is_none())
+        .count()
+        < FUN_INDEX
+    {
         return Err(DraftError::CatalogSmall.into());
     }
     let mut reserved = std::collections::HashSet::new();
     if let Some(previous_round) = replace_round {
         let restart_interactions = matches!(city, Some(City::Adventure(_)))
-            || sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM adventure_choices WHERE round_id=?)")
-                .bind(previous_round).fetch_one(&mut *connection).await?;
+            || sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS(SELECT 1 FROM adventure_choices WHERE round_id=?)",
+            )
+            .bind(previous_round)
+            .fetch_one(&mut *connection)
+            .await?;
         let previous_hands: Vec<(i64, String, Option<i64>, Option<String>, bool)> = sqlx::query_as(
             "SELECT h.user_id,h.cards,h.target_user_id,h.binding_card_id,h.puuid_at_deal IS NOT u.puuid
              FROM hex_hands h JOIN users u ON u.id=h.user_id WHERE h.round_id=?",
         ).bind(previous_round).fetch_all(&mut *connection).await?;
         let mut retained = Vec::new();
         for (member, cards, target, bound, identity_changed) in previous_hands {
-            if restart_interactions || identity_changed || !members.contains(&member) || target.is_some_and(|target| !members.contains(&target)) {
+            if restart_interactions
+                || identity_changed
+                || !members.contains(&member)
+                || target.is_some_and(|target| !members.contains(&target))
+            {
                 continue;
             }
             // Keep existing offers and locks, including reserved replacements.
@@ -854,7 +1097,8 @@ pub(crate) async fn deal_round(
             let has_hunt = ids.iter().any(|id| id == REBEL_HUNT_ID);
             let should_have_hunt = can_hunt(member);
             if has_hunt != should_have_hunt
-                || has_hunt && rebel.is_some_and(|(rebel, _)| target.is_some_and(|target| target != rebel))
+                || has_hunt
+                    && rebel.is_some_and(|(rebel, _)| target.is_some_and(|target| target != rebel))
             {
                 continue;
             }
@@ -865,14 +1109,19 @@ pub(crate) async fn deal_round(
             if city.is_some_and(|city| previous_cards.iter().any(|card| !city.allows_card(card))) {
                 continue;
             }
-            if earned_cards.get(&member).is_some_and(|card| crate::adventure::variant(card) == Some("loveHate"))
+            if earned_cards
+                .get(&member)
+                .is_some_and(|card| crate::adventure::variant(card) == Some("loveHate"))
                 != (previous_cards.first().and_then(crate::adventure::variant) == Some("loveHate"))
             {
                 continue;
             }
-            let earned_loss = earned_cards.get(&member)
+            let earned_loss = earned_cards
+                .get(&member)
                 .filter(|card| crate::round_effects::variant(Some(card)) == Some("lossStreak"));
-            let saved_loss_slots: Vec<_> = previous_cards.iter().enumerate()
+            let saved_loss_slots: Vec<_> = previous_cards
+                .iter()
+                .enumerate()
                 .filter(|(_, card)| crate::round_effects::variant(Some(card)) == Some("lossStreak"))
                 .map(|(slot, _)| slot)
                 .collect();
@@ -880,46 +1129,80 @@ pub(crate) async fn deal_round(
             if saved_loss_slots != expected_loss_slots {
                 continue;
             }
-            reserved.extend(previous_cards.iter().filter_map(Card::unique_key).map(str::to_owned));
+            reserved.extend(
+                previous_cards
+                    .iter()
+                    .filter_map(Card::unique_key)
+                    .map(str::to_owned),
+            );
             sqlx::query("UPDATE hex_hands SET round_id=? WHERE round_id=? AND user_id=?")
-                .bind(round_id).bind(previous_round).bind(member).execute(&mut *connection).await?;
+                .bind(round_id)
+                .bind(previous_round)
+                .bind(member)
+                .execute(&mut *connection)
+                .await?;
             sqlx::query("UPDATE hex_pick_events SET round_id=? WHERE round_id=? AND user_id=?")
-                .bind(round_id).bind(previous_round).bind(member).execute(&mut *connection).await?;
+                .bind(round_id)
+                .bind(previous_round)
+                .bind(member)
+                .execute(&mut *connection)
+                .await?;
             retained.push(member);
         }
-        sqlx::query("UPDATE hex_binding_invites SET round_id=? WHERE round_id=?
+        sqlx::query(
+            "UPDATE hex_binding_invites SET round_id=? WHERE round_id=?
                      AND sender_id IN (SELECT user_id FROM hex_hands WHERE round_id=?)
-                     AND target_id IN (SELECT user_id FROM hex_hands WHERE round_id=?)")
-            .bind(round_id).bind(previous_round).bind(round_id).bind(round_id)
-            .execute(&mut *connection).await?;
+                     AND target_id IN (SELECT user_id FROM hex_hands WHERE round_id=?)",
+        )
+        .bind(round_id)
+        .bind(previous_round)
+        .bind(round_id)
+        .bind(round_id)
+        .execute(&mut *connection)
+        .await?;
         // Keep the manual pick window when champion select updates the roster.
         if let Some(invite) = load_binding_invite(connection, round_id).await? {
             if !invite.declined && !invite.expired {
                 let required_deadline = invite.expires_at + BINDING_PICK_MS;
-                sqlx::query("UPDATE hex_rounds SET original_deadline_at=deadline_at, deadline_at=?
-                             WHERE id=? AND deadline_at<?")
-                    .bind(required_deadline).bind(round_id).bind(required_deadline)
-                    .execute(&mut *connection).await?;
+                sqlx::query(
+                    "UPDATE hex_rounds SET original_deadline_at=deadline_at, deadline_at=?
+                             WHERE id=? AND deadline_at<?",
+                )
+                .bind(required_deadline)
+                .bind(round_id)
+                .bind(required_deadline)
+                .execute(&mut *connection)
+                .await?;
             }
         }
         members.retain(|member| !retained.contains(member));
         sqlx::query("DELETE FROM hex_rounds WHERE id=?")
-            .bind(previous_round).execute(&mut *connection).await?;
+            .bind(previous_round)
+            .execute(&mut *connection)
+            .await?;
     }
     members.shuffle(&mut rand::rng());
     let healing_card: Option<String> = sqlx::query_scalar(
-        "SELECT id FROM hex_catalog WHERE family='enchanter_heal_damage' AND current=1",
-    ).fetch_optional(&mut *connection).await?;
+        "SELECT id FROM hex_catalog WHERE family='enchanter_heal_damage' AND current=1 AND family NOT IN
+          (SELECT family FROM room_card_blocks WHERE room_id=?)",
+    ).bind(room_id).fetch_optional(&mut *connection).await?;
     for member in members {
         // Keep unique effects reserved across every offer and replacement in the round.
         let earned_card = earned_cards.get(&member);
-        let force_healing: bool = sqlx::query_scalar("SELECT username='admin' AND force_healing_card=1 FROM users WHERE id=?")
-            .bind(member).fetch_one(&mut *connection).await?;
-        let healing = healing_card.as_deref().filter(|_| force_healing && city != Some(City::Adventure(crate::adventure::Event::Shuffle)));
+        let force_healing: bool = sqlx::query_scalar(
+            "SELECT username='admin' AND force_healing_card=1 FROM users WHERE id=?",
+        )
+        .bind(member)
+        .fetch_one(&mut *connection)
+        .await?;
+        let healing = healing_card.as_deref().filter(|_| {
+            force_healing && city != Some(City::Adventure(crate::adventure::Event::Shuffle))
+        });
         let mut available_damage = damage_pool.clone();
         available_damage.retain(|card| Some(card.id.as_str()) != healing);
         available_damage.shuffle(&mut rand::rng());
-        let mut dealt: Vec<_> = available_damage.into_iter()
+        let mut dealt: Vec<_> = available_damage
+            .into_iter()
             .filter(|card| reserve_card(card, multiplayer, &mut reserved))
             .take(FUN_INDEX - usize::from(earned_card.is_some()) - usize::from(healing.is_some()))
             .map(|card| card.id.as_str())
@@ -934,9 +1217,16 @@ pub(crate) async fn deal_round(
             REBEL_HUNT_ID
         } else {
             let mut available_fun = fun_pool.clone();
-            available_fun.retain(|card| crate::adventure::variant(card) != Some("regent") || adventure.previous.iter().any(|(id,p)| *id != member && p.top && adventure.members.contains(id)));
+            available_fun.retain(|card| {
+                crate::adventure::variant(card) != Some("regent")
+                    || adventure
+                        .previous
+                        .iter()
+                        .any(|(id, p)| *id != member && p.top && adventure.members.contains(id))
+            });
             available_fun.shuffle(&mut rand::rng());
-            available_fun.into_iter()
+            available_fun
+                .into_iter()
                 .find(|card| reserve_card(card, multiplayer, &mut reserved))
                 .map(|card| card.id.as_str())
                 .ok_or(DraftError::CatalogSmall)?
@@ -957,8 +1247,20 @@ pub(crate) async fn deal_round(
     Ok(round_id)
 }
 
-fn reserve_card(card: &Card, multiplayer: bool, reserved: &mut std::collections::HashSet<String>) -> bool {
-    if !multiplayer && card.rule.as_ref().is_some_and(|rule| crate::adventure::description(rule).is_some()) && card.category == "趣味" { return false; }
+fn reserve_card(
+    card: &Card,
+    multiplayer: bool,
+    reserved: &mut std::collections::HashSet<String>,
+) -> bool {
+    if !multiplayer
+        && card
+            .rule
+            .as_ref()
+            .is_some_and(|rule| crate::adventure::description(rule).is_some())
+        && card.category == "趣味"
+    {
+        return false;
+    }
     card.unique_key().is_none_or(|key| {
         (multiplayer || matches!(key, "underdog" | "previousHalf" | "noItemsEight"))
             && reserved.insert(key.to_owned())
@@ -991,9 +1293,13 @@ pub(crate) async fn mark_party_round_started(
     connection: &mut SqliteConnection,
     room_id: i64,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE hex_rounds SET party_started=1 WHERE party_started=0 AND cancelled=0
-                 AND id=(SELECT max(h.id) FROM hex_rounds h WHERE h.room_id=?)")
-        .bind(room_id).execute(connection).await?;
+    sqlx::query(
+        "UPDATE hex_rounds SET party_started=1 WHERE party_started=0 AND cancelled=0
+                 AND id=(SELECT max(h.id) FROM hex_rounds h WHERE h.room_id=?)",
+    )
+    .bind(room_id)
+    .execute(connection)
+    .await?;
     Ok(())
 }
 
@@ -1023,10 +1329,14 @@ pub(crate) async fn cancel_interrupted_draft(
     .await?;
     if let Some((round_id, room_id, finale)) = cancelled {
         sqlx::query("DELETE FROM hex_pick_events WHERE round_id=?")
-            .bind(round_id).execute(&mut *connection).await?;
+            .bind(round_id)
+            .execute(&mut *connection)
+            .await?;
         if finale.as_deref() == Some(city::PERFECT_FAREWELL_ID) {
             sqlx::query("UPDATE rooms SET farewell_queued=1 WHERE id=?")
-                .bind(room_id).execute(connection).await?;
+                .bind(room_id)
+                .execute(connection)
+                .await?;
         }
     }
     Ok(())
@@ -1045,7 +1355,11 @@ pub(crate) async fn sync_party_draft(
          WHERE r.id=(SELECT max(id) FROM hex_rounds WHERE room_id=?)
          AND r.simulation=0 AND r.party_started=0 AND r.cancelled=0 AND (? OR r.party_confirmed=0)
          AND NOT EXISTS(SELECT 1 FROM room_match WHERE hex_round_id=r.id)",
-    ).bind(room_id).bind(selecting).fetch_optional(&mut *connection).await?;
+    )
+    .bind(room_id)
+    .bind(selecting)
+    .fetch_optional(&mut *connection)
+    .await?;
     // After champion select, a round can still be waiting for its result to arrive.
     if !selecting && unused.is_none() {
         return Ok(());
@@ -1056,12 +1370,17 @@ pub(crate) async fn sync_party_draft(
     }
 
     let attempt = flow.champ_select_id.as_deref().or_else(|| {
-        unused.as_ref().and_then(|(_, previous)| previous.as_deref())
+        unused
+            .as_ref()
+            .and_then(|(_, previous)| previous.as_deref())
     });
     let round_id = if let Some((old_round_id, _)) = &unused {
         let old_round_id = *old_round_id;
-        let dealt: Vec<i64> = sqlx::query_scalar("SELECT user_id FROM hex_hands WHERE round_id=? ORDER BY user_id")
-            .bind(old_round_id).fetch_all(&mut *connection).await?;
+        let dealt: Vec<i64> =
+            sqlx::query_scalar("SELECT user_id FROM hex_hands WHERE round_id=? ORDER BY user_id")
+                .bind(old_round_id)
+                .fetch_all(&mut *connection)
+                .await?;
         let test_draw_pending = selecting && sqlx::query_scalar::<_, bool>(
             "SELECT EXISTS(SELECT 1 FROM city_test_draws WHERE room_id=? AND (city_id='heartsteel' OR (city_id='onePiece' AND ?) OR (city_id='dormVsSolo' AND ?)))",
         ).bind(room_id).bind(members.len() >= 3).bind(members.len() >= 4).fetch_one(&mut *connection).await?;
@@ -1076,9 +1395,15 @@ pub(crate) async fn sync_party_draft(
         deal_round(connection, room_id, members, None, false).await?
     };
     if selecting {
-        sqlx::query("UPDATE hex_rounds SET party_confirmed=1, champ_select_id=? WHERE id=?
-                     AND (party_confirmed=0 OR champ_select_id IS NOT ?)")
-            .bind(attempt).bind(round_id).bind(attempt).execute(connection).await?;
+        sqlx::query(
+            "UPDATE hex_rounds SET party_confirmed=1, champ_select_id=? WHERE id=?
+                     AND (party_confirmed=0 OR champ_select_id IS NOT ?)",
+        )
+        .bind(attempt)
+        .bind(round_id)
+        .bind(attempt)
+        .execute(connection)
+        .await?;
     }
     Ok(())
 }
@@ -1094,12 +1419,19 @@ async fn bind_farewell_game(
         "INSERT OR IGNORE INTO room_farewell_games (room_id, game_id)
          SELECT id, ?2 FROM rooms WHERE id=?1 AND (NOT ?3 OR farewell_queued=1)
          AND NOT EXISTS(SELECT 1 FROM room_match WHERE room_key=rooms.room_key AND game_id=?2)",
-    ).bind(room_id).bind(game_id).bind(queued_only).execute(&mut *connection).await?;
+    )
+    .bind(room_id)
+    .bind(game_id)
+    .bind(queued_only)
+    .execute(&mut *connection)
+    .await?;
     if assigned.rows_affected() == 0 {
         return Ok(false);
     }
     sqlx::query("UPDATE rooms SET farewell_queued=0 WHERE id=? AND farewell_queued=1")
-        .bind(room_id).execute(connection).await?;
+        .bind(room_id)
+        .execute(connection)
+        .await?;
     Ok(true)
 }
 
@@ -1113,9 +1445,15 @@ pub(crate) async fn bind_queued_farewell(
 }
 
 impl Store {
-    pub(crate) async fn enable_farewell(&self, user_id: i64, room_code: &str) -> Result<(), StoreError> {
+    pub(crate) async fn enable_farewell(
+        &self,
+        user_id: i64,
+        room_code: &str,
+    ) -> Result<(), StoreError> {
         let mut tx = self.room_write().await?;
-        let room = find_room(&mut tx, user_id).await?.ok_or(StoreError::RoomMissing)?;
+        let room = find_room(&mut tx, user_id)
+            .await?
+            .ok_or(StoreError::RoomMissing)?;
         if room.code != room_code {
             return Err(DraftError::Stale.into());
         }
@@ -1144,7 +1482,9 @@ impl Store {
         };
         if !assigned {
             sqlx::query("UPDATE rooms SET farewell_queued=1 WHERE id=?")
-                .bind(room.id).execute(&mut *tx).await?;
+                .bind(room.id)
+                .execute(&mut *tx)
+                .await?;
         }
         tx.commit().await?;
         Ok(())
@@ -1177,7 +1517,9 @@ impl Store {
         let party = if request.simulation {
             None
         } else {
-            let party = observed.as_ref().and_then(|flow| flow.party_puuids.as_deref());
+            let party = observed
+                .as_ref()
+                .and_then(|flow| flow.party_puuids.as_deref());
             if party.is_none() && !request.manual {
                 return Err(DraftError::PartyUnavailable.into());
             }
@@ -1193,9 +1535,16 @@ impl Store {
             return Err(DraftError::PartyUnavailable.into());
         }
         let round_id = deal_round(&mut tx, room.id, members, None, request.simulation).await?;
-        if let Some(flow) = observed.as_ref().filter(|flow| !request.simulation && matches!(flow.phase, GamePhase::ChampSelect)) {
+        if let Some(flow) = observed
+            .as_ref()
+            .filter(|flow| !request.simulation && matches!(flow.phase, GamePhase::ChampSelect))
+        {
             sqlx::query("UPDATE hex_rounds SET party_confirmed=?, champ_select_id=? WHERE id=?")
-                .bind(party.is_some()).bind(&flow.champ_select_id).bind(round_id).execute(&mut *tx).await?;
+                .bind(party.is_some())
+                .bind(&flow.champ_select_id)
+                .bind(round_id)
+                .execute(&mut *tx)
+                .await?;
         }
         tx.commit().await?;
         Ok(())
@@ -1232,7 +1581,13 @@ impl Store {
             .await?
             .ok_or(DraftError::NotDealt)?;
         let locked_at = now();
-        if round.shared_city.as_deref() == Some("onePiece") && round.city_music_at.is_some_and(|at| locked_at < at + 12_000) { return Err(DraftError::Active.into()); }
+        if round.shared_city.as_deref() == Some("onePiece")
+            && round
+                .city_music_at
+                .is_some_and(|at| locked_at < at + 12_000)
+        {
+            return Err(DraftError::Active.into());
+        }
         if hand.is_locked() || locked_at >= round.deadline_at {
             return Err(DraftError::Closed.into());
         }
@@ -1246,14 +1601,21 @@ impl Store {
         if ids[hand.index(slot)] != card_id {
             return Err(DraftError::Stale.into());
         }
-        if !pick && crate::adventure::variant(&saved_card(&mut tx, &card_id).await?) == Some("loveHate") {
+        if !pick
+            && crate::adventure::variant(&saved_card(&mut tx, &card_id).await?) == Some("loveHate")
+        {
             return Err(DraftError::FixedSlot.into());
         }
         if pick {
             let card = saved_card(&mut tx, &card_id).await?;
-            let requires_prediction = card.rule.as_ref().is_some_and(crate::hex_rules::Rule::uses_damage_prediction);
+            let requires_prediction = card
+                .rule
+                .as_ref()
+                .is_some_and(crate::hex_rules::Rule::uses_damage_prediction);
             if requires_prediction {
-                if !predicted_damage.is_some_and(|damage| (0..=crate::match_review::MAX_PREDICTED_DAMAGE).contains(&damage)) {
+                if !predicted_damage.is_some_and(|damage| {
+                    (0..=crate::match_review::MAX_PREDICTED_DAMAGE).contains(&damage)
+                }) {
                     return Err(DraftError::InvalidPrediction.into());
                 }
                 if round.party_started || round.settled {
@@ -1264,9 +1626,19 @@ impl Store {
                 return Err(DraftError::InvalidPrediction.into());
             }
             let is_rebel_hunt = card_id == REBEL_HUNT_ID;
-            crate::adventure::validate_pick(&mut tx, round_id, user_id, &card, target_user_id, choice).await?;
+            crate::adventure::validate_pick(
+                &mut tx,
+                round_id,
+                user_id,
+                &card,
+                target_user_id,
+                choice,
+            )
+            .await?;
             let target_user_id = if is_rebel_hunt {
-                let rebel = round.rebel_user_id.filter(|id| *id != user_id)
+                let rebel = round
+                    .rebel_user_id
+                    .filter(|id| *id != user_id)
                     .ok_or(DraftError::InvalidTarget)?;
                 if target_user_id.is_some_and(|id| id != rebel) {
                     return Err(DraftError::InvalidTarget.into());
@@ -1292,7 +1664,8 @@ impl Store {
                 ).bind(round_id).bind(target).bind(room.id).fetch_one(&mut *tx).await?;
                 if user_id == target
                     || !valid
-                    || !(is_rebel_hunt || card.requires_target()
+                    || !(is_rebel_hunt
+                        || card.requires_target()
                         || matches!(card_id.as_str(), "fun_002" | "fun_003"))
                 {
                     return Err(DraftError::InvalidTarget.into());
@@ -1304,20 +1677,26 @@ impl Store {
                         if !round.target_pick_retry_used
                             && round.deadline_at < locked_at + TARGET_PICK_RETRY_MS =>
                     {
-                        sqlx::query("UPDATE hex_rounds SET deadline_at=?,
+                        sqlx::query(
+                            "UPDATE hex_rounds SET deadline_at=?,
                             original_deadline_at=COALESCE(original_deadline_at, deadline_at),
-                            target_pick_retry_used=1 WHERE id=?")
-                            .bind(locked_at + TARGET_PICK_RETRY_MS)
-                            .bind(round_id)
-                            .execute(&mut *tx)
-                            .await?;
+                            target_pick_retry_used=1 WHERE id=?",
+                        )
+                        .bind(locked_at + TARGET_PICK_RETRY_MS)
+                        .bind(round_id)
+                        .execute(&mut *tx)
+                        .await?;
                         tx.commit().await?;
                         return Err(DraftError::TargetPickRetry.into());
                     }
                     result => result?,
                 }
             }
-            if card.rule.as_ref().is_some_and(crate::hex_rules::Rule::requires_consent) {
+            if card
+                .rule
+                .as_ref()
+                .is_some_and(crate::hex_rules::Rule::requires_consent)
+            {
                 let target = target_user_id.ok_or(DraftError::InvalidTarget)?;
                 let expires_at = locked_at + BINDING_RESPONSE_MS;
                 let required_deadline = expires_at + BINDING_PICK_MS;
@@ -1346,9 +1725,21 @@ impl Store {
                     return Err(DraftError::InvitePending.into());
                 }
             } else {
-                lock_selection(&mut tx, round_id, user_id, slot, target_user_id, predicted_damage, locked_at).await?;
+                lock_selection(
+                    &mut tx,
+                    round_id,
+                    user_id,
+                    slot,
+                    target_user_id,
+                    predicted_damage,
+                    locked_at,
+                )
+                .await?;
                 sqlx::query("DELETE FROM hex_binding_invites WHERE round_id=? AND sender_id=?")
-                    .bind(round_id).bind(user_id).execute(&mut *tx).await?;
+                    .bind(round_id)
+                    .bind(user_id)
+                    .execute(&mut *tx)
+                    .await?;
             }
         } else {
             if hand.refreshed(slot) {
@@ -1362,8 +1753,14 @@ impl Store {
             .bind(user_id)
             .execute(&mut *tx)
             .await?;
-            sqlx::query("DELETE FROM hex_binding_invites WHERE round_id=? AND sender_id=? AND slot=?")
-                .bind(round_id).bind(user_id).bind(slot as i64).execute(&mut *tx).await?;
+            sqlx::query(
+                "DELETE FROM hex_binding_invites WHERE round_id=? AND sender_id=? AND slot=?",
+            )
+            .bind(round_id)
+            .bind(user_id)
+            .bind(slot as i64)
+            .execute(&mut *tx)
+            .await?;
         }
         crate::adventure::shuffle(&mut tx, round_id).await?;
         tx.commit().await?;
@@ -1376,8 +1773,12 @@ impl Store {
         response: BindingResponse,
     ) -> Result<(), StoreError> {
         let mut tx = self.room_write().await?;
-        let room = find_room(&mut tx, user_id).await?.ok_or(StoreError::RoomMissing)?;
-        let round = latest_round(&mut tx, room.id).await?.ok_or(DraftError::InviteUnavailable)?;
+        let room = find_room(&mut tx, user_id)
+            .await?
+            .ok_or(StoreError::RoomMissing)?;
+        let round = latest_round(&mut tx, room.id)
+            .await?
+            .ok_or(DraftError::InviteUnavailable)?;
         let locked_at = now();
         if round.id != response.round_id || locked_at >= round.deadline_at {
             return Err(DraftError::InviteUnavailable.into());
@@ -1414,9 +1815,20 @@ impl Store {
             if recipient.rows_affected() != 1 {
                 return Err(DraftError::InviteUnavailable.into());
             }
-            lock_selection(&mut tx, round.id, invite.sender_id, slot, Some(user_id), None, locked_at).await?;
+            lock_selection(
+                &mut tx,
+                round.id,
+                invite.sender_id,
+                slot,
+                Some(user_id),
+                None,
+                locked_at,
+            )
+            .await?;
             sqlx::query("DELETE FROM hex_binding_invites WHERE id=?")
-                .bind(invite.id).execute(&mut *tx).await?;
+                .bind(invite.id)
+                .execute(&mut *tx)
+                .await?;
         } else {
             // Older invitations share the round timer. Give them the same manual pick window.
             if round.deadline_at < locked_at + BINDING_PICK_MS {
@@ -1427,7 +1839,9 @@ impl Store {
                     .await?;
             }
             sqlx::query("UPDATE hex_binding_invites SET declined=1 WHERE id=?")
-                .bind(invite.id).execute(&mut *tx).await?;
+                .bind(invite.id)
+                .execute(&mut *tx)
+                .await?;
         }
         tx.commit().await?;
         Ok(())
@@ -1452,7 +1866,10 @@ pub async fn settle_on_deadline(store: Store) {
 }
 
 fn card_id_safe_to_auto_pick(card: &Card) -> bool {
-    !matches!(crate::adventure::variant(card), Some("amnesty" | "redPacket"))
+    !matches!(
+        crate::adventure::variant(card),
+        Some("amnesty" | "redPacket")
+    )
 }
 
 pub(crate) async fn settle_expired(store: &Store) -> Result<(), sqlx::Error> {
@@ -1486,9 +1903,13 @@ pub(crate) async fn settle_expired(store: &Store) -> Result<(), sqlx::Error> {
             let mut slots = Vec::new();
             for slot in visible_slots(ids.len()) {
                 let card = saved_card(&mut tx, &ids[hand.index(slot)]).await?;
-                if card.id != REBEL_HUNT_ID && !card.requires_target()
+                if card.id != REBEL_HUNT_ID
+                    && !card.requires_target()
                     && card_id_safe_to_auto_pick(&card)
-                    && !card.rule.as_ref().is_some_and(crate::hex_rules::Rule::uses_damage_prediction)
+                    && !card
+                        .rule
+                        .as_ref()
+                        .is_some_and(crate::hex_rules::Rule::uses_damage_prediction)
                     && card.unique_key().is_none_or(|key| !used.contains(key))
                 {
                     slots.push(slot);
@@ -1515,7 +1936,9 @@ mod unique_tests {
     #[tokio::test]
     async fn damage_prediction_requires_a_forecast_before_game_start_and_never_auto_picks() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(&dir.path().join("prediction.sqlite")).await.unwrap();
+        let store = Store::open(&dir.path().join("prediction.sqlite"))
+            .await
+            .unwrap();
         let mut users = Vec::new();
         for index in 0..3 {
             let name = format!("forecast_{index}");
@@ -1523,107 +1946,231 @@ mod unique_tests {
         }
         let (host, picker, teammate) = (users[0], users[1], users[2]);
         store.create_room(host).await.unwrap();
-        let (room_id, code): (i64, String) = sqlx::query_as("SELECT id, code FROM rooms WHERE owner_id=?")
-            .bind(host).fetch_one(&store.0).await.unwrap();
+        let (room_id, code): (i64, String) =
+            sqlx::query_as("SELECT id, code FROM rooms WHERE owner_id=?")
+                .bind(host)
+                .fetch_one(&store.0)
+                .await
+                .unwrap();
         store.join_room(picker, &code).await.unwrap();
         store.join_room(teammate, &code).await.unwrap();
         let mut tx = store.room_write().await.unwrap();
         // Exercise prediction locking independently of timed openings and card transfers.
-        sqlx::query("UPDATE city_settings SET enabled=0").execute(&mut *tx).await.unwrap();
-        let round_id = deal_round(&mut tx, room_id, users, None, false).await.unwrap();
+        sqlx::query("UPDATE city_settings SET enabled=0")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let round_id = deal_round(&mut tx, room_id, users, None, false)
+            .await
+            .unwrap();
         sqlx::query("UPDATE hex_hands SET cards=json_set(cards,'$[6]','damage_prediction') WHERE round_id=?")
             .bind(round_id).execute(&mut *tx).await.unwrap();
         tx.commit().await.unwrap();
         let pick = |predicted_damage| CardAction {
             choice: None,
-            round_id, slot: FUN_SLOT, card_id: "damage_prediction".into(), target_user_id: None, predicted_damage,
+            round_id,
+            slot: FUN_SLOT,
+            card_id: "damage_prediction".into(),
+            target_user_id: None,
+            predicted_damage,
         };
         for forecast in [None, Some(-1)] {
-            assert!(matches!(store.update_draft(picker, pick(forecast), true).await,
-                Err(StoreError::Draft(DraftError::InvalidPrediction))));
+            assert!(matches!(
+                store.update_draft(picker, pick(forecast), true).await,
+                Err(StoreError::Draft(DraftError::InvalidPrediction))
+            ));
         }
-        store.update_draft(picker, pick(Some(50_000)), true).await.unwrap();
-        assert!(matches!(store.update_draft(picker, pick(Some(55_000)), true).await,
-            Err(StoreError::Draft(DraftError::Closed))));
+        store
+            .update_draft(picker, pick(Some(50_000)), true)
+            .await
+            .unwrap();
+        assert!(matches!(
+            store.update_draft(picker, pick(Some(55_000)), true).await,
+            Err(StoreError::Draft(DraftError::Closed))
+        ));
         let mut connection = store.0.acquire().await.unwrap();
-        for (viewer, forecast) in [(host, Some(50_000)), (picker, Some(50_000)), (teammate, None)] {
-            let view = DraftView::load(&mut connection, room_id, viewer).await.unwrap().unwrap();
+        for (viewer, forecast) in [
+            (host, Some(50_000)),
+            (picker, Some(50_000)),
+            (teammate, None),
+        ] {
+            let view = DraftView::load(&mut connection, room_id, viewer)
+                .await
+                .unwrap()
+                .unwrap();
             assert_eq!(view.selections[0].predicted_damage, forecast);
         }
         sqlx::query("UPDATE hex_rounds SET party_started=1 WHERE id=?")
-            .bind(round_id).execute(&mut *connection).await.unwrap();
-        assert!(matches!(store.update_draft(teammate, pick(Some(50_000)), true).await,
-            Err(StoreError::Draft(DraftError::GameStarted))));
+            .bind(round_id)
+            .execute(&mut *connection)
+            .await
+            .unwrap();
+        assert!(matches!(
+            store.update_draft(teammate, pick(Some(50_000)), true).await,
+            Err(StoreError::Draft(DraftError::GameStarted))
+        ));
         sqlx::query("UPDATE hex_rounds SET deadline_at=? WHERE id=?")
-            .bind(now() - 1).bind(round_id).execute(&mut *connection).await.unwrap();
+            .bind(now() - 1)
+            .bind(round_id)
+            .execute(&mut *connection)
+            .await
+            .unwrap();
         settle_expired(&store).await.unwrap();
         let hands = locked_hands(&mut connection, round_id).await.unwrap();
         assert_eq!(hands.len(), 3);
-        assert_eq!(hands.iter().filter(|hand| hand.card_id == "damage_prediction").count(), 1);
-        assert_eq!(hands.iter().find(|hand| hand.user_id == picker).unwrap().predicted_damage, Some(50_000));
+        assert_eq!(
+            hands
+                .iter()
+                .filter(|hand| hand.card_id == "damage_prediction")
+                .count(),
+            1
+        );
+        assert_eq!(
+            hands
+                .iter()
+                .find(|hand| hand.user_id == picker)
+                .unwrap()
+                .predicted_damage,
+            Some(50_000)
+        );
     }
 
     #[tokio::test]
     async fn previous_half_preview_uses_the_viewers_previous_match_and_ignores_future_results() {
         use serde_json::json;
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(&dir.path().join("half-preview.sqlite")).await.unwrap();
-        let owner = store.register("half_owner", "Host", "test").await.unwrap().id;
-        let guest = store.register("half_guest", "Guest", "test").await.unwrap().id;
+        let store = Store::open(&dir.path().join("half-preview.sqlite"))
+            .await
+            .unwrap();
+        let owner = store
+            .register("half_owner", "Host", "test")
+            .await
+            .unwrap()
+            .id;
+        let guest = store
+            .register("half_guest", "Guest", "test")
+            .await
+            .unwrap()
+            .id;
         store.create_room(owner).await.unwrap();
-        let (room_id, code): (i64, String) = sqlx::query_as("SELECT id,code FROM rooms WHERE owner_id=?")
-            .bind(owner).fetch_one(&store.0).await.unwrap();
+        let (room_id, code): (i64, String) =
+            sqlx::query_as("SELECT id,code FROM rooms WHERE owner_id=?")
+                .bind(owner)
+                .fetch_one(&store.0)
+                .await
+                .unwrap();
         store.join_room(guest, &code).await.unwrap();
         let mut tx = store.room_write().await.unwrap();
         sqlx::query("UPDATE users SET puuid='preview-puuid' WHERE id=?")
-            .bind(owner).execute(&mut *tx).await.unwrap();
-        let round = deal_round(&mut tx, room_id, vec![owner, guest], None, false).await.unwrap();
-        let options = json!(["v11_fun_previous_half", "v2_tactic_01", "v2_tactic_03",
-                             "v2_fun_02", "v2_tactic_05", "v2_tactic_06"]).to_string();
+            .bind(owner)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let round = deal_round(&mut tx, room_id, vec![owner, guest], None, false)
+            .await
+            .unwrap();
+        let options = json!([
+            "v11_fun_previous_half",
+            "v2_tactic_01",
+            "v2_tactic_03",
+            "v2_fun_02",
+            "v2_tactic_05",
+            "v2_tactic_06"
+        ])
+        .to_string();
         sqlx::query("UPDATE hex_hands SET cards=? WHERE round_id=?")
-            .bind(options).bind(round).execute(&mut *tx).await.unwrap();
+            .bind(options)
+            .bind(round)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
         let cutoff: i64 = sqlx::query_scalar("SELECT deadline_at-60000 FROM hex_rounds WHERE id=?")
-            .bind(round).fetch_one(&mut *tx).await.unwrap();
+            .bind(round)
+            .fetch_one(&mut *tx)
+            .await
+            .unwrap();
         for (game, at, damage) in [("1", cutoff - 1, 65_001), ("2", cutoff + 1, 100_000)] {
             sqlx::query("INSERT INTO official_history VALUES(?,'preview-puuid','HN1',?,?,?)")
                 .bind(owner).bind(game).bind(at)
                 .bind(json!({"players":[{"puuid":"preview-puuid","stats":{"totalDamageDealtToChampions":damage}}]}).to_string())
                 .execute(&mut *tx).await.unwrap();
         }
-        let preview = DraftView::load(&mut tx, room_id, owner).await.unwrap().unwrap();
+        let preview = DraftView::load(&mut tx, room_id, owner)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(preview.options[0].previous_half_damage, Some(32_500));
         assert!(preview.options[1].previous_half_damage.is_none());
-        let guest_preview = DraftView::load(&mut tx, room_id, guest).await.unwrap().unwrap();
+        let guest_preview = DraftView::load(&mut tx, room_id, guest)
+            .await
+            .unwrap()
+            .unwrap();
         assert!(guest_preview.options[0].previous_half_damage.is_none());
     }
 
     #[tokio::test]
     async fn streak_cards_are_dealt_only_to_eligible_players_in_the_same_room() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(&dir.path().join("streak-deal.sqlite")).await.unwrap();
-        let owner = store.register("streak_owner", "Host", "test").await.unwrap().id;
-        let teammate = store.register("streak_mate", "Teammate", "test").await.unwrap().id;
+        let store = Store::open(&dir.path().join("streak-deal.sqlite"))
+            .await
+            .unwrap();
+        let owner = store
+            .register("streak_owner", "Host", "test")
+            .await
+            .unwrap()
+            .id;
+        let teammate = store
+            .register("streak_mate", "Teammate", "test")
+            .await
+            .unwrap()
+            .id;
         store.create_room(owner).await.unwrap();
         let mut tx = store.room_write().await.unwrap();
         let room_id = find_room(&mut tx, owner).await.unwrap().unwrap().id;
-        sqlx::query("UPDATE city_settings SET enabled=0").execute(&mut *tx).await.unwrap();
+        sqlx::query("UPDATE city_settings SET enabled=0")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
         let snapshot = serde_json::json!([
             {"userId": owner, "puuid": "host"}, {"userId": teammate, "puuid": "mate"}
-        ]).to_string();
+        ])
+        .to_string();
         let result = r#"{"players":[{"participantId":1,"adjustedDamage":50000},{"participantId":2,"adjustedDamage":30000}]}"#;
         for game_no in 1..=5_i64 {
             let game = game_no.to_string();
             sqlx::query("INSERT INTO match VALUES('HN1',?,?,900,'ARAM',12,450,100)")
-                .bind(&game).bind(game_no).execute(&mut *tx).await.unwrap();
-            sqlx::query("INSERT INTO match_player VALUES('HN1',?,'host',1,'Host',22,100,50000,'{}'),
-                ('HN1',?,'mate',2,'Teammate',23,100,30000,'{}')")
-                .bind(&game).bind(&game).execute(&mut *tx).await.unwrap();
+                .bind(&game)
+                .bind(game_no)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO match_player VALUES('HN1',?,'host',1,'Host',22,100,50000,'{}'),
+                ('HN1',?,'mate',2,'Teammate',23,100,30000,'{}')",
+            )
+            .bind(&game)
+            .bind(&game)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
             sqlx::query("INSERT INTO room_match(room_key,room_code,platform_id,game_id,owner_player_team_id,member_snapshot,hex_result)
                  SELECT room_key,code,'HN1',?,100,?,? FROM rooms WHERE id=?")
                 .bind(&game).bind(&snapshot).bind(result).bind(room_id).execute(&mut *tx).await.unwrap();
-            let round = deal_round(&mut tx, room_id, vec![owner, teammate], None, false).await.unwrap();
-            let host = load_hand(&mut tx, round, owner).await.unwrap().unwrap().ids().unwrap();
-            let mate = load_hand(&mut tx, round, teammate).await.unwrap().unwrap().ids().unwrap();
+            let round = deal_round(&mut tx, room_id, vec![owner, teammate], None, false)
+                .await
+                .unwrap();
+            let host = load_hand(&mut tx, round, owner)
+                .await
+                .unwrap()
+                .unwrap()
+                .ids()
+                .unwrap();
+            let mate = load_hand(&mut tx, round, teammate)
+                .await
+                .unwrap()
+                .unwrap()
+                .ids()
+                .unwrap();
             assert_eq!(host.len(), FUN_INDEX + 1);
             assert_eq!(host[0] == "win_streak", game_no == 5);
             assert!(!host[1..].iter().any(|id| id == "win_streak"));
@@ -1632,25 +2179,60 @@ mod unique_tests {
             assert!(!mate[1..].iter().any(|id| id == "loss_streak"));
             assert!(!host.iter().any(|id| id == "loss_streak"));
         }
-        let simulated = deal_round(&mut tx, room_id, vec![owner, teammate], None, true).await.unwrap();
-        let simulated_mate = load_hand(&mut tx, simulated, teammate).await.unwrap().unwrap().ids().unwrap();
+        let simulated = deal_round(&mut tx, room_id, vec![owner, teammate], None, true)
+            .await
+            .unwrap();
+        let simulated_mate = load_hand(&mut tx, simulated, teammate)
+            .await
+            .unwrap()
+            .unwrap()
+            .ids()
+            .unwrap();
         assert!(!simulated_mate.iter().any(|id| id == "loss_streak"));
 
         let tie = result.replace("50000", "30000");
         sqlx::query("UPDATE room_match SET hex_result=? WHERE game_id='4'")
-            .bind(tie).execute(&mut *tx).await.unwrap();
-        let round = deal_round(&mut tx, room_id, vec![owner, teammate], None, false).await.unwrap();
-        let mate = load_hand(&mut tx, round, teammate).await.unwrap().unwrap().ids().unwrap();
+            .bind(tie)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let round = deal_round(&mut tx, room_id, vec![owner, teammate], None, false)
+            .await
+            .unwrap();
+        let mate = load_hand(&mut tx, round, teammate)
+            .await
+            .unwrap()
+            .unwrap()
+            .ids()
+            .unwrap();
         assert!(!mate.iter().any(|id| id == "loss_streak"));
         sqlx::query("UPDATE room_match SET hex_result=? WHERE game_id='4'")
-            .bind(result).execute(&mut *tx).await.unwrap();
+            .bind(result)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
 
         sqlx::query("UPDATE rooms SET room_key='another-room' WHERE id=?")
-            .bind(room_id).execute(&mut *tx).await.unwrap();
-        let round = deal_round(&mut tx, room_id, vec![owner, teammate], None, false).await.unwrap();
-        let host = load_hand(&mut tx, round, owner).await.unwrap().unwrap().ids().unwrap();
+            .bind(room_id)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let round = deal_round(&mut tx, room_id, vec![owner, teammate], None, false)
+            .await
+            .unwrap();
+        let host = load_hand(&mut tx, round, owner)
+            .await
+            .unwrap()
+            .unwrap()
+            .ids()
+            .unwrap();
         assert!(!host.iter().any(|id| id == "win_streak"));
-        let mate = load_hand(&mut tx, round, teammate).await.unwrap().unwrap().ids().unwrap();
+        let mate = load_hand(&mut tx, round, teammate)
+            .await
+            .unwrap()
+            .unwrap()
+            .ids()
+            .unwrap();
         assert!(!mate.iter().any(|id| id == "loss_streak"));
     }
 
@@ -1661,28 +2243,65 @@ mod unique_tests {
         let user = store.register("consort", "妃子", "test").await.unwrap().id;
         let friend = store.register("friend", "队友", "test").await.unwrap().id;
         store.create_room(user).await.unwrap();
-        let (room, code): (i64, String) = sqlx::query_as("SELECT id,code FROM rooms WHERE owner_id=?")
-            .bind(user).fetch_one(&store.0).await.unwrap();
+        let (room, code): (i64, String) =
+            sqlx::query_as("SELECT id,code FROM rooms WHERE owner_id=?")
+                .bind(user)
+                .fetch_one(&store.0)
+                .await
+                .unwrap();
         store.join_room(friend, &code).await.unwrap();
         let mut tx = store.room_write().await.unwrap();
-        sqlx::query("UPDATE city_settings SET enabled=(id='shuffle'),probability=100").execute(&mut *tx).await.unwrap();
+        sqlx::query("UPDATE city_settings SET enabled=(id='shuffle'),probability=100")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
         let roster = vec![user, friend];
-        let initial = deal_round(&mut tx, room, roster.clone(), None, false).await.unwrap();
-        sqlx::query("INSERT INTO match VALUES('HN1','11',1,900,'ARAM',12,450,100)").execute(&mut *tx).await.unwrap();
-        sqlx::query("INSERT INTO match_player VALUES('HN1','11','consort',1,'妃子',22,100,10000,'{}')").execute(&mut *tx).await.unwrap();
+        let initial = deal_round(&mut tx, room, roster.clone(), None, false)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO match VALUES('HN1','11',1,900,'ARAM',12,450,100)")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO match_player VALUES('HN1','11','consort',1,'妃子',22,100,10000,'{}')",
+        )
+        .execute(&mut *tx)
+        .await
+        .unwrap();
         let members = serde_json::json!([{"userId":user,"puuid":"consort"}]);
         let result = serde_json::json!({"players":[{"participantId":1,"postGame":{"story":{"coldPalace":999}}}]});
         sqlx::query("INSERT INTO room_match(room_key,room_code,platform_id,game_id,owner_player_team_id,member_snapshot,hex_result) SELECT room_key,code,'HN1','11',100,?,? FROM rooms WHERE id=?")
             .bind(members.to_string()).bind(result.to_string()).bind(room).execute(&mut *tx).await.unwrap();
-        let round_id = deal_round(&mut tx, room, roster, Some(initial), false).await.unwrap();
+        let round_id = deal_round(&mut tx, room, roster, Some(initial), false)
+            .await
+            .unwrap();
         let view = DraftView::load(&mut tx, room, user).await.unwrap().unwrap();
         assert_eq!(view.options[0].card.id, "adventure_loveHate");
         assert!(!view.options[0].refreshable);
-        let other = DraftView::load(&mut tx, room, friend).await.unwrap().unwrap();
-        assert!(other.options.iter().all(|o| o.card.id != "adventure_loveHate"));
+        let other = DraftView::load(&mut tx, room, friend)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            other
+                .options
+                .iter()
+                .all(|o| o.card.id != "adventure_loveHate")
+        );
         tx.commit().await.unwrap();
-        let action = |slot: usize| CardAction { choice: None, round_id, slot, card_id: view.options[slot].card.id.clone(), target_user_id: None, predicted_damage: None };
-        assert!(matches!(store.update_draft(user, action(0), false).await, Err(StoreError::Draft(DraftError::FixedSlot))));
+        let action = |slot: usize| CardAction {
+            choice: None,
+            round_id,
+            slot,
+            card_id: view.options[slot].card.id.clone(),
+            target_user_id: None,
+            predicted_damage: None,
+        };
+        assert!(matches!(
+            store.update_draft(user, action(0), false).await,
+            Err(StoreError::Draft(DraftError::FixedSlot))
+        ));
         store.update_draft(user, action(1), true).await.unwrap();
     }
 
@@ -1691,23 +2310,47 @@ mod unique_tests {
         use serde_json::json;
         let dir = tempfile::tempdir().unwrap();
         let store = Store::open(&dir.path().join("rebel.sqlite")).await.unwrap();
-        let owner = store.register("rebel_owner", "Host", "test").await.unwrap().id;
-        let rebel = store.register("rebel_target", "Target", "test").await.unwrap().id;
+        let owner = store
+            .register("rebel_owner", "Host", "test")
+            .await
+            .unwrap()
+            .id;
+        let rebel = store
+            .register("rebel_target", "Target", "test")
+            .await
+            .unwrap()
+            .id;
         let hunter = store.register("hunter", "Hunter", "test").await.unwrap().id;
         store.create_room(owner).await.unwrap();
-        let (room_id, code): (i64, String) = sqlx::query_as("SELECT id,code FROM rooms WHERE owner_id=?")
-            .bind(owner).fetch_one(&store.0).await.unwrap();
+        let (room_id, code): (i64, String) =
+            sqlx::query_as("SELECT id,code FROM rooms WHERE owner_id=?")
+                .bind(owner)
+                .fetch_one(&store.0)
+                .await
+                .unwrap();
         store.join_room(rebel, &code).await.unwrap();
         store.join_room(hunter, &code).await.unwrap();
         let mut tx = store.room_write().await.unwrap();
-        sqlx::query("UPDATE city_settings SET enabled=0").execute(&mut *tx).await.unwrap();
-        let source = deal_round(&mut tx, room_id, vec![owner, rebel], None, false).await.unwrap();
+        sqlx::query("UPDATE city_settings SET enabled=0")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let source = deal_round(&mut tx, room_id, vec![owner, rebel], None, false)
+            .await
+            .unwrap();
         sqlx::query("UPDATE hex_hands SET target_user_id=? WHERE user_id=? AND round_id=?")
-            .bind(rebel).bind(owner).bind(source).execute(&mut *tx).await.unwrap();
+            .bind(rebel)
+            .bind(owner)
+            .bind(source)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
         sqlx::query("INSERT INTO match VALUES('HN1','1',1,900,'ARAM',12,450,100),('SIMULATION','2',2,900,'ARAM',12,450,100),('HN1','3',3,900,'ARAM',12,450,100)")
             .execute(&mut *tx).await.unwrap();
         sqlx::query("INSERT INTO match_player VALUES('HN1','1','host',1,'Host',22,100,10000,'{}')")
-            .execute(&mut *tx).await.unwrap();
+            .execute(&mut *tx)
+            .await
+            .unwrap();
         let pending = json!({"players":[{"participantId":1,"card":{"rule":{"variant":"imperialBrand"}},"manualReview":"pending"}]});
         let snapshot = json!([{"userId":owner,"puuid":"host"}]);
         sqlx::query("INSERT INTO room_match(room_key,room_code,platform_id,game_id,owner_player_team_id,member_snapshot,hex_round_id,hex_result) SELECT room_key,code,'HN1','1',100,?,?,? FROM rooms WHERE id=?")
@@ -1720,19 +2363,60 @@ mod unique_tests {
             .execute(&mut *tx).await.unwrap();
         sqlx::query("INSERT INTO room_match(room_key,room_code,platform_id,game_id,owner_player_team_id,member_snapshot) SELECT room_key,code,'SIMULATION','2',100,'[]' FROM rooms WHERE id=?")
             .bind(room_id).execute(&mut *tx).await.unwrap();
-        assert_eq!(previous_rebel(&mut tx, room_id).await.unwrap(), Some((rebel, owner)));
-        let solo = deal_round(&mut tx, room_id, vec![owner], None, false).await.unwrap();
-        assert_ne!(load_hand(&mut tx, solo, owner).await.unwrap().unwrap().ids().unwrap()[0], REBEL_HUNT_ID);
-        let round_id = deal_round(&mut tx, room_id, vec![owner, rebel, hunter], None, false).await.unwrap();
-        let challenger = load_hand(&mut tx, round_id, hunter).await.unwrap().unwrap().ids().unwrap();
+        assert_eq!(
+            previous_rebel(&mut tx, room_id).await.unwrap(),
+            Some((rebel, owner))
+        );
+        let solo = deal_round(&mut tx, room_id, vec![owner], None, false)
+            .await
+            .unwrap();
+        assert_ne!(
+            load_hand(&mut tx, solo, owner)
+                .await
+                .unwrap()
+                .unwrap()
+                .ids()
+                .unwrap()[0],
+            REBEL_HUNT_ID
+        );
+        let round_id = deal_round(&mut tx, room_id, vec![owner, rebel, hunter], None, false)
+            .await
+            .unwrap();
+        let challenger = load_hand(&mut tx, round_id, hunter)
+            .await
+            .unwrap()
+            .unwrap()
+            .ids()
+            .unwrap();
         assert_eq!(challenger[FUN_INDEX], REBEL_HUNT_ID);
-        assert!(!challenger[..FUN_INDEX].iter().any(|card| card == REBEL_HUNT_ID));
-        let emperor_hand = load_hand(&mut tx, round_id, owner).await.unwrap().unwrap().ids().unwrap();
+        assert!(
+            !challenger[..FUN_INDEX]
+                .iter()
+                .any(|card| card == REBEL_HUNT_ID)
+        );
+        let emperor_hand = load_hand(&mut tx, round_id, owner)
+            .await
+            .unwrap()
+            .unwrap()
+            .ids()
+            .unwrap();
         assert_eq!(emperor_hand[FUN_INDEX], REBEL_HUNT_ID);
-        let rebel_hand = load_hand(&mut tx, round_id, rebel).await.unwrap().unwrap().ids().unwrap();
+        let rebel_hand = load_hand(&mut tx, round_id, rebel)
+            .await
+            .unwrap()
+            .unwrap()
+            .ids()
+            .unwrap();
         assert!(!rebel_hand.iter().any(|card| card == REBEL_HUNT_ID));
         tx.commit().await.unwrap();
-        let pick = || CardAction { choice: None, round_id, slot: FUN_SLOT, card_id: REBEL_HUNT_ID.into(), target_user_id: None, predicted_damage: None };
+        let pick = || CardAction {
+            choice: None,
+            round_id,
+            slot: FUN_SLOT,
+            card_id: REBEL_HUNT_ID.into(),
+            target_user_id: None,
+            predicted_damage: None,
+        };
         store.update_draft(owner, pick(), true).await.unwrap();
         store.update_draft(hunter, pick(), true).await.unwrap();
         let mut conn = store.0.acquire().await.unwrap();
@@ -1747,7 +2431,9 @@ mod unique_tests {
     #[tokio::test]
     async fn queued_city_waits_for_a_fourth_member_and_preserves_its_draw_on_reopen() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(&dir.path().join("city-test.sqlite")).await.unwrap();
+        let store = Store::open(&dir.path().join("city-test.sqlite"))
+            .await
+            .unwrap();
         let mut users = Vec::new();
         for index in 0..4 {
             let name = format!("city_player_{index}");
@@ -1755,18 +2441,34 @@ mod unique_tests {
         }
         let owner = users[0];
         store.create_room(owner).await.unwrap();
-        let (room_id, code): (i64, String) = sqlx::query_as("SELECT id, code FROM rooms WHERE owner_id=?")
-            .bind(owner).fetch_one(&store.0).await.unwrap();
+        let (room_id, code): (i64, String) =
+            sqlx::query_as("SELECT id, code FROM rooms WHERE owner_id=?")
+                .bind(owner)
+                .fetch_one(&store.0)
+                .await
+                .unwrap();
         for &user in &users[1..3] {
             store.join_room(user, &code).await.unwrap();
         }
-        sqlx::query("UPDATE city_settings SET enabled=0").execute(&store.0).await.unwrap();
-        sqlx::query("INSERT INTO city_test_draws (room_id) VALUES (?)").bind(room_id).execute(&store.0).await.unwrap();
+        sqlx::query("UPDATE city_settings SET enabled=0")
+            .execute(&store.0)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO city_test_draws (room_id) VALUES (?)")
+            .bind(room_id)
+            .execute(&store.0)
+            .await
+            .unwrap();
 
         let mut tx = store.room_write().await.unwrap();
         let members = draft_members(&mut tx, room_id, None).await.unwrap();
-        deal_round(&mut tx, room_id, members, None, false).await.unwrap();
-        let three = DraftView::load(&mut tx, room_id, owner).await.unwrap().unwrap();
+        deal_round(&mut tx, room_id, members, None, false)
+            .await
+            .unwrap();
+        let three = DraftView::load(&mut tx, room_id, owner)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(three.participants, 3);
         assert_eq!(three.city_solo_user_id, None);
         tx.commit().await.unwrap();
@@ -1774,30 +2476,54 @@ mod unique_tests {
         store.join_room(users[3], &code).await.unwrap();
         let mut tx = store.room_write().await.unwrap();
         let members = draft_members(&mut tx, room_id, None).await.unwrap();
-        deal_round(&mut tx, room_id, members, None, false).await.unwrap();
-        let four = DraftView::load(&mut tx, room_id, owner).await.unwrap().unwrap();
+        deal_round(&mut tx, room_id, members, None, false)
+            .await
+            .unwrap();
+        let four = DraftView::load(&mut tx, room_id, owner)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(four.participants, 4);
         assert_eq!(four.city, Some(city::DORM_VS_SOLO_ID));
         assert_eq!(four.city_solo_bonus_percent, Some(15));
         assert!(users.contains(&four.city_solo_user_id.unwrap()));
-        let pending: i64 = sqlx::query_scalar("SELECT count(*) FROM city_test_draws WHERE room_id=?")
-            .bind(room_id).fetch_one(&mut *tx).await.unwrap();
+        let pending: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM city_test_draws WHERE room_id=?")
+                .bind(room_id)
+                .fetch_one(&mut *tx)
+                .await
+                .unwrap();
         assert_eq!(pending, 0);
         sqlx::query("UPDATE hex_rounds SET isolated_city=0, reduced_city_bonus=1 WHERE id=?")
-            .bind(four.id).execute(&mut *tx).await.unwrap();
-        let legacy = DraftView::load(&mut tx, room_id, owner).await.unwrap().unwrap();
+            .bind(four.id)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let legacy = DraftView::load(&mut tx, room_id, owner)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(legacy.city_solo_bonus_percent, Some(20));
         let members = draft_members(&mut tx, room_id, None).await.unwrap();
-        deal_round(&mut tx, room_id, members, None, false).await.unwrap();
-        let reopened = DraftView::load(&mut tx, room_id, owner).await.unwrap().unwrap();
+        deal_round(&mut tx, room_id, members, None, false)
+            .await
+            .unwrap();
+        let reopened = DraftView::load(&mut tx, room_id, owner)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(reopened.city_solo_user_id, four.city_solo_user_id);
         assert_eq!(reopened.city_solo_bonus_percent, Some(15));
 
         // A city forced during champion select must replace incompatible prepared cards,
         // including refresh slots, instead of simply changing the round's city.
         let blocked = [
-            "v12_team_twin", "v3_team_pressure", "v15_average",
-            "v15_scratch", "v5_team_duel", "v5_fun_date_tail",
+            "v12_team_twin",
+            "v3_team_pressure",
+            "v15_average",
+            "v15_scratch",
+            "v5_team_duel",
+            "v5_fun_date_tail",
         ];
         let solo_city = City::Isolated(owner, 4);
         for id in blocked {
@@ -1806,30 +2532,49 @@ mod unique_tests {
         assert!(!City::LittleK.allows_card(&saved_card(&mut tx, "v15_scratch").await.unwrap()));
         assert!(solo_city.allows_card(&saved_card(&mut tx, "v12_team_theft").await.unwrap()));
         sqlx::query("UPDATE hex_rounds SET city_solo_user_id=NULL, isolated_city=0 WHERE id=?")
-            .bind(reopened.id).execute(&mut *tx).await.unwrap();
+            .bind(reopened.id)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
         sqlx::query("UPDATE hex_hands SET cards=? WHERE round_id=?")
             .bind(serde_json::to_string(&blocked).unwrap())
-            .bind(reopened.id).execute(&mut *tx).await.unwrap();
+            .bind(reopened.id)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
         let mut party = Vec::new();
         for &user in &users {
             let puuid = format!("city-player-{user}");
             sqlx::query("UPDATE users SET puuid=? WHERE id=?")
-                .bind(&puuid).bind(user).execute(&mut *tx).await.unwrap();
+                .bind(&puuid)
+                .bind(user)
+                .execute(&mut *tx)
+                .await
+                .unwrap();
             party.push(puuid);
         }
         sqlx::query("INSERT INTO city_test_draws (room_id) VALUES (?)")
-            .bind(room_id).execute(&mut *tx).await.unwrap();
-        let flow = Gameflow { champions: Default::default(),
+            .bind(room_id)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let flow = Gameflow {
+            champions: Default::default(),
             phase: GamePhase::ChampSelect,
             game_id: None,
             party_puuids: None,
             champ_select_id: Some("123".into()),
         };
-        sync_party_draft(&mut tx, room_id, owner, &flow, &party).await.unwrap();
+        sync_party_draft(&mut tx, room_id, owner, &flow, &party)
+            .await
+            .unwrap();
         let new_round = latest_round(&mut tx, room_id).await.unwrap().unwrap();
         assert!(new_round.id > reopened.id && new_round.isolated_city);
         let hands: Vec<String> = sqlx::query_scalar("SELECT cards FROM hex_hands WHERE round_id=?")
-            .bind(new_round.id).fetch_all(&mut *tx).await.unwrap();
+            .bind(new_round.id)
+            .fetch_all(&mut *tx)
+            .await
+            .unwrap();
         assert_eq!(hands.len(), 4);
         for cards in hands {
             let ids: Vec<String> = serde_json::from_str(&cards).unwrap();
@@ -1842,68 +2587,183 @@ mod unique_tests {
     #[tokio::test]
     async fn queued_heartsteel_is_room_scoped_and_applies_to_one_real_draft() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(&dir.path().join("heartsteel-test.sqlite")).await.unwrap();
-        let owner = store.register("heartsteel_owner", "heartsteel_owner", "test").await.unwrap().id;
-        let other = store.register("heartsteel_other", "heartsteel_other", "test").await.unwrap().id;
+        let store = Store::open(&dir.path().join("heartsteel-test.sqlite"))
+            .await
+            .unwrap();
+        let owner = store
+            .register("heartsteel_owner", "heartsteel_owner", "test")
+            .await
+            .unwrap()
+            .id;
+        let other = store
+            .register("heartsteel_other", "heartsteel_other", "test")
+            .await
+            .unwrap()
+            .id;
         store.create_room(owner).await.unwrap();
         store.create_room(other).await.unwrap();
         let mut tx = store.room_write().await.unwrap();
         let room_id = find_room(&mut tx, owner).await.unwrap().unwrap().id;
         let other_room_id = find_room(&mut tx, other).await.unwrap().unwrap().id;
-        sqlx::query("UPDATE city_settings SET enabled=0").execute(&mut *tx).await.unwrap();
+        sqlx::query("UPDATE city_settings SET enabled=0")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
         sqlx::query("INSERT INTO city_test_draws (room_id, city_id) VALUES (?, 'heartsteel')")
-            .bind(room_id).execute(&mut *tx).await.unwrap();
+            .bind(room_id)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
 
-        deal_round(&mut tx, other_room_id, vec![other], None, false).await.unwrap();
-        assert!(latest_round(&mut tx, other_room_id).await.unwrap().unwrap().shared_city.is_none());
-        deal_round(&mut tx, room_id, vec![owner], None, true).await.unwrap();
-        assert!(latest_round(&mut tx, room_id).await.unwrap().unwrap().shared_city.is_none());
-        let forced = deal_round(&mut tx, room_id, vec![owner], None, false).await.unwrap();
-        assert_eq!(latest_round(&mut tx, room_id).await.unwrap().unwrap().shared_city.as_deref(), Some(city::HEARTSTEEL_ID));
-        let triggered_at = latest_round(&mut tx, room_id).await.unwrap().unwrap().city_music_at.unwrap();
-        let reopened = deal_round(&mut tx, room_id, vec![owner], Some(forced), false).await.unwrap();
-        assert_eq!(latest_round(&mut tx, room_id).await.unwrap().unwrap().city_music_at, Some(triggered_at));
-        assert_eq!(latest_round(&mut tx, room_id).await.unwrap().unwrap().shared_city.as_deref(), Some(city::HEARTSTEEL_ID));
+        deal_round(&mut tx, other_room_id, vec![other], None, false)
+            .await
+            .unwrap();
+        assert!(
+            latest_round(&mut tx, other_room_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .shared_city
+                .is_none()
+        );
+        deal_round(&mut tx, room_id, vec![owner], None, true)
+            .await
+            .unwrap();
+        assert!(
+            latest_round(&mut tx, room_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .shared_city
+                .is_none()
+        );
+        let forced = deal_round(&mut tx, room_id, vec![owner], None, false)
+            .await
+            .unwrap();
+        assert_eq!(
+            latest_round(&mut tx, room_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .shared_city
+                .as_deref(),
+            Some(city::HEARTSTEEL_ID)
+        );
+        let triggered_at = latest_round(&mut tx, room_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .city_music_at
+            .unwrap();
+        let reopened = deal_round(&mut tx, room_id, vec![owner], Some(forced), false)
+            .await
+            .unwrap();
+        assert_eq!(
+            latest_round(&mut tx, room_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .city_music_at,
+            Some(triggered_at)
+        );
+        assert_eq!(
+            latest_round(&mut tx, room_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .shared_city
+                .as_deref(),
+            Some(city::HEARTSTEEL_ID)
+        );
         mark_party_round_started(&mut tx, owner).await.unwrap();
-        let next = deal_round(&mut tx, room_id, vec![owner], None, false).await.unwrap();
+        let next = deal_round(&mut tx, room_id, vec![owner], None, false)
+            .await
+            .unwrap();
         assert!(next > reopened);
-        assert!(latest_round(&mut tx, room_id).await.unwrap().unwrap().shared_city.is_none());
+        assert!(
+            latest_round(&mut tx, room_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .shared_city
+                .is_none()
+        );
     }
 
     #[tokio::test]
     async fn little_k_music_timestamp_survives_redeal() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(&dir.path().join("little-k-music.sqlite")).await.unwrap();
-        let owner = store.register("little_k_host", "Host", "test").await.unwrap().id;
+        let store = Store::open(&dir.path().join("little-k-music.sqlite"))
+            .await
+            .unwrap();
+        let owner = store
+            .register("little_k_host", "Host", "test")
+            .await
+            .unwrap()
+            .id;
         store.create_room(owner).await.unwrap();
         let mut tx = store.room_write().await.unwrap();
         let room_id = find_room(&mut tx, owner).await.unwrap().unwrap().id;
         sqlx::query("UPDATE city_settings SET enabled=(id='littleK'), probability=100 WHERE id='littleK' OR enabled=1")
             .execute(&mut *tx).await.unwrap();
-        let original = deal_round(&mut tx, room_id, vec![owner], None, false).await.unwrap();
-        let view = DraftView::load(&mut tx, room_id, owner).await.unwrap().unwrap();
+        let original = deal_round(&mut tx, room_id, vec![owner], None, false)
+            .await
+            .unwrap();
+        let view = DraftView::load(&mut tx, room_id, owner)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(view.city, Some(city::LITTLE_K_ID));
         let timestamp = view.city_music_at.unwrap();
-        deal_round(&mut tx, room_id, vec![owner], Some(original), false).await.unwrap();
-        let view = DraftView::load(&mut tx, room_id, owner).await.unwrap().unwrap();
+        deal_round(&mut tx, room_id, vec![owner], Some(original), false)
+            .await
+            .unwrap();
+        let view = DraftView::load(&mut tx, room_id, owner)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(view.city_music_at, Some(timestamp));
     }
 
     #[tokio::test]
     async fn reopened_draft_keeps_only_the_new_quick_refine_rule() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Store::open(&dir.path().join("paused-city.sqlite")).await.unwrap();
-        let owner = store.register("quick_refine_host", "Host", "test").await.unwrap().id;
+        let store = Store::open(&dir.path().join("paused-city.sqlite"))
+            .await
+            .unwrap();
+        let owner = store
+            .register("quick_refine_host", "Host", "test")
+            .await
+            .unwrap()
+            .id;
         store.create_room(owner).await.unwrap();
         let mut tx = store.room_write().await.unwrap();
         let room_id = find_room(&mut tx, owner).await.unwrap().unwrap().id;
-        sqlx::query("UPDATE city_settings SET enabled=0").execute(&mut *tx).await.unwrap();
-        let original = deal_round(&mut tx, room_id, vec![owner], None, false).await.unwrap();
+        sqlx::query("UPDATE city_settings SET enabled=0")
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let original = deal_round(&mut tx, room_id, vec![owner], None, false)
+            .await
+            .unwrap();
         sqlx::query("UPDATE hex_rounds SET burst_city=1 WHERE id=?")
-            .bind(original).execute(&mut *tx).await.unwrap();
-        assert_eq!(latest_round(&mut tx, room_id).await.unwrap().unwrap().shared_city.as_deref(), Some(city::QUICK_REFINE_ID));
+            .bind(original)
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        assert_eq!(
+            latest_round(&mut tx, room_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .shared_city
+                .as_deref(),
+            Some(city::QUICK_REFINE_ID)
+        );
 
-        let reopened = deal_round(&mut tx, room_id, vec![owner], Some(original), false).await.unwrap();
+        let reopened = deal_round(&mut tx, room_id, vec![owner], Some(original), false)
+            .await
+            .unwrap();
 
         let round = latest_round(&mut tx, room_id).await.unwrap().unwrap();
         assert_eq!(round.id, reopened);
@@ -1911,16 +2771,33 @@ mod unique_tests {
 
         mark_party_round_started(&mut tx, room_id).await.unwrap();
         sqlx::query("UPDATE city_settings SET enabled=1, probability=100 WHERE id='quickRefine'")
-            .execute(&mut *tx).await.unwrap();
-        let current = deal_round(&mut tx, room_id, vec![owner], None, false).await.unwrap();
-        let view = DraftView::load(&mut tx, room_id, owner).await.unwrap().unwrap();
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        let current = deal_round(&mut tx, room_id, vec![owner], None, false)
+            .await
+            .unwrap();
+        let view = DraftView::load(&mut tx, room_id, owner)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(view.city, Some(city::QUICK_REFINE_ID));
-        let redealt = deal_round(&mut tx, room_id, vec![owner], Some(current), false).await.unwrap();
+        let redealt = deal_round(&mut tx, room_id, vec![owner], Some(current), false)
+            .await
+            .unwrap();
         let round = latest_round(&mut tx, room_id).await.unwrap().unwrap();
         assert_eq!(round.id, redealt);
-        assert_eq!(round.shared_city.as_deref(), Some(city::QUICK_REFINE_STREAK_ID));
-        lock_selection(&mut tx, redealt, owner, 0, None, None, round.deadline_at).await.unwrap();
-        let matched = match_round(&mut tx, room_id, round.deadline_at).await.unwrap().unwrap();
+        assert_eq!(
+            round.shared_city.as_deref(),
+            Some(city::QUICK_REFINE_STREAK_ID)
+        );
+        lock_selection(&mut tx, redealt, owner, 0, None, None, round.deadline_at)
+            .await
+            .unwrap();
+        let matched = match_round(&mut tx, room_id, round.deadline_at)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(matched.city, Some(City::QuickRefineStreak));
     }
 
@@ -1987,7 +2864,7 @@ mod unique_tests {
                 .fetch_one(&store.0)
                 .await
                 .unwrap();
-        assert_eq!(active, 88);
+        assert_eq!(active, 86);
         let retired: (String, bool) = sqlx::query_as(
             "SELECT id,enabled FROM hex_catalog WHERE family='v2_convert_08' AND current=1",
         )
@@ -2057,14 +2934,15 @@ mod unique_tests {
             .unwrap();
         let owner = store.register("timer", "房主", "test").await.unwrap();
         store.create_room(owner.id).await.unwrap();
-        let room_id: i64 =
-            sqlx::query_scalar("SELECT id FROM rooms WHERE owner_id=?")
-                .bind(owner.id)
-                .fetch_one(&store.0)
-                .await
-                .unwrap();
+        let room_id: i64 = sqlx::query_scalar("SELECT id FROM rooms WHERE owner_id=?")
+            .bind(owner.id)
+            .fetch_one(&store.0)
+            .await
+            .unwrap();
         let mut tx = store.room_write().await.unwrap();
-        deal_round(&mut tx, room_id, vec![owner.id], None, false).await.unwrap();
+        deal_round(&mut tx, room_id, vec![owner.id], None, false)
+            .await
+            .unwrap();
         tx.commit().await.unwrap();
         let began = now() - 200_000;
         let deadline = began + 20_000;
@@ -2227,18 +3105,33 @@ mod unique_tests {
         ));
         let short_deadline = now() + 2_000;
         sqlx::query("UPDATE hex_rounds SET deadline_at=? WHERE id=?")
-            .bind(short_deadline).bind(round).execute(&store.0).await.unwrap();
-        assert!(matches!(store.update_draft(users[0], pick(Some(users[1])), true).await,
-            Err(StoreError::Draft(DraftError::TargetPickRetry))));
+            .bind(short_deadline)
+            .bind(round)
+            .execute(&store.0)
+            .await
+            .unwrap();
+        assert!(matches!(
+            store
+                .update_draft(users[0], pick(Some(users[1])), true)
+                .await,
+            Err(StoreError::Draft(DraftError::TargetPickRetry))
+        ));
         let retry: (i64, i64, bool) = sqlx::query_as(
             "SELECT deadline_at,original_deadline_at,target_pick_retry_used FROM hex_rounds WHERE id=?",
         ).bind(round).fetch_one(&store.0).await.unwrap();
         assert!(retry.0 >= short_deadline + 27_000);
         assert_eq!((retry.1, retry.2), (short_deadline, true));
-        assert!(matches!(store.update_draft(users[0], pick(Some(users[1])), true).await,
-            Err(StoreError::Draft(DraftError::GameStarted))));
+        assert!(matches!(
+            store
+                .update_draft(users[0], pick(Some(users[1])), true)
+                .await,
+            Err(StoreError::Draft(DraftError::GameStarted))
+        ));
         let unchanged: i64 = sqlx::query_scalar("SELECT deadline_at FROM hex_rounds WHERE id=?")
-            .bind(round).fetch_one(&store.0).await.unwrap();
+            .bind(round)
+            .fetch_one(&store.0)
+            .await
+            .unwrap();
         assert_eq!(unchanged, retry.0);
         sqlx::query("UPDATE collectors SET gameflow=NULL WHERE user_id=?")
             .bind(users[0])
@@ -2339,7 +3232,8 @@ mod unique_tests {
             let rule = card.rule.as_ref().expect("dealt card has a rule");
             // Damage prediction can award a personal bonus without a teammate.
             assert!(
-                !matches!(rule, crate::hex_rules::Rule::PostGame { .. }) || rule.uses_damage_prediction(),
+                !matches!(rule, crate::hex_rules::Rule::PostGame { .. })
+                    || rule.uses_damage_prediction(),
                 "solo hand contains multiplayer card {id}"
             );
         }
@@ -2424,12 +3318,6 @@ mod unique_tests {
         let mut connection = store.0.acquire().await.unwrap();
         let locked = locked_hands(&mut connection, round_id).await.unwrap();
         assert_eq!(locked.len(), 2);
-        assert_eq!(
-            locked
-                .iter()
-                .filter(|h| h.card_id == card_id)
-                .count(),
-            1
-        );
+        assert_eq!(locked.iter().filter(|h| h.card_id == card_id).count(), 1);
     }
 }

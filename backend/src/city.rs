@@ -16,6 +16,11 @@ pub(crate) const QUICK_REFINE_STREAK_ID: &str = "quickRefineStreak";
 pub(crate) const CHAOS_ID: &str = "chaos";
 pub(crate) const PERFECT_FAREWELL_ID: &str = "perfectFarewell";
 pub(crate) const TOTAL_MADNESS_ID: &str = "totalMadness";
+pub(crate) const BRASS_BLAST_ID: &str = "brassBlast";
+// This is the League in-game augment ID. It is read from playerAugment1..6
+// in the post-game client report and is never dealt as an external hex card.
+pub(crate) const BRASS_BLAST_AUGMENT_ID: i64 = 3071;
+pub(crate) const BRASS_BLAST_CARD_ID: &str = "v16_city_brass_blast";
 const CHAOS_CAP_PERCENT: i64 = 50;
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Serialize, sqlx::FromRow)]
@@ -24,7 +29,11 @@ pub(crate) struct CitySettings {
     pub enabled: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub probability: Option<u8>,
-    #[serde(default, rename = "damageCapEnabled", skip_serializing_if = "std::ops::Not::not")]
+    #[serde(
+        default,
+        rename = "damageCapEnabled",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
     pub damage_cap_enabled: bool,
 }
 
@@ -32,11 +41,13 @@ pub(crate) async fn settings<'e>(
     executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
     id: &str,
 ) -> Result<CitySettings, sqlx::Error> {
-    sqlx::query_as("SELECT enabled, CASE WHEN id<>'rebellion' THEN probability END AS probability,
-                    damage_cap_enabled FROM city_settings WHERE id=?")
-        .bind(id)
-        .fetch_one(executor)
-        .await
+    sqlx::query_as(
+        "SELECT enabled, CASE WHEN id<>'rebellion' THEN probability END AS probability,
+                    damage_cap_enabled FROM city_settings WHERE id=?",
+    )
+    .bind(id)
+    .fetch_one(executor)
+    .await
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
@@ -55,15 +66,27 @@ pub(crate) enum City {
     QuickRefineStreak,
     PerfectFarewell,
     TotalMadness,
+    BrassBlast,
     Adventure(crate::adventure::Event),
 }
 
 impl City {
-    pub(crate) fn for_round(little_k: bool, solo_user_id: Option<i64>, participants: i64, reduced: bool, isolated: bool, shared: Option<&str>, chaos_cap_enabled: bool) -> Option<Self> {
+    pub(crate) fn for_round(
+        little_k: bool,
+        solo_user_id: Option<i64>,
+        participants: i64,
+        reduced: bool,
+        isolated: bool,
+        shared: Option<&str>,
+        chaos_cap_enabled: bool,
+    ) -> Option<Self> {
         match shared {
-            Some(id) if crate::adventure::Event::parse(id).is_some() => return crate::adventure::Event::parse(id).map(Self::Adventure),
+            Some(id) if crate::adventure::Event::parse(id).is_some() => {
+                return crate::adventure::Event::parse(id).map(Self::Adventure);
+            }
             Some(PERFECT_FAREWELL_ID) => return Some(Self::PerfectFarewell),
             Some(TOTAL_MADNESS_ID) => return Some(Self::TotalMadness),
+            Some(BRASS_BLAST_ID) => return Some(Self::BrassBlast),
             Some(QUICK_REFINE_ID) => return Some(Self::QuickRefineUnavailable),
             Some(QUICK_REFINE_STREAK_ID) => return Some(Self::QuickRefineStreak),
             Some(HEARTSTEEL_ID) => return Some(Self::Heartsteel),
@@ -95,12 +118,17 @@ impl City {
         match self {
             Self::LittleK => LITTLE_K_ID,
             Self::Heartsteel => HEARTSTEEL_ID,
-            Self::QuickRefine | Self::QuickRefineUnavailable | Self::QuickRefineStreak => QUICK_REFINE_ID,
+            Self::QuickRefine | Self::QuickRefineUnavailable | Self::QuickRefineStreak => {
+                QUICK_REFINE_ID
+            }
             Self::PerfectFarewell => PERFECT_FAREWELL_ID,
             Self::TotalMadness => TOTAL_MADNESS_ID,
+            Self::BrassBlast => BRASS_BLAST_ID,
             Self::Adventure(event) => event.id(),
             Self::Chaos | Self::ChaosUncapped => CHAOS_ID,
-            Self::DormVsSolo(..) | Self::DormVsSoloReduced(..) | Self::Isolated(..) => DORM_VS_SOLO_ID,
+            Self::DormVsSolo(..) | Self::DormVsSoloReduced(..) | Self::Isolated(..) => {
+                DORM_VS_SOLO_ID
+            }
         }
     }
 
@@ -113,7 +141,11 @@ impl City {
     }
 
     fn chaos(cap_enabled: bool) -> Self {
-        if cap_enabled { Self::Chaos } else { Self::ChaosUncapped }
+        if cap_enabled {
+            Self::Chaos
+        } else {
+            Self::ChaosUncapped
+        }
     }
 
     pub(crate) fn damage_cap_percent(self) -> Option<i64> {
@@ -122,21 +154,51 @@ impl City {
 
     pub(crate) fn solo_user_id(self) -> Option<i64> {
         match self {
-            Self::Adventure(_) | Self::LittleK | Self::Heartsteel | Self::Chaos | Self::ChaosUncapped | Self::QuickRefine | Self::QuickRefineUnavailable | Self::QuickRefineStreak | Self::PerfectFarewell | Self::TotalMadness => None,
-            Self::DormVsSolo(id, _) | Self::DormVsSoloReduced(id, _) | Self::Isolated(id, _) => Some(id),
+            Self::Adventure(_)
+            | Self::LittleK
+            | Self::Heartsteel
+            | Self::Chaos
+            | Self::ChaosUncapped
+            | Self::QuickRefine
+            | Self::QuickRefineUnavailable
+            | Self::QuickRefineStreak
+            | Self::PerfectFarewell
+            | Self::TotalMadness
+            | Self::BrassBlast => None,
+            Self::DormVsSolo(id, _) | Self::DormVsSoloReduced(id, _) | Self::Isolated(id, _) => {
+                Some(id)
+            }
         }
     }
 
     pub(crate) fn allows_card(self, card: &Card) -> bool {
+        if card.id == BRASS_BLAST_CARD_ID {
+            return false;
+        }
         if let Self::Adventure(event) = self {
             let kind = crate::adventure::variant(card);
             if event == crate::adventure::Event::Shuffle {
-                return !card.requires_target() && !matches!(card.rule, Some(Rule::PostGame { .. }))
-                    && !card.rule.as_ref().is_some_and(|rule| rule.requires_enchanter() || rule.uses_previous_half())
-                    && !matches!(kind, Some("damageLoan" | "lossStreak" | "winStreak" | "oldEnemies" | "softTarget"));
+                return !card.requires_target()
+                    && !matches!(card.rule, Some(Rule::PostGame { .. }))
+                    && !card.rule.as_ref().is_some_and(|rule| {
+                        rule.requires_enchanter() || rule.uses_previous_half()
+                    })
+                    && !matches!(
+                        kind,
+                        Some(
+                            "damageLoan" | "lossStreak" | "winStreak" | "oldEnemies" | "softTarget"
+                        )
+                    );
             }
-            if matches!(event, crate::adventure::Event::Emperor | crate::adventure::Event::Rebellion)
-                && matches!(kind, Some("twin" | "scratch" | "imperialBrand" | "consorts" | "regent" | "amnesty")) { return false; }
+            if matches!(
+                event,
+                crate::adventure::Event::Emperor | crate::adventure::Event::Rebellion
+            ) && matches!(
+                kind,
+                Some("twin" | "scratch" | "imperialBrand" | "consorts" | "regent" | "amnesty")
+            ) {
+                return false;
+            }
         }
         match (self, &card.rule) {
             // Removing someone from the comparison also removes them from Little K's kill ranking.
@@ -152,13 +214,16 @@ impl City {
             (Self::Isolated(..), Some(Rule::Milestone { variant })) => {
                 !matches!(variant.as_str(), "roomAverage" | "roomAverageFlexible")
             }
-            (Self::Heartsteel, Some(Rule::Milestone { variant })) => !matches!(variant.as_str(), "noItemsEight" | "noItemsSix"),
+            (Self::Heartsteel, Some(Rule::Milestone { variant })) => {
+                !matches!(variant.as_str(), "noItemsEight" | "noItemsSix")
+            }
             (Self::Heartsteel, Some(Rule::PostGame { variant })) => variant != "imperialBrand",
-            (Self::Chaos | Self::ChaosUncapped, Some(Rule::PostGame { variant })) => !matches!(
-                variant.as_str(), "twin" | "scratch" | "television"
-            ),
+            (Self::Chaos | Self::ChaosUncapped, Some(Rule::PostGame { variant })) => {
+                !matches!(variant.as_str(), "twin" | "scratch" | "television")
+            }
             (Self::Chaos | Self::ChaosUncapped, Some(Rule::Interaction { variant })) => !matches!(
-                variant.as_str(), "mercy" | "mercyUncapped" | "pressure" | "pressureRatio"
+                variant.as_str(),
+                "mercy" | "mercyUncapped" | "pressure" | "pressureRatio"
             ),
             _ => true,
         }
@@ -167,13 +232,16 @@ impl City {
 
 pub(crate) async fn draw<'e>(
     executor: impl sqlx::Executor<'e, Database = sqlx::Sqlite>,
+    room_id: i64,
     roll: u8,
     solo_user_id: Option<i64>,
     participants: i64,
 ) -> Result<Option<City>, sqlx::Error> {
     let settings: Vec<(String, u8, bool)> = sqlx::query_as(
-        "SELECT id, probability, damage_cap_enabled FROM city_settings WHERE enabled=1 AND id<>'rebellion' ORDER BY id",
-    ).fetch_all(executor).await?;
+        "SELECT s.id, COALESCE(r.probability,s.probability), s.damage_cap_enabled FROM city_settings s
+         LEFT JOIN room_city_rules r ON r.room_id=? AND r.city=s.id
+         WHERE s.enabled=1 AND COALESCE(r.enabled,1)=1 AND s.id<>'rebellion' ORDER BY s.id",
+    ).bind(room_id).fetch_all(executor).await?;
     let mut remaining = i64::from(roll);
     for (id, probability, damage_cap_enabled) in settings {
         remaining -= i64::from(probability);
@@ -183,9 +251,12 @@ pub(crate) async fn draw<'e>(
                 DORM_VS_SOLO_ID => solo_user_id.map(|id| City::Isolated(id, participants)),
                 TOTAL_MADNESS_ID => Some(City::TotalMadness),
                 HEARTSTEEL_ID => Some(City::Heartsteel),
+                BRASS_BLAST_ID => Some(City::BrassBlast),
                 QUICK_REFINE_ID => Some(City::QuickRefineStreak),
                 CHAOS_ID => Some(City::chaos(damage_cap_enabled)),
-                _ => crate::adventure::Event::parse(&id).filter(|event| event.eligible(participants)).map(City::Adventure),
+                _ => crate::adventure::Event::parse(&id)
+                    .filter(|event| event.eligible(participants))
+                    .map(City::Adventure),
             });
         }
     }
@@ -211,30 +282,84 @@ pub(crate) struct CityComparison {
 }
 
 #[derive(Serialize)]
-#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+#[serde(
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    tag = "kind"
+)]
 pub(crate) enum CityAdjustment {
-    Adventure { text: String },
-    PerfectFarewell { previous_games: usize, previous_damage: i128 },
-    TotalMadness { reversed_digits: String },
-    Heartsteel { equipped: Option<bool>, percent: i64 },
-    QuickRefine { quick_kills: Option<i64>, percent: i64 },
+    Adventure {
+        text: String,
+    },
+    PerfectFarewell {
+        previous_games: usize,
+        previous_damage: i128,
+    },
+    TotalMadness {
+        reversed_digits: String,
+    },
+    BrassBlast {
+        selected: bool,
+        percent: i64,
+    },
+    Heartsteel {
+        equipped: Option<bool>,
+        percent: i64,
+    },
+    QuickRefine {
+        quick_kills: Option<i64>,
+        percent: i64,
+    },
     QuickRefineUnavailable,
-    QuickRefineStreak { followup_kills: i64, death_triples: i64, percent: i64 },
+    QuickRefineStreak {
+        followup_kills: i64,
+        death_triples: i64,
+        percent: i64,
+    },
     QuickRefineMissingTimeline,
-    Chaos { kills: i64, deaths: i64, gain_percent: i64, loss_percent: i64, percent: i64 },
+    Chaos {
+        kills: i64,
+        deaths: i64,
+        gain_percent: i64,
+        loss_percent: i64,
+        percent: i64,
+    },
 }
 
-pub(crate) fn award(city: City, report: &MatchReport, entrants: &[Entrant<'_>], rows: &mut [ResultRow]) -> Option<CityComparison> {
+pub(crate) fn award(
+    city: City,
+    report: &MatchReport,
+    entrants: &[Entrant<'_>],
+    rows: &mut [ResultRow],
+) -> Option<CityComparison> {
     let duration = report.game_duration;
     match city {
         City::LittleK => {
             award_little_k(duration, entrants, rows);
             None
         }
-        City::DormVsSolo(solo, participants) | City::DormVsSoloReduced(solo, participants) | City::Isolated(solo, participants) if duration >= 300 => {
-            award_dorm_vs_solo(solo, participants, city.solo_bonus_percent()?, entrants, rows)
+        City::DormVsSolo(solo, participants)
+        | City::DormVsSoloReduced(solo, participants)
+        | City::Isolated(solo, participants)
+            if duration >= 300 =>
+        {
+            award_dorm_vs_solo(
+                solo,
+                participants,
+                city.solo_bonus_percent()?,
+                entrants,
+                rows,
+            )
         }
-        City::Heartsteel | City::Chaos | City::ChaosUncapped | City::QuickRefine | City::QuickRefineUnavailable | City::QuickRefineStreak if duration >= 300 => {
+        City::Heartsteel
+        | City::Chaos
+        | City::ChaosUncapped
+        | City::QuickRefine
+        | City::QuickRefineUnavailable
+        | City::QuickRefineStreak
+        | City::BrassBlast
+            if duration >= 300 =>
+        {
             apply_damage_city(city, report, entrants, rows);
             None
         }
@@ -256,9 +381,13 @@ pub(crate) fn apply_finale(
                 let count = prior.games as i128 + 1;
                 let current = i128::from(row.original_damage);
                 let average = (prior.damage + current + count / 2) / count;
-                (average as i64, CityAdjustment::PerfectFarewell {
-                    previous_games: prior.games, previous_damage: prior.damage,
-                })
+                (
+                    average as i64,
+                    CityAdjustment::PerfectFarewell {
+                        previous_games: prior.games,
+                        previous_damage: prior.damage,
+                    },
+                )
             }
             City::TotalMadness => {
                 let (damage, reversed_digits) = crate::hex_interactions::reverse_score(before);
@@ -306,7 +435,12 @@ pub(crate) async fn farewell_history(
          WHERE r.room_key=?1 AND ((?2 IS NULL AND r.platform_id=?3)
                                   OR (?2 IS NOT NULL AND r.platform_id<>?3 AND g.started_at<?2))
            AND g.duration_seconds>=300 AND json_type(r.hex_result,'$.reviewContext') IS NULL",
-    ).bind(room_key).bind(real_before).bind(crate::matches::SIMULATION_PLATFORM).fetch_all(connection).await?;
+    )
+    .bind(room_key)
+    .bind(real_before)
+    .bind(crate::matches::SIMULATION_PLATFORM)
+    .fetch_all(connection)
+    .await?;
     let mut history: std::collections::BTreeMap<i64, FarewellHistory> = Default::default();
     for (user_id, damage) in scores {
         let score = history.entry(user_id).or_default();
@@ -316,33 +450,63 @@ pub(crate) async fn farewell_history(
     Ok(history)
 }
 
-fn quick_refine_streak(stats: &std::collections::BTreeMap<String, i64>) -> Option<(i64, CityAdjustment)> {
+fn quick_refine_streak(
+    stats: &std::collections::BTreeMap<String, i64>,
+) -> Option<(i64, CityAdjustment)> {
     let followup_kills = *stats.get("hexFollowupKills10s")?;
     let death_triples = *stats.get("hexDeathTriples60s")?;
     let kills = *stats.get("kills")?;
     let deaths = *stats.get("deaths")?;
     if stats.get("hexTimelineVerified") != Some(&1)
-        || kills < 0 || deaths < 0
+        || kills < 0
+        || deaths < 0
         || !(0..=(kills - 1).max(0)).contains(&followup_kills)
         || !(0..=deaths / 3).contains(&death_triples)
     {
         return None;
     }
-    let percent = followup_kills.checked_mul(2)?.checked_sub(death_triples.checked_mul(5)?)?;
-    Some((percent, CityAdjustment::QuickRefineStreak { followup_kills, death_triples, percent }))
+    let percent = followup_kills
+        .checked_mul(2)?
+        .checked_sub(death_triples.checked_mul(5)?)?;
+    Some((
+        percent,
+        CityAdjustment::QuickRefineStreak {
+            followup_kills,
+            death_triples,
+            percent,
+        },
+    ))
 }
 
-fn apply_damage_city(city: City, report: &MatchReport, entrants: &[Entrant<'_>], rows: &mut [ResultRow]) {
-    let Some(team) = entrants.first().map(|entrant| entrant.player.team_id) else { return };
+fn apply_damage_city(
+    city: City,
+    report: &MatchReport,
+    entrants: &[Entrant<'_>],
+    rows: &mut [ResultRow],
+) {
+    let Some(team) = entrants.first().map(|entrant| entrant.player.team_id) else {
+        return;
+    };
     let chaos_totals = matches!(city, City::Chaos | City::ChaosUncapped)
-        .then(|| team_kill_totals(report, team)).flatten();
+        .then(|| team_kill_totals(report, team))
+        .flatten();
     for (entrant, row) in entrants.iter().zip(rows) {
         if entrant.player.team_id != team || row.excluded_from_ranking {
             continue;
         }
-        let (percent, adjustment) = if city == City::Heartsteel {
+        let (percent, adjustment) = if city == City::BrassBlast {
+            let selected = (1..=6).any(|slot| {
+                entrant.player.stats.get(&format!("playerAugment{slot}"))
+                    == Some(&BRASS_BLAST_AUGMENT_ID)
+            });
+            let percent = i64::from(selected) * 10;
+            (percent, CityAdjustment::BrassBlast { selected, percent })
+        } else if city == City::Heartsteel {
             let slots = (0..6).map(|slot| entrant.player.stats.get(&format!("item{slot}")));
-            let equipped = if slots.clone().any(|item| matches!(item, Some(3084 | 223084))) {
+            let equipped = if slots
+                .clone()
+                .any(|item| matches!(item, Some(3084 | 223084)))
+            {
                 Some(true)
             } else if slots.clone().all(|item| item.is_some()) {
                 Some(false)
@@ -360,31 +524,64 @@ fn apply_damage_city(city: City, report: &MatchReport, entrants: &[Entrant<'_>],
             let stats = &entrant.player.stats;
             let quick_kills = stats.get("hexQuickKills").copied().filter(|&count| {
                 stats.get("hexTimelineVerified") == Some(&1)
-                    && stats.get("kills").is_some_and(|&kills| (0..=kills.saturating_sub(1).max(0)).contains(&count))
+                    && stats
+                        .get("kills")
+                        .is_some_and(|&kills| (0..=kills.saturating_sub(1).max(0)).contains(&count))
             });
             let percent = quick_kills.unwrap_or(0).saturating_mul(3);
-            (percent, CityAdjustment::QuickRefine { quick_kills, percent })
+            (
+                percent,
+                CityAdjustment::QuickRefine {
+                    quick_kills,
+                    percent,
+                },
+            )
         } else {
-            let Some((kills, deaths)) = chaos_totals else { return };
-            let roll_total = |count, kind| (0..count).map(|event| {
-                1 + (crate::hex_interactions::fixed_roll(report, row.participant_id, event, kind) % 5) as i64
-            }).sum::<i64>();
+            let Some((kills, deaths)) = chaos_totals else {
+                return;
+            };
+            let roll_total = |count, kind| {
+                (0..count)
+                    .map(|event| {
+                        1 + (crate::hex_interactions::fixed_roll(
+                            report,
+                            row.participant_id,
+                            event,
+                            kind,
+                        ) % 5) as i64
+                    })
+                    .sum::<i64>()
+            };
             let gain_percent = roll_total(kills, "chaos-kill");
             let loss_percent = roll_total(deaths, "chaos-death");
             let net_percent = gain_percent - loss_percent;
-            let percent = city.damage_cap_percent()
+            let percent = city
+                .damage_cap_percent()
                 .map_or(net_percent, |cap| net_percent.clamp(-cap, cap));
-            (percent, CityAdjustment::Chaos { kills, deaths, gain_percent, loss_percent, percent })
+            (
+                percent,
+                CityAdjustment::Chaos {
+                    kills,
+                    deaths,
+                    gain_percent,
+                    loss_percent,
+                    percent,
+                },
+            )
         };
         row.pre_city_damage = Some(row.adjusted_damage);
         row.city_adjustment = Some(adjustment);
-        row.adjusted_damage = ((i128::from(row.adjusted_damage) * (100 + i128::from(percent)) + 50) / 100)
+        row.adjusted_damage = ((i128::from(row.adjusted_damage) * (100 + i128::from(percent)) + 50)
+            / 100)
             .clamp(0, i128::from(i64::MAX)) as i64;
     }
 }
 
 fn team_kill_totals(report: &MatchReport, team: i64) -> Option<(i64, i64)> {
-    let players = report.players.iter().filter(|player| player.team_id == team);
+    let players = report
+        .players
+        .iter()
+        .filter(|player| player.team_id == team);
     if players.clone().count() != 5 {
         return None;
     }
@@ -397,18 +594,33 @@ fn team_kill_totals(report: &MatchReport, team: i64) -> Option<(i64, i64)> {
     (kills <= 2_000 && deaths <= 2_000).then_some((kills, deaths))
 }
 
-fn award_dorm_vs_solo(solo_user_id: i64, participants: i64, solo_bonus_percent: i64, entrants: &[Entrant<'_>], rows: &mut [ResultRow]) -> Option<CityComparison> {
+fn award_dorm_vs_solo(
+    solo_user_id: i64,
+    participants: i64,
+    solo_bonus_percent: i64,
+    entrants: &[Entrant<'_>],
+    rows: &mut [ResultRow],
+) -> Option<CityComparison> {
     // Only the full draft roster can compete. Entrants without a dealt hand joined later.
     if entrants.len() as i64 != participants || rows.iter().any(|row| row.excluded_from_ranking) {
         return None;
     }
-    let solo = entrants.iter().position(|entrant| entrant.user_id == solo_user_id)?;
+    let solo = entrants
+        .iter()
+        .position(|entrant| entrant.user_id == solo_user_id)?;
     let team = entrants[solo].player.team_id;
-    if entrants.iter().any(|entrant| entrant.player.team_id != team || entrant.hand.is_none()) {
+    if entrants
+        .iter()
+        .any(|entrant| entrant.player.team_id != team || entrant.hand.is_none())
+    {
         return None;
     }
-    let dorm_total: i128 = rows.iter().enumerate().filter(|(i, _)| *i != solo)
-        .map(|(_, row)| i128::from(row.adjusted_damage)).sum();
+    let dorm_total: i128 = rows
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != solo)
+        .map(|(_, row)| i128::from(row.adjusted_damage))
+        .sum();
     let dorm_size = i128::from(participants - 1);
     let dorm_damage = ((dorm_total + dorm_size / 2) / dorm_size) as i64;
     let solo_multiplier = i128::from(100 + solo_bonus_percent);
@@ -416,9 +628,18 @@ fn award_dorm_vs_solo(solo_user_id: i64, participants: i64, solo_bonus_percent: 
         .min(i128::from(i64::MAX)) as i64;
     for (index, row) in rows.iter_mut().enumerate() {
         row.pre_city_damage = Some(row.adjusted_damage);
-        row.adjusted_damage = if index == solo { solo_damage } else { dorm_damage };
+        row.adjusted_damage = if index == solo {
+            solo_damage
+        } else {
+            dorm_damage
+        };
     }
-    Some(CityComparison { solo_participant_id: rows[solo].participant_id, dorm_damage, solo_damage, solo_bonus_percent })
+    Some(CityComparison {
+        solo_participant_id: rows[solo].participant_id,
+        dorm_damage,
+        solo_damage,
+        solo_bonus_percent,
+    })
 }
 
 fn award_little_k(duration: i64, entrants: &[Entrant<'_>], rows: &mut [ResultRow]) {
@@ -428,24 +649,45 @@ fn award_little_k(duration: i64, entrants: &[Entrant<'_>], rows: &mut [ResultRow
             continue;
         }
         let stats = &entrant.player.stats;
-        let Some(&kills) = stats.get("kills") else { return };
+        let Some(&kills) = stats.get("kills") else {
+            return;
+        };
         let reached_at = stats.get("hexLastKillAtMs").copied().filter(|timestamp| {
-            stats.get("hexTimelineVerified") == Some(&1) && (0..=(duration + 10) * 1000).contains(timestamp)
+            stats.get("hexTimelineVerified") == Some(&1)
+                && (0..=(duration + 10) * 1000).contains(timestamp)
         });
         candidates.push((index, kills, reached_at));
     }
-    let Some(max_kills) = candidates.iter().map(|&(_, kills, _)| kills).max() else { return };
+    let Some(max_kills) = candidates.iter().map(|&(_, kills, _)| kills).max() else {
+        return;
+    };
     candidates.retain(|&(_, kills, _)| kills == max_kills);
     let tied_kills = candidates.len() > 1;
-    let earliest = (tied_kills && max_kills > 0 && candidates.iter().all(|entry| entry.2.is_some()))
-        .then(|| candidates.iter().filter_map(|entry| entry.2).min()).flatten();
-    let decided_at = earliest.filter(|&time| candidates.iter().filter(|entry| entry.2 == Some(time)).count() == 1);
+    let earliest =
+        (tied_kills && max_kills > 0 && candidates.iter().all(|entry| entry.2.is_some()))
+            .then(|| candidates.iter().filter_map(|entry| entry.2).min())
+            .flatten();
+    let decided_at = earliest.filter(|&time| {
+        candidates
+            .iter()
+            .filter(|entry| entry.2 == Some(time))
+            .count()
+            == 1
+    });
     if let Some(time) = earliest {
         candidates.retain(|entry| entry.2 == Some(time));
     }
-    let winner = candidates.into_iter().map(|entry| entry.0).max_by_key(|&index| {
-        let row = &rows[index];
-        (row.adjusted_damage, std::cmp::Reverse(row.participant_id))
-    }).expect("at least one eligible city candidate");
-    rows[winner].city_award = Some(CityAward { kills: max_kills, reached_at_ms: decided_at, tied_kills });
+    let winner = candidates
+        .into_iter()
+        .map(|entry| entry.0)
+        .max_by_key(|&index| {
+            let row = &rows[index];
+            (row.adjusted_damage, std::cmp::Reverse(row.participant_id))
+        })
+        .expect("at least one eligible city candidate");
+    rows[winner].city_award = Some(CityAward {
+        kills: max_kills,
+        reached_at_ms: decided_at,
+        tied_kills,
+    });
 }

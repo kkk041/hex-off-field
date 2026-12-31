@@ -6,10 +6,11 @@ import { localUpdates } from './dev-reload.mjs'
 import { musicApi } from './music-api.mjs'
 
 function localCollectorDownload() {
-  const download = new URL('./data/downloads/HexOffField-Collector.cmd', import.meta.url)
+  const downloads = new Set(['/downloads/HexOffField-Collector.cmd','/downloads/HexOffField-Setup-x64.exe','/downloads/HexOffField-Setup-x86.exe'])
   function installDownload(server) {
     server.middlewares.use(async (request, response, next) => {
-      if (request.url !== '/downloads/HexOffField-Collector.cmd' || !['GET', 'HEAD'].includes(request.method)) return next()
+      if (!downloads.has(request.url) || !['GET', 'HEAD'].includes(request.method)) return next()
+      const download = new URL('./data'+request.url, import.meta.url)
       const file = await stat(download).catch(() => null)
       if (!file?.isFile()) {
         response.statusCode = 404
@@ -17,7 +18,7 @@ function localCollectorDownload() {
       }
       response.setHeader('Content-Type', 'application/octet-stream')
       response.setHeader('Content-Length', file.size)
-      response.setHeader('Content-Disposition', 'attachment; filename="HexOffField-Collector.cmd"')
+      response.setHeader('Content-Disposition', 'attachment; filename="' + request.url.split('/').pop() + '"')
       if (request.method === 'HEAD') return response.end()
       const source = createReadStream(download)
       source.on('error', error => response.destroy(error))

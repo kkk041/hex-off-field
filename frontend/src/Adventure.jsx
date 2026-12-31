@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Anchor, ArrowRight, BookOpen, Check, Compass, Crown, Gift, LockKeyhole, Swords, Wine, X } from 'lucide-react'
+import { Anchor, ArrowRight, BookOpen, Check, Compass, Crown, Gift, LockKeyhole, Swords, Wine, X, Users, Gem, Trophy, Coins, Flag, Target } from 'lucide-react'
+import { Banquet } from './Banquet.jsx'
 import Avatar from './Avatar.jsx'
 import ShuffleTransfers from './ShuffleTransfer.jsx'
 import useSecondsRemaining from './useSecondsRemaining.js'
@@ -13,52 +14,58 @@ const damage = new Intl.NumberFormat('zh-CN')
 const sports = { kills: '击杀数', assists: '助攻数', totalDamageTaken: '承受伤害', totalHeal: '治疗量', timeCCingOthers: '控制得分', goldEarned: '获得金币', largestCriticalStrike: '最高暴击伤害' }
 const cityIcons = { onePiece: Anchor, banquet: Wine, treasury: Crown, tournament: Swords, emperor: Crown, deathBook: BookOpen, shuffle: Compass, rebellion: Swords }
 
-export function AdventurePanel({ room, userId, act, pending, error, onPacket }) {
+export function AdventurePanel({ room, userId, act, pending, error, onPacket, banquet, visible = true }) {
   const draft = room.draft
   const state = draft?.adventure
   const seconds = useSecondsRemaining(state?.deadlineAt, draft?.serverNow, !draft?.settled)
-  const toastSeconds = useSecondsRemaining(state?.startedAt + 30_000, draft?.serverNow, draft?.city === 'banquet' && !draft?.settled)
-  const banquetSeconds = useSecondsRemaining(Math.min(state?.startedAt + 60_000, state?.deadlineAt), draft?.serverNow, draft?.city === 'banquet' && !draft?.settled)
   const introSeconds = useSecondsRemaining(state?.startedAt + 12_000, draft?.serverNow, draft?.city === 'onePiece' && !draft?.settled)
   if (!draft || draft.settled || !state) return null
   const event = cityEvents[draft.city]
   const Icon = cityIcons[draft.city]
   const own = state.own ?? {}
-  const eligible = draft.dealtUserIds.includes(userId)
+  const eligible = !room.spectating && draft.dealtUserIds.includes(userId)
   const name = id => room.members.find(member => member.id === id)?.nickname ?? '离开的队友'
   const packets = state.packets ?? []
   const interactive = ['onePiece', 'banquet', 'rebellion'].includes(draft.city)
-  const banquetStage = banquetSeconds === 0 ? 'closed' : toastSeconds > 0 ? 'toast' : 'swap'
-  const toastSource = state.ring?.[(state.ring.indexOf(userId) + state.ring.length - 1) % state.ring.length]
+  const contested = draft.city === 'onePiece' && state.shareContestedTreasure
   if (!Icon && !packets.length) return null
   function choose(action, choice) {
     void act(`adventure-${action}`, '/rooms/draft/adventure', { roundId: draft.id, action, choice })
   }
   function options(action, labels) {
-    return <div className="adventure-options" role="group" aria-label="你的秘密选择">
-      {labels.map((label, value) => <button key={label} type="button" className="button secondary" aria-pressed={own[action] === value}
-        disabled={!eligible || !!pending || seconds === 0 || (draft.city === 'banquet' && banquetStage === 'closed') || own[action] != null || (action === 'treasure' && introSeconds > 0)}
-        onClick={() => choose(action, value)}>{own[action] === value && <Check size={16} />}{label}</button>)}
-      <span className="adventure-private"><LockKeyhole size={14} />{!eligible ? '观众可查看进度，不参与选择' : own[action] != null ? `已选：${labels[own[action]]} · 结算揭晓` : seconds === 0 ? '未操作，将按超时规则结算' : '只有你能看见选择'}</span>
+    const leaders = [state.emperor, state.rebel]
+    return <div className="city-picks" role="group" aria-label="你的秘密选择">
+      {labels.map((label, value) => {
+        const Symbol = (action === 'treasure' ? [Users, Gem] : [Crown, Flag])[value]
+        const person = action === 'faction' && room.members.find(m => m.id === leaders[value])
+        return <button key={value} type="button" aria-pressed={own[action] === value}
+          disabled={!eligible || !!pending || seconds === 0 || own[action] != null || (action === 'treasure' && introSeconds > 0)}
+          onClick={() => choose(action, value)}>
+          <Symbol size={26}/>{person && <Avatar person={person}/>}<span>{label}
+            {contested && <small>{value ? '独得 20,000' : '无人抢，全员分'}<br/>{value ? '多人抢，扣 5%' : '多人抢，平分者分'}</small>}</span>
+          {own[action] === value && <Check size={16}/>}
+        </button>
+      })}
+      <small><LockKeyhole size={13}/>{!eligible ? '观战中' : own[action] != null ? '已锁定' : seconds === 0 ? '已封存' : contested ? '秘密选择 · 超时平分' : '秘密选择'}</small>
     </div>
   }
   return <section className="adventure-panel" aria-label="本轮城邦互动" data-city={draft.city}>
-    {Icon && <header><Icon aria-hidden="true" /><div><h3>{event.name}</h3><p>{event.effect}</p></div>{interactive && eligible && seconds > 0 && (draft.city !== 'banquet' || banquetStage !== 'closed') && <time aria-label="互动剩余时间">{draft.city === 'banquet' ? Math.min(toastSeconds || banquetSeconds, banquetSeconds) : Math.min(seconds, 60)} 秒</time>}</header>}
+    {Icon && <header><Icon aria-hidden="true" /><h3>{event.name}</h3>
+      {interactive && eligible && seconds > 0 && draft.city !== 'banquet' && <time aria-label="互动剩余时间">{Math.min(seconds, 60)} 秒</time>}
+      <details className="city-guide"><summary>规则</summary><p>{draft.city === 'onePiece' && !contested
+        ? '无人独吞就平分，一人全拿，两人各拿一万。三人以上宝藏沉海，独吞者各扣5%。超时默认一起分。'
+        : event.effect + ' ' + event.detail}</p></details>
+    </header>}
     {draft.city === 'onePiece' && <div className="adventure-treasure">
       <div><strong>20,000</strong><span>伤害宝藏</span></div>
-      {options('treasure', ['一起分', '我全都要'])}
-      <p>{introSeconds > 0 ? '大航海即将开始' : '无人独吞就平分，一人全拿，两人各拿一万。三人以上，宝藏沉海，独吞者各扣5%。超时默认一起分。'}</p>
+      {options('treasure', ['一起分', '独吞'])}
     </div>}
-    {draft.city === 'banquet' && <>
-      <div className="banquet-phase"><span>{banquetStage === 'toast' ? '第1轮 · 敬酒' : banquetStage === 'swap' ? '第2轮 · 决定换杯' : '互动结束'}</span><small>每轮30秒 · 未操作的选择会随机决定</small></div>
-      {eligible ? <div className="banquet-route" aria-label="你的敬酒关系"><span>{name(toastSource)}</span><ArrowRight aria-label="敬酒给" /><span>你</span><ArrowRight aria-label="敬酒给" /><span>{name(state.toastTarget)}</span></div> : <p className="adventure-ring">敬酒顺序：{state.ring?.map(name).join(' → ')} → {name(state.ring?.[0])}</p>}
-      {banquetStage === 'toast' ? <><p>{eligible ? '你送出一杯，留下一杯。选毒酒送出，就留下美酒；反之亦然。' : '大家正在秘密决定送出哪杯酒。'}</p>{options('toast', ['敬毒酒', '敬美酒'])}</>
-        : banquetStage === 'swap' ? <><p>{eligible ? '对收到的这组酒，你要直接喝，还是和敬酒人换杯？选择不会提前公开。' : '大家正在决定是否换杯。'}</p>{options('swap', ['直接饮下', '换杯'])}</>
-        : <p>敬酒与换杯已结束。赛后公开两杯酒的来源、是否换杯和最终加减伤。</p>}
-    </>}
-    {draft.city === 'emperor' && <><p className="adventure-task"><Crown size={16} />本局皇帝 · {name(state.emperor)}</p><p>原始伤害超过皇帝：你加8%，皇帝少5个百分点。持平不算超过；皇帝最多从+15%降到−5%。</p></>}
-    {draft.city === 'tournament' && <><div className="adventure-sports">{state.sports?.map(sport => <span key={sport}>{sports[sport]} · 4,000</span>)}</div><p>每项冠军瓜分4,000伤害，独占全部三项再加4,000。赛后公开每项成绩和获奖者。</p></>}
-    {draft.city === 'treasury' && <p>海克斯结算后发放，每人最多补 6,000 点，补到队内平均伤害为止。金币数据不全时全员不发放。</p>}
+    {draft.city === 'banquet' && visible && <Banquet room={room} userId={userId} act={act} pending={pending} {...banquet}/>}
+    {draft.city === 'emperor' && <div className="city-duel">
+      <span><Crown/>{name(state.emperor)} +15%</span><Swords/><span>挑战成功 +8%<small>皇帝 −5 个百分点 / 人</small></span>
+    </div>}
+    {draft.city === 'tournament' && <div className="city-podium">{state.sports?.map(sport => <span key={sport}><Trophy size={18}/>{sports[sport]}<b>+4,000</b></span>)}</div>}
+    {draft.city === 'treasury' && <div className="city-duel"><span><Coins/>金币、伤害均低于平均</span><ArrowRight/><span>补助 ≤ 6,000</span></div>}
     {draft.city === 'deathBook' && <DeathBookTasks tasks={state.tasks} room={room} userId={userId} />}
     {draft.city === 'shuffle' && (state.shuffled ? <ShuffleTransfers transfers={state.transfers} userId={userId} /> : <div className="shuffle-wait" role="status">
       <div>{draft.dealtUserIds.map(id => <span key={id} data-locked={draft.selections?.some(p => p.userId === id) || undefined} title={name(id)}>
@@ -66,8 +73,7 @@ export function AdventurePanel({ room, userId, act, pending, error, onPacket }) 
       </span>)}</div><span>{draft.locked} / {draft.participants} 已锁牌</span>
     </div>)}
     {draft.city === 'rebellion' && <>
-      <p>皇帝 {name(state.emperor)} <Swords size={14} /> 反贼 {name(state.rebel)}</p>
-      {[state.emperor, state.rebel].includes(userId) ? <p>你是阵营首领，这局不能换边。</p> : options('faction', [`拥护${name(state.emperor)}`, `拥护${name(state.rebel)}`])}
+      {[state.emperor, state.rebel].includes(userId) ? <div className="city-duel"><span><Crown/>{name(state.emperor)}</span><Swords/><span><Flag/>{name(state.rebel)}</span></div> : options('faction', [name(state.emperor), name(state.rebel)])}
     </>}
     {!!packets.length && <div className="adventure-packets" aria-label="伤害红包">
       {packets.map(({ senderId, claims, deadlineAt }) => {
@@ -82,7 +88,6 @@ export function AdventurePanel({ room, userId, act, pending, error, onPacket }) 
       })}
     </div>}
     {error?.action?.startsWith('adventure-') && !error.action.startsWith('adventure-packet-') && <p className="error" role="alert">{error.message}</p>}
-    {seconds === 0 && interactive && draft.city !== 'banquet' && <p className="adventure-private">选择已封存，比赛结束后揭晓。</p>}
   </section>
 }
 
@@ -92,7 +97,7 @@ function DeathBookTasks({ tasks = {}, room, userId }) {
   if (!mine && !others.length) return <p className="adventure-task" role="status">正在分配任务…</p>
   return <div className="deathbook-tasks" aria-label="生死簿任务与奖励">
     {mine && <div className="deathbook-own">
-      <span>我的任务</span><strong>{mine.name}</strong><b>+{mine.bonus}%</b>
+      <Target size={20} aria-label="我的任务"/><strong>{mine.name}</strong><b>+{mine.bonus}%</b>
     </div>}
     {!!others.length && <details open={!mine}>
       <summary>{mine ? '队友任务' : '全员任务'} · {others.length} 人</summary>

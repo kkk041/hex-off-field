@@ -1,13 +1,51 @@
 import ChangeDirection from './ChangeDirection.jsx'
+import { BanquetReplay, Cups, Goblet } from './Banquet.jsx'
+import { Coins, Crown, Target, Trophy, Swords, Check, X, Gem, Users } from 'lucide-react'
+import { cityOutcomeHeadline } from './city-outcomes.js'
+import { cityAdjustmentText } from './city-events.js'
 import { cityNumber as number, signedPercent } from './city-outcomes.js'
 import './city-outcome.css'
+
+export { BanquetReplay }
+
+export function CityMark({ result, adjustment }) {
+  if (!result || result.complete === false) {
+    return <span>{cityOutcomeHeadline(result) || (adjustment && cityAdjustmentText(adjustment, true))}</span>
+  }
+  if (result.kind === 'banquet' && result.cups?.length) return <Cups result={result}/>
+  if (result.kind === 'onePiece') {
+    const TreasureIcon = result.greedy ? Gem : Users
+    return <span className="city-mark" title={result.summary}><TreasureIcon/>
+      {result.greedy ? result.contested ? '争抢失败' : '独吞' : result.automatic ? '超时平分' : '平分'}
+      <span data-sign={Math.sign(result.change)}>{result.change > 0 ? '+' : ''}{number(result.change)}</span>
+    </span>
+  }
+  const Icon = {
+    tournament: Trophy, deathBook: Target, treasury: Coins, emperor: result.role === 'emperor' ? Crown : Swords,
+  }[result.kind]
+  const headline = cityOutcomeHeadline(result)
+  if (!Icon) return <span>{headline}</span>
+  return <span className="city-mark" title={headline}>
+    <Icon size={17}/>
+    {result.kind === 'deathBook' ? <>{result.task} <progress aria-label={result.task} value={result.progress} max={result.goal}/>
+      {result.success ? <Check size={16}/> : <X size={16}/>}</> : result.kind === 'tournament' ?
+      result.contests.filter(c => c.prize > 0).map(c => <span key={c.metric}>{c.label}</span>) :
+      result.kind === 'emperor' ? (result.role === 'emperor' ? '皇帝' : '挑战者') : '补助'}
+    {result.percent != null ? signedPercent(result.percent) : '+' + number(result.change)}
+  </span>
+}
 
 export default function CityOutcome({ result }) {
   if (!result) return null
   if (result.complete === false) return <p className="city-outcome-unavailable">{result.summary}</p>
   return <div className="city-outcome" aria-label="城邦结算明细">
+    {result.kind === 'onePiece' && <div className="city-outcome-facts">
+      <div><span>独吞人数</span><strong>{result.claimants}</strong></div>
+      <div><span>获得宝藏</span><strong>{result.recipients ? result.recipients + ' 人' : '宝藏沉海'}</strong></div>
+      <div><span>你的选择</span><strong>{result.greedy ? result.contested ? '独吞 −5%' : '独吞' : result.automatic ? '超时平分' : '平分'}</strong></div>
+    </div>}
     {result.kind === 'banquet' && <div className="city-wine-cups">{result.cups.map((cup, i) => <section key={i} data-wine={cup.wine === '美酒' ? 'good' : 'poison'}>
-      <span>{cup.label}</span><strong>{cup.wine}<span>{signedPercent(cup.percent)}</span></strong>
+      <span>{cup.label}</span><strong><Goblet wine={cup.wine} size={40}/>{cup.wine}<span>{signedPercent(cup.percent)}</span></strong>
       <small>原敬{cup.offeredWine} · {cup.decisionBy}{cup.swapped ? '选择换杯' : '直接饮下'}{cup.toastAutomatic || cup.swapAutomatic ? ' · 含超时随机选择' : ''}</small>
     </section>)}</div>}
     {result.kind === 'tournament' && <>

@@ -757,7 +757,7 @@ pub(crate) fn settle_with_extras(
         } else if rows.iter().any(|row| {
             let rule = row.card.as_ref().and_then(|card| card.rule.as_ref());
             rule.is_some_and(crate::hex_rules::Rule::requires_consent)
-                || matches!(rule, Some(crate::hex_rules::Rule::Interaction { variant }) if variant == "theft")
+                || matches!(rule, Some(crate::hex_rules::Rule::Interaction { variant }) if matches!(variant.as_str(), "theft" | "theft4"))
         }) {
             12
         } else if rows.iter().any(|row| {

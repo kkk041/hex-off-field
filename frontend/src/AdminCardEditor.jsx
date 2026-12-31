@@ -18,7 +18,7 @@ export default function CardEditor({ entry, options, close, saved }) {
   const maxRate = rule.kind === 'conversion'
     ? conversionMax[rule.metric] ?? 40
     : ['enchanterEscort26', 'enchanterMortality'].includes(rule.condition) ? 60
-      : ['alive120', 'spree3'].includes(rule.condition) ? 18 : 15
+      : ['alive120', 'spree3', 'cc25'].includes(rule.condition) ? 18 : 15
   const key = rule.metric ?? rule.condition ?? rule.variant
   const optionKey = r => r.metric ?? r.condition ?? r.variant
   const kindOptions = [...new Map(options.filter(o => o.rule.kind === rule.kind).map(o => [optionKey(o.rule), o])).values()]

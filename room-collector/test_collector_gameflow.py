@@ -40,6 +40,22 @@ class GameflowTests(unittest.TestCase):
             roster.observe(new_flow, read, "host")
             self.assertNotIn("partyPuuids", new_flow)
 
+    def test_champion_roster_survives_selection_to_game_transition(self):
+        roster = collector.PartyRoster()
+        read = Mock(side_effect=collector.CollectorError("not available"))
+        selected = {"phase": "ChampSelect", "champSelectId": "123", "champions": {"host": 72}}
+        roster.observe(selected, read, "host")
+        self.assertEqual(roster.champions, {"host": 72})
+
+        playing = {"phase": "InProgress", "gameId": "456"}
+        roster.observe(playing, read, "host")
+        self.assertEqual(playing["champions"], {"host": 72})
+
+        roster.observe({"phase": "Lobby"}, read, "host")
+        next_game = {"phase": "InProgress", "gameId": "789"}
+        roster.observe(next_game, read, "host")
+        self.assertNotIn("champions", next_game)
+
     def test_champion_roster_carries_only_valid_identity_and_hero_pairs(self):
         rows = [{"puuid": "player-1", "championId": 22}, {"puuid": "player-2", "championId": 16},
                 {"puuid": "", "championId": 1}, {"puuid": "player-3", "championId": True},

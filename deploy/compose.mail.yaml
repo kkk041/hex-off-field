@@ -1,0 +1,6 @@
+services:
+  backend:
+    environment:
+      ROOM_SMTP_PASSWORD_FILE: /run/hex-smtp
+    volumes:
+      - ./secrets/smtp:/run/hex-smtp:ro

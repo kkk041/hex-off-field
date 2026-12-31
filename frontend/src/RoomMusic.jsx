@@ -245,7 +245,7 @@ export function MusicControls({ compact = false }) {
   const label = cuePlaying ? playing ? '停止本次插播' : '播放本次插播' : playing ? '关闭背景音乐' : '播放背景音乐'
   const Speaker = level > 50 ? Volume2 : Volume1
   const Icon = playing ? Speaker : blocked && !compact ? Play : VolumeX
-  return <div className={`music-controls${compact ? ' music-compact' : ''}`} role="group" aria-label="背景音乐">
+  return <div className={`music-controls${compact ? ' music-compact' : ''}${loginScreen ? ' music-login' : ''}`} role="group" aria-label="背景音乐">
     <button type="button" className="music-toggle" title={label} aria-label={label} aria-pressed={playing}
       onClick={() => changeEnabled(!playing)}>
       <Icon aria-hidden="true" />

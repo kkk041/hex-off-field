@@ -255,6 +255,7 @@ export default function Room({ room, user, pending, error: actionError, syncErro
   const [roomTransparency, setRoomTransparency] = useState(readRoomTransparency)
   const [modalOpen, setModalOpen] = useState(false)
   const [packetSender, setPacketSender] = useState(null)
+  const [dismissed, setDismissed] = useState(null)
   const [confirmLeave, setConfirmLeave] = useState(false)
   const [confirmFarewell, setConfirmFarewell] = useState(false)
   const farewellDialog = useRef(null)
@@ -406,6 +407,7 @@ export default function Room({ room, user, pending, error: actionError, syncErro
 
   const draftVisible = modalOpen && !confirmLeave && !confirmFarewell && !incomingBinding && !managedMember && !!(canChoose || selected)
   const archmage = useArchmageGuide(room, user.id, syncError)
+  const banquet = { dismissed, setDismissed, error, blocked: !!(incomingBinding || confirmLeave || confirmFarewell || managedMember || packetSender != null) }
 
   return <main id="main" className="frame workspace room-page room-studio">
     <h1 className="visually-hidden" tabIndex={-1} ref={heading}>开黑房间</h1>
@@ -437,6 +439,7 @@ export default function Room({ room, user, pending, error: actionError, syncErro
                 }} />
               <span className="room-transparency-ends"><span>清晰</span><span>通透</span></span>
             </label>
+            {owner && <RoomRules key={room.code} code={room.code}/>}
             {farewell}{notice}
             </div></details>
             {canStart && <button type="button" className="button primary" onClick={() => startRound()} disabled={!!pending}><ThemeIcon name="cards" />{pending === 'draft-start' ? '正在发牌…' : '手动发牌'}</button>}
@@ -444,7 +447,7 @@ export default function Room({ room, user, pending, error: actionError, syncErro
         </header>
         {choosing && <div className="room-team-flow">{progress}</div>}
         {targets}
-        <AdventurePanel room={room} userId={user.id} act={act} pending={pending} error={error} onPacket={setPacketSender} />
+        <AdventurePanel room={room} userId={user.id} act={act} pending={pending} error={error} onPacket={setPacketSender} banquet={banquet} visible={!draftVisible} />
         {roster}
         <RoomJourney room={room} syncError={syncError} />
       </section>
@@ -505,10 +508,11 @@ export default function Room({ room, user, pending, error: actionError, syncErro
     </dialog>}
     {!spectating && <DraftDialog open={draftVisible} close={() => setModalOpen(false)}>
       {draftVisible && archmage}
-      <HexDraft room={room} userId={user.id} isOwner={owner} pending={pending} error={draftError} act={act} visible={draftVisible} onPacket={setPacketSender} onClose={() => setModalOpen(false)} />
+      <HexDraft room={room} userId={user.id} isOwner={owner} pending={pending} error={draftError} act={act} visible={draftVisible} onPacket={setPacketSender} banquet={banquet} onClose={() => setModalOpen(false)} />
     </DraftDialog>}
     {!spectating && <RedPacketInbox key={draft?.id} room={room} userId={user.id} senderId={packetSender} select={setPacketSender}
       onClose={() => setPacketSender(null)} blocked={!!(incomingBinding || confirmLeave || confirmFarewell || managedMember)}
       pending={pending} error={error} act={act} />}
   </main>
 }
+import RoomRules from './RoomRules.jsx'

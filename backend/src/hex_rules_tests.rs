@@ -587,7 +587,7 @@ fn multiple_bombs_add_raw_damage_deductions_without_compounding_or_rerolling() {
 
 #[test]
 fn all_catalog_cards_use_available_metrics_and_obey_caps() {
-    assert_eq!(CARDS.len(), 107);
+    assert_eq!(CARDS.len(), 108);
     assert_eq!(CARDS.iter().filter(|c| c.category == "趣味").count(), 33);
     assert_eq!(
         CARDS
@@ -743,6 +743,125 @@ fn female_kills_require_evidence_and_treat_kindred_as_female() {
         ("hexKillBreakdownVerified".into(), 1),
     ]);
     assert_eq!(score(&game, card).0, 10360);
+}
+
+#[test]
+fn revisions_are_valid_and_paused_cards_keep_their_family() {
+    let changes = &*crate::draft::BALANCE_REVISIONS;
+    for (family, enabled) in [("v2_tactic_10", false), ("v2_tactic_15", false), ("v2_tactic_17", false),
+        ("v15_female_kills", true), ("v15_slow_cook", true), ("v12_team_theft", true),
+        ("v4_tactic_commander_banner", true), ("v2_tactic_06", true)] {
+        let revision = changes.iter().rev().find(|r| r.family == family).unwrap();
+        assert_eq!(revision.enabled, enabled);
+        if !enabled {
+            assert_eq!(crate::draft::catalog_status(family, Some(enabled)), "disabled");
+        }
+        assert!(!revision.card.effect.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn december_catalog_reopens_without_overwriting_admin_settings() {
+    use crate::store::Store;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("catalog.sqlite");
+    let store = Store::open(&path).await.unwrap();
+    let current = sqlx::query_as::<_, (String, bool)>(
+        "SELECT id,enabled FROM hex_catalog WHERE current=1 AND family IN
+         ('v2_tactic_10','v2_tactic_15','v2_tactic_17','v15_slow_cook','v15_female_kills',
+          'v4_tactic_commander_banner','v12_team_theft','v2_tactic_06') ORDER BY id")
+        .fetch_all(&store.0).await.unwrap();
+    assert_eq!(current.len(), 8);
+    assert_eq!(current.iter().filter(|(_, enabled)| !enabled).count(), 3);
+    for (id, enabled) in current {
+        assert_eq!(enabled, !id.ends_with("_paused"));
+        assert!(crate::draft::catalog_card(&id).is_ok());
+    }
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM hex_catalog").fetch_one(&store.0).await.unwrap();
+    sqlx::query("UPDATE hex_catalog SET enabled=1 WHERE id='v2_tactic_17_paused'").execute(&store.0).await.unwrap();
+    store.0.close().await;
+    let reopened = Store::open(&path).await.unwrap();
+    let after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM hex_catalog").fetch_one(&reopened.0).await.unwrap();
+    assert_eq!(count, after);
+    let edited: bool = sqlx::query_scalar("SELECT enabled FROM hex_catalog WHERE current=1 AND family='v2_tactic_17'")
+        .fetch_one(&reopened.0).await.unwrap();
+    assert!(edited);
+    let support: String = sqlx::query_scalar("SELECT body FROM hex_catalog WHERE current=1 AND family='enchanter_escort'")
+        .fetch_one(&reopened.0).await.unwrap();
+    assert!(support.contains("豹女") && support.contains("塔里克") && support.contains("洛"));
+    reopened.0.close().await;
+}
+
+#[test]
+fn december_rules_use_current_cards_and_keep_previous_scores() {
+    let mut game = report();
+    let score_for = |game: &MatchReport, id: &str| score(game, crate::draft::catalog_card(id).unwrap()).0;
+    for (seconds, expected) in [(599,10450), (600,10500), (659,10500), (660,10600),
+        (1199,11400), (1200,11500), (1259,11500), (1260,11620), (1500,12100)] {
+        game.game_duration = seconds;
+        assert_eq!(score_for(&game, "v15_slow_cook_r3"), expected);
+    }
+    assert_eq!(score_for(&game, "v15_slow_cook_r2"), 11600);
+    for (seconds, expected) in [(24,10000), (25,11800)] {
+        game.players[0].stats.insert("timeCCingOthers".into(), seconds);
+        assert_eq!(score_for(&game, "v2_tactic_06_r4"), expected);
+    }
+    for champion in [76, 44, 497] {
+        game.players[0].champion_id = champion;
+        game.players[0].stats.insert("assists".into(), 26);
+        assert_eq!(score_for(&game, "enchanter_escort_r2"), 16000);
+    }
+    game.players[0].champion_id = 22;
+    assert_eq!(score_for(&game, "enchanter_escort_r2"), 10000);
+    for enemy in &mut game.players[5..] { enemy.champion_id = 86; }
+    assert_eq!(score_for(&game, "v15_female_kills_r2"), 11200);
+    assert_eq!(score_for(&game, "v15_female_kills"), 10000);
+    game.players[5].champion_id = 99999;
+    assert_eq!(score_for(&game, "v15_female_kills_r2"), 10000);
+    game.players[5].champion_id = 203;
+    game.players[0].stats.extend([
+        ("hexKillsAgainst6".into(), 3), ("hexKillsAgainst7".into(), 3),
+        ("hexKillBreakdownVerified".into(), 1),
+    ]);
+    assert_eq!(score_for(&game, "v15_female_kills_r2"), 10360);
+}
+
+#[test]
+fn commander_v3_uses_kill_leaders_not_damage_or_team_rank() {
+    let mut game = report();
+    let card = crate::draft::catalog_card("v4_tactic_commander_banner_r3").unwrap();
+    game.players[5].stats.insert("kills".into(), 12);
+    game.players[6].stats.insert("kills".into(), 10);
+    game.players[7].stats.insert(crate::matches::DAMAGE.into(), 99999);
+    game.players[0].stats.extend([
+        ("hexKillsAgainst6".into(), 1), ("hexKillsAgainst7".into(), 1), ("hexKillsAgainst8".into(), 4),
+        ("hexKillBreakdownVerified".into(), 1), ("hexDamageLeaderKills".into(), 4),
+    ]);
+    assert_eq!(score(&game, card).0, 10000);
+    game.players[6].stats.insert("kills".into(), 12);
+    game.players[1].stats.insert("hexKillsAgainst6".into(), 5);
+    assert_eq!(score(&game, card).0, 11200);
+    game.players[0].stats.insert("nexusKills".into(), 1);
+    assert_eq!(score(&game, card).0, 13500);
+    game.players[0].stats.remove("hexKillsAgainst7");
+    assert_eq!(score(&game, card).0, 11200);
+    game.players[0].stats.insert("hexKillsAgainst6".into(), 2);
+    assert_eq!(score(&game, card).0, 13500);
+    game.players[0].stats.remove("hexKillBreakdownVerified");
+    assert_eq!(score(&game, card).0, 11200);
+    game.winning_team_id = Some(200);
+    assert_eq!(score(&game, card).0, 10000);
+}
+
+#[test]
+fn theft_v2_uses_four_percent_per_person_and_conserves_damage() {
+    let damage = [50_000, 40_003, 30_009, 20_000, 10_000];
+    let result = interaction_result(damage, [
+        "v12_team_theft_r2", "v3_fun_reverse", "v3_fun_reverse", "v3_fun_reverse", "v3_fun_reverse",
+    ]);
+    let scores: Vec<_> = result.players.iter().map(|row| row.adjusted_damage).collect();
+    assert_eq!(scores, [54_000, 38_403, 28_809, 19_200, 9_600]);
+    assert_eq!(scores.iter().sum::<i64>(), damage.iter().sum::<i64>());
 }
 
 #[test]
@@ -1740,12 +1859,12 @@ async fn city_draw_uses_configured_percentages_and_never_selects_two() {
         .execute(&store.0).await.unwrap();
     let mut results = Vec::new();
     for roll in 0..100 {
-        results.push(draw(&store.0, roll, Some(5), 5).await.unwrap());
-        assert!(!matches!(draw(&store.0, roll, None, 3).await.unwrap(), Some(City::Isolated(..))));
+        results.push(draw(&store.0, 0, roll, Some(5), 5).await.unwrap());
+        assert!(!matches!(draw(&store.0, 0, roll, None, 3).await.unwrap(), Some(City::Isolated(..))));
     }
     let count = |city| results.iter().filter(|&&drawn| drawn == city).count();
     for city in [
-        City::LittleK, City::Heartsteel, City::ChaosUncapped, City::TotalMadness,
+        City::LittleK, City::Heartsteel, City::ChaosUncapped, City::TotalMadness, City::BrassBlast,
         City::QuickRefineStreak, City::Adventure(Event::OnePiece), City::Adventure(Event::Banquet),
         City::Adventure(Event::Treasury), City::Adventure(Event::Tournament), City::Adventure(Event::Emperor),
         City::Adventure(Event::DeathBook), City::Adventure(Event::Shuffle),
@@ -1754,21 +1873,23 @@ async fn city_draw_uses_configured_percentages_and_never_selects_two() {
     }
     assert_eq!(count(Some(City::Isolated(5, 5))), 2);
     assert_eq!(count(Some(City::Adventure(Event::Rebellion))), 0);
-    assert_eq!(count(None), 38);
+    assert_eq!(count(None), 33);
     let quick_refine = crate::city::settings(&store.0, crate::city::QUICK_REFINE_ID).await.unwrap();
     assert!(quick_refine.enabled);
     assert_eq!(quick_refine.probability, Some(5));
     sqlx::query("UPDATE city_settings SET enabled=0 WHERE id='quickRefine'")
         .execute(&store.0).await.unwrap();
     for roll in 0..100 {
-        assert_ne!(draw(&store.0, roll, Some(5), 5).await.unwrap(), Some(City::QuickRefineStreak));
+        assert_ne!(draw(&store.0, 0, roll, Some(5), 5).await.unwrap(), Some(City::QuickRefineStreak));
     }
+    sqlx::query("UPDATE city_settings SET enabled=0 WHERE id='brassBlast'")
+        .execute(&store.0).await.unwrap();
     let chaos = crate::city::settings(&store.0, crate::city::CHAOS_ID).await.unwrap();
     assert!(!chaos.damage_cap_enabled);
     sqlx::query("UPDATE city_settings SET enabled=0 WHERE id='banquet'").execute(&store.0).await.unwrap();
     sqlx::query("UPDATE city_settings SET damage_cap_enabled=1 WHERE id='chaos'")
         .execute(&store.0).await.unwrap();
-    assert_eq!(draw(&store.0, 0, Some(5), 5).await.unwrap(), Some(City::Chaos));
+    assert_eq!(draw(&store.0, 0, 0, Some(5), 5).await.unwrap(), Some(City::Chaos));
 }
 
 #[test]
@@ -1793,6 +1914,18 @@ fn equipment_and_chaos_cities_use_verified_scoreboard_stats_after_hexes() {
     }
     assert_eq!(steel["players"][2]["cityAdjustment"]["equipped"], false);
     assert!(steel["players"][3]["cityAdjustment"]["equipped"].is_null());
+
+    let brass_card = CARDS.iter().find(|card| card.name == "黄铜爆音").unwrap();
+    assert!(!City::Heartsteel.allows_card(brass_card));
+    assert!(!City::BrassBlast.allows_card(brass_card));
+    let brass = results(&game, City::BrassBlast);
+    assert_eq!(brass["players"][0]["adjustedDamage"], 10_000);
+    game.players[0].stats.insert("playerAugment1".into(), 3071);
+    let brass = results(&game, City::BrassBlast);
+    assert_eq!(brass["players"][0]["adjustedDamage"], 11_000);
+    assert_eq!(brass["players"][1]["adjustedDamage"], 10_000);
+    assert_eq!(brass["players"][0]["cityAdjustment"]["selected"], true);
+    assert_eq!(brass["players"][1]["cityAdjustment"]["selected"], false);
 
     let chaos = results(&game, City::Chaos);
     assert_eq!(chaos, results(&game, City::Chaos));

@@ -1,4 +1,13 @@
 use std::sync::Arc;
+mod email;
+mod room_rules;
+pub(crate) async fn check_smtp() -> Result<(), Box<dyn std::error::Error>> {
+    if !email::transport()?.test_connection().await? {
+        return Err("SMTP connection failed".into());
+    }
+    println!("SMTP login OK");
+    Ok(())
+}
 
 use axum::{
     Json, Router,
@@ -22,11 +31,14 @@ use crate::{
     history::{GameKey, HistoryMatch, MatchDetail, Summary, valid_key},
     match_review::ReviewRequest,
     matches::{
-        MatchHistoryDetail, MatchHistoryPage, MatchReport, ReportReceipt, RoomGameDetail, RoomGameSummary, RoomGamesPage,
-        SIMULATION_PLATFORM,
+        MatchHistoryDetail, MatchHistoryPage, MatchReport, ReportReceipt, RoomGameDetail,
+        RoomGameSummary, RoomGamesPage, SIMULATION_PLATFORM,
     },
     simulation::SimulateMatch,
-    store::{self, FriendOverview, FriendUser, PublicUser, ROOM_CODE_CHARS, Room, Store, StoreError, User},
+    store::{
+        self, FriendOverview, FriendUser, PublicUser, ROOM_CODE_CHARS, Room, Store, StoreError,
+        User,
+    },
 };
 
 const COOKIE: &str = "tongzhuo_session";
@@ -47,6 +59,7 @@ struct App {
     password_jobs: Arc<Semaphore>,
     security: crate::security::Config,
     limits: crate::security::Limits,
+    mail: Arc<email::Mail>,
     desktop_release: Option<Arc<crate::desktop_updates::DesktopRelease>>,
 }
 
@@ -68,6 +81,8 @@ struct Snapshot {
 
 #[derive(Serialize)]
 struct ApiError {
+    #[serde(rename = "retryAfter", skip_serializing_if = "Option::is_none")]
+    retry_after: Option<u64>,
     #[serde(skip)]
     status: StatusCode,
     message: &'static str,
@@ -79,7 +94,12 @@ type ApiResult<T> = Result<T, ApiError>;
 
 impl ApiError {
     fn new(status: StatusCode, message: &'static str) -> Self {
-        Self { status, message, code: None }
+        Self {
+            status,
+            message,
+            code: None,
+            retry_after: None,
+        }
     }
 
     fn unauthorized() -> Self {
@@ -103,29 +123,42 @@ impl IntoResponse for ApiError {
 impl From<StoreError> for ApiError {
     fn from(error: StoreError) -> Self {
         match error {
+            StoreError::EmailTaken => Self::new(StatusCode::CONFLICT, "此邮箱已绑定其他账号。"),
             StoreError::UsernameTaken => {
                 Self::new(StatusCode::CONFLICT, "这个账号已被注册，请换一个账号。")
             }
             StoreError::InvalidRegistrationInvite => Self::new(
-                StatusCode::FORBIDDEN, "邀请码无效、已用过或已过期。请换一个，或留空注册。",
+                StatusCode::FORBIDDEN,
+                "邀请码无效、已用过或已过期。请换一个，或留空注册。",
             ),
-            StoreError::RiotIdTaken => {
-                Self { status: StatusCode::CONFLICT, message: "房间里已有队友使用这个游戏账号，请到个人中心选择其他账号。", code: Some("ROOM_GAME_ACCOUNT_CONFLICT") }
+            StoreError::RiotIdTaken => Self {
+                status: StatusCode::CONFLICT,
+                message: "房间里已有队友使用这个游戏账号，请到个人中心选择其他账号。",
+                code: Some("ROOM_GAME_ACCOUNT_CONFLICT"),
+                retry_after: None,
+            },
+            StoreError::RoomInviteForbidden => {
+                Self::new(StatusCode::FORBIDDEN, "先加为好友，再邀请一起开黑。")
             }
-            StoreError::RoomInviteForbidden => Self::new(StatusCode::FORBIDDEN, "先加为好友，再邀请一起开黑。"),
-            StoreError::RoomInviteExpired => Self::new(StatusCode::CONFLICT, "邀请已失效，请让好友重新邀请。"),
-            StoreError::RoomInviteAlreadyJoined => Self::new(StatusCode::CONFLICT, "这位好友已经在房间里了。"),
-            StoreError::InvalidFriendSettings => Self::new(StatusCode::BAD_REQUEST, "请检查状态、备注或分组名称，分组最多 20 个且名称不能重复。"),
+            StoreError::RoomInviteExpired => {
+                Self::new(StatusCode::CONFLICT, "邀请已失效，请让好友重新邀请。")
+            }
+            StoreError::RoomInviteAlreadyJoined => {
+                Self::new(StatusCode::CONFLICT, "这位好友已经在房间里了。")
+            }
+            StoreError::InvalidFriendSettings => Self::new(
+                StatusCode::BAD_REQUEST,
+                "请检查状态、备注或分组名称，分组最多 20 个且名称不能重复。",
+            ),
             StoreError::FriendNotFound => Self::new(StatusCode::NOT_FOUND, "没有找到这个用户。"),
             StoreError::FriendSelf => Self::new(StatusCode::BAD_REQUEST, "不能添加自己为好友。"),
             StoreError::FriendRelationshipExists => Self::new(
                 StatusCode::CONFLICT,
                 "你们已经是好友，或已有一条好友申请待处理。",
             ),
-            StoreError::FriendRequestMissing => Self::new(
-                StatusCode::CONFLICT,
-                "这条好友申请已经处理，请刷新后再看。",
-            ),
+            StoreError::FriendRequestMissing => {
+                Self::new(StatusCode::CONFLICT, "这条好友申请已经处理，请刷新后再看。")
+            }
             StoreError::SessionExpired => Self::unauthorized(),
             StoreError::AlreadyInRoom => {
                 Self::new(StatusCode::CONFLICT, "请先离开当前房间，再加入其他房间。")
@@ -135,9 +168,16 @@ impl From<StoreError> for ApiError {
             }
             StoreError::RoomFull => Self::new(StatusCode::CONFLICT, "对战席已满，可以继续观战。"),
             StoreError::NotSpectating => Self::new(StatusCode::CONFLICT, "你已不在观战席。"),
-            StoreError::OwnerCannotSpectate => Self::new(StatusCode::CONFLICT, "请先转让房主，再进入观战席。"),
-            StoreError::RoomOwnerOnly => Self::new(StatusCode::FORBIDDEN, "只有房主可以管理房间成员。"),
-            StoreError::InvalidTransferTarget => Self::new(StatusCode::CONFLICT, "只能将房主转让给本房间对战席的其他队员。"),
+            StoreError::OwnerCannotSpectate => {
+                Self::new(StatusCode::CONFLICT, "请先转让房主，再进入观战席。")
+            }
+            StoreError::RoomOwnerOnly => {
+                Self::new(StatusCode::FORBIDDEN, "只有房主可以管理房间成员。")
+            }
+            StoreError::InvalidTransferTarget => Self::new(
+                StatusCode::CONFLICT,
+                "只能将房主转让给本房间对战席的其他队员。",
+            ),
             StoreError::InvalidKickTarget => {
                 Self::new(StatusCode::CONFLICT, "该成员已离开房间，或你选择了自己。")
             }
@@ -168,32 +208,58 @@ impl From<StoreError> for ApiError {
                 StatusCode::CONFLICT,
                 "房间人数变了，请按空位重新选择模拟队友人数。",
             ),
-            StoreError::ReviewForbidden => Self::new(StatusCode::FORBIDDEN, "只有房主可以确认挑战结果。"),
-            StoreError::ReviewClosed => Self::new(StatusCode::CONFLICT, "这张牌已经确认，或无需确认。"),
-            StoreError::ClaimForbidden => Self::new(StatusCode::FORBIDDEN, "只有本局同队参赛的房间队友可以投票。"),
-            StoreError::ClaimClosed => Self::new(StatusCode::CONFLICT, "你已经投票，或本局投票已经结束。"),
-            StoreError::ReactionClosed => Self::new(StatusCode::CONFLICT, "只能与仍在房间且参加了最近一局的队友互动。"),
-            StoreError::ReactionCooldown => Self::new(StatusCode::TOO_MANY_REQUESTS, "互动太快了，稍等两秒。"),
+            StoreError::ReviewForbidden => {
+                Self::new(StatusCode::FORBIDDEN, "只有房主可以确认挑战结果。")
+            }
+            StoreError::ReviewClosed => {
+                Self::new(StatusCode::CONFLICT, "这张牌已经确认，或无需确认。")
+            }
+            StoreError::ClaimForbidden => Self::new(
+                StatusCode::FORBIDDEN,
+                "只有本局同队参赛的房间队友可以投票。",
+            ),
+            StoreError::ClaimClosed => {
+                Self::new(StatusCode::CONFLICT, "你已经投票，或本局投票已经结束。")
+            }
+            StoreError::ReactionClosed => Self::new(
+                StatusCode::CONFLICT,
+                "只能与仍在房间且参加了最近一局的队友互动。",
+            ),
+            StoreError::ReactionCooldown => {
+                Self::new(StatusCode::TOO_MANY_REQUESTS, "互动太快了，稍等两秒。")
+            }
             StoreError::Draft(error) => {
                 let code = match &error {
-                    DraftError::GameStarted | DraftError::TargetPickRetry => Some("targetSelectionClosed"),
+                    DraftError::GameStarted | DraftError::TargetPickRetry => {
+                        Some("targetSelectionClosed")
+                    }
                     _ => None,
                 };
                 let (status, message) = match error {
                     DraftError::OwnerOnly => (StatusCode::FORBIDDEN, "由房主发起选牌。"),
                     DraftError::NotDealt => (StatusCode::FORBIDDEN, "你将在下一轮收到牌。"),
-                    DraftError::PartyUnavailable => (StatusCode::CONFLICT, "还没同步到 LOL 队伍名单，进队后稍等一下。"),
+                    DraftError::PartyUnavailable => (
+                        StatusCode::CONFLICT,
+                        "还没同步到 LOL 队伍名单，进队后稍等一下。",
+                    ),
                     DraftError::Active => (StatusCode::CONFLICT, "本轮选牌还未结束。"),
                     DraftError::Stale => (StatusCode::CONFLICT, "牌面已更新，请查看当前牌。"),
                     DraftError::Closed => (StatusCode::CONFLICT, "本轮选择已经锁定。"),
-                    DraftError::InviteTooLate => (StatusCode::CONFLICT, "剩余时间不足以再次发送邀请，请先选择其他海克斯。"),
+                    DraftError::InviteTooLate => (
+                        StatusCode::CONFLICT,
+                        "剩余时间不足以再次发送邀请，请先选择其他海克斯。",
+                    ),
                     DraftError::InvitePending => (StatusCode::CONFLICT, "已有绑定邀请在等回应。"),
                     DraftError::InviteUnavailable => (StatusCode::CONFLICT, "这条绑定邀请已失效。"),
-                    DraftError::InviteRecipientOnly => (StatusCode::FORBIDDEN, "请由收到邀请的队友回应。"),
+                    DraftError::InviteRecipientOnly => {
+                        (StatusCode::FORBIDDEN, "请由收到邀请的队友回应。")
+                    }
                     DraftError::Refreshed => (StatusCode::CONFLICT, "这张牌已经刷新过了。"),
                     DraftError::FixedSlot => (StatusCode::CONFLICT, "趣味牌不能刷新。"),
                     DraftError::InvalidSlot => (StatusCode::BAD_REQUEST, "请选择有效的牌位。"),
-                    DraftError::InvalidPrediction => (StatusCode::BAD_REQUEST, "请填写有效的非负整数伤害预估。"),
+                    DraftError::InvalidPrediction => {
+                        (StatusCode::BAD_REQUEST, "请填写有效的非负整数伤害预估。")
+                    }
                     DraftError::InvalidTarget => {
                         (StatusCode::BAD_REQUEST, "请选本轮一起抽牌的队友。")
                     }
@@ -214,7 +280,12 @@ impl From<StoreError> for ApiError {
                         "对局已经开始，已留出 30 秒改选，请选一张无需指定目标的海克斯。",
                     ),
                 };
-                Self { status, message, code }
+                Self {
+                    status,
+                    message,
+                    code,
+                    retry_after: None,
+                }
             }
             StoreError::Database(error) => {
                 eprintln!("SQLite 操作失败: {error}");
@@ -252,7 +323,9 @@ pub(crate) fn configured_router(
 }
 
 pub(crate) fn router_with_release(
-    store: Store, secure_cookie: bool, simulation_enabled: bool,
+    store: Store,
+    secure_cookie: bool,
+    simulation_enabled: bool,
     security: crate::security::Config,
     release: Option<crate::desktop_updates::DesktopRelease>,
 ) -> Router {
@@ -263,6 +336,7 @@ pub(crate) fn router_with_release(
         password_jobs: Arc::new(Semaphore::new(4)),
         security,
         limits: Default::default(),
+        mail: Default::default(),
         desktop_release: release.map(Arc::new),
     };
     let api = Router::new()
@@ -272,7 +346,10 @@ pub(crate) fn router_with_release(
         .route("/cards", get(cards))
         .route("/profile/analytics", get(profile_analytics))
         .route("/profile/appearance", post(save_appearance))
-        .route("/profile/details", post(save_profile).layer(DefaultBodyLimit::max(325 * 1024)))
+        .route(
+            "/profile/details",
+            post(save_profile).layer(DefaultBodyLimit::max(325 * 1024)),
+        )
         .route("/profile/avatar/{id}/{version}", get(profile_avatar))
         .route("/friends", get(friends))
         .route("/presence", post(presence))
@@ -287,7 +364,10 @@ pub(crate) fn router_with_release(
         .route("/admin/analytics/options", get(analytics_options))
         .route("/admin", get(admin_overview))
         .route("/admin/users", get(admin_users))
-        .route("/admin/registration-invites", post(create_registration_invite))
+        .route(
+            "/admin/registration-invites",
+            post(create_registration_invite),
+        )
         .route("/admin/users/{id}/permission", post(admin_permission))
         .route("/admin/users/{id}/healing-card", post(admin_healing_card))
         .route(
@@ -297,9 +377,15 @@ pub(crate) fn router_with_release(
         .route("/admin/games", get(admin_games))
         .route("/admin/games/{room}/{platform}/{game}", get(admin_game))
         .route("/admin/cards", post(admin_card))
-        .route("/admin/cities/{city}", get(admin_city).post(save_admin_city))
+        .route(
+            "/admin/cities/{city}",
+            get(admin_city).post(save_admin_city),
+        )
         .route("/admin/cards/{id}/enable", post(enable_admin_card))
         .route("/auth/register", post(register))
+        .route("/auth/email-code", post(email::send_code))
+        .route("/auth/password", post(email::password))
+        .route("/profile/email", get(email::status).post(email::bind))
         .route("/auth/login", post(login))
         .route("/auth/logout", post(logout))
         .route("/profile/riot-id", post(bind_riot))
@@ -330,10 +416,20 @@ pub(crate) fn router_with_release(
         .route("/rooms/kick", post(kick_member))
         .route("/rooms/matches", get(room_games))
         .route("/rooms/matches/page", get(room_games_page))
-        .route("/rooms/matches/{platform}/{game_id}", get(room_game).post(review_room_game))
-        .route("/rooms/matches/{platform}/{game_id}/claim-vote", post(claim_vote))
-        .route("/rooms/matches/{platform}/{game_id}/reactions", post(send_reaction))
+        .route(
+            "/rooms/matches/{platform}/{game_id}",
+            get(room_game).post(review_room_game),
+        )
+        .route(
+            "/rooms/matches/{platform}/{game_id}/claim-vote",
+            post(claim_vote),
+        )
+        .route(
+            "/rooms/matches/{platform}/{game_id}/reactions",
+            post(send_reaction),
+        )
         .route("/rooms/draft/start", post(start_draft))
+        .route("/rooms/rules", get(room_rules::load).post(room_rules::save))
         .route("/rooms/cities/perfect-farewell", post(enable_farewell))
         .route("/rooms/draft/refresh", post(refresh_card))
         .route("/rooms/draft/pick", post(pick_card))
@@ -362,9 +458,17 @@ pub(crate) fn router_with_release(
 
 async fn api_headers(State(app): State<App>, req: Request, next: Next) -> Response {
     let blocked_version = req.uri().path() != "/desktop/update"
-        && req.headers().get("x-hexofffield-client").is_some_and(|value| value == "desktop")
-        && app.desktop_release.as_ref().is_some_and(|release| release.requires_update(
-            req.headers().get("x-hexofffield-version").and_then(|value| value.to_str().ok())));
+        && req
+            .headers()
+            .get("x-hexofffield-client")
+            .is_some_and(|value| value == "desktop")
+        && app.desktop_release.as_ref().is_some_and(|release| {
+            release.requires_update(
+                req.headers()
+                    .get("x-hexofffield-version")
+                    .and_then(|value| value.to_str().ok()),
+            )
+        });
     let mut response = if blocked_version {
         (StatusCode::UPGRADE_REQUIRED, Json(serde_json::json!({
             "code": "DESKTOP_UPDATE_REQUIRED", "message": "当前桌面版本已停止支持，请更新后继续使用。"
@@ -374,11 +478,16 @@ async fn api_headers(State(app): State<App>, req: Request, next: Next) -> Respon
     {
         ApiError::new(StatusCode::FORBIDDEN, "请从同桌页面发起操作。").into_response()
     } else if app.secure_cookie && !app.limits.request_allowed(&req, app.security.trust_proxy) {
-        let mut response = ApiError::new(StatusCode::TOO_MANY_REQUESTS, "操作太频繁，请稍后再试。")
-            .into_response();
+        let mut error = ApiError::new(StatusCode::TOO_MANY_REQUESTS, "操作太频繁，请稍后再试。");
+        if req.uri().path().ends_with("/auth/email-code") {
+            error.message = "当前网络每 10 分钟最多请求 10 次验证码，请等倒计时结束。";
+            error.retry_after = Some(app.limits.email_wait(&req, app.security.trust_proxy));
+        }
+        let retry = error.retry_after.unwrap_or(300);
+        let mut response = error.into_response();
         response
             .headers_mut()
-            .insert(header::RETRY_AFTER, HeaderValue::from_static("300"));
+            .insert(header::RETRY_AFTER, HeaderValue::from(retry));
         response
     } else {
         next.run(req).await
@@ -471,12 +580,18 @@ async fn sign_in(
     app: &App,
     cookie_name: &str,
     user_id: i64,
+    verified_hash: &str,
     status: StatusCode,
 ) -> ApiResult<Response> {
     let token = hex::encode(rand::random::<[u8; 32]>());
     let token_hash = hash_token(&token);
     app.store
-        .add_session(&token_hash, user_id, store::now() + SESSION_SECONDS * 1000)
+        .add_verified_session(
+            &token_hash,
+            user_id,
+            store::now() + SESSION_SECONDS * 1000,
+            Some(verified_hash),
+        )
         .await?;
     let user = app.store.session_user(Some(&token_hash)).await?;
     Ok((
@@ -498,7 +613,10 @@ async fn require_user(app: &App, headers: &HeaderMap) -> ApiResult<User> {
         .ok_or_else(ApiError::unauthorized)
 }
 
-async fn site_updates(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<serde_json::Value>> {
+async fn site_updates(
+    State(app): State<App>,
+    headers: HeaderMap,
+) -> ApiResult<Json<serde_json::Value>> {
     require_user(&app, &headers).await?;
     let entries: serde_json::Value = serde_json::from_str(include_str!("site_updates.json"))
         .expect("valid bundled site announcements");
@@ -521,6 +639,12 @@ struct Credentials {
     nickname: String,
     #[serde(default, rename = "inviteCode")]
     invite_code: String,
+    #[serde(default)]
+    email: String,
+    #[serde(default, rename = "emailCode")]
+    email_code: String,
+    #[serde(default, rename = "riotId")]
+    riot_id: String,
 }
 
 fn valid_username(username: &str) -> bool {
@@ -563,6 +687,9 @@ async fn register(
         password,
         nickname,
         invite_code,
+        email,
+        email_code,
+        riot_id,
     } = json_body(body)?;
     let username = username.trim().to_ascii_lowercase();
     let nickname = nickname.trim();
@@ -602,15 +729,43 @@ async fn register(
     } else {
         None
     };
-    let salt = hex::encode(rand::random::<[u8; 16]>());
-    let derived = derive_password(&app, password, salt.clone()).await?;
-    let password_hash = format!("{salt}:{}", hex::encode(derived));
-    let user = if let Some(code_hash) = invite_hash {
-        app.store.register_with_invite(&username, nickname, &password_hash, &code_hash).await?
+    let game = if riot_id.trim().is_empty() {
+        None
     } else {
-        app.store.register(&username, nickname, &password_hash).await?
+        Some(
+            riot_id
+                .trim()
+                .split_once('#')
+                .map(|(n, t)| (n.trim(), t.trim()))
+                .filter(|(n, t)| valid_riot_id(n, t))
+                .ok_or_else(|| {
+                    ApiError::new(StatusCode::BAD_REQUEST, "游戏 ID 请填写 昵称#TAG，或留空。")
+                })?,
+        )
     };
-    sign_in(&app, &cookie_name, user.id, StatusCode::CREATED).await
+    let address = email::address(&email)?;
+    app.mail
+        .verify(email::Purpose::Register, None, &address, &email_code)?;
+    let password_hash = email::new_hash(&app, password).await?;
+    let user = app
+        .store
+        .register_account(
+            &username,
+            nickname,
+            &password_hash,
+            invite_hash.as_deref(),
+            Some(&address),
+            game,
+        )
+        .await?;
+    sign_in(
+        &app,
+        &cookie_name,
+        user.id,
+        &password_hash,
+        StatusCode::CREATED,
+    )
+    .await
 }
 
 async fn login(
@@ -636,8 +791,8 @@ async fn login(
     if !bool::from(actual.ct_eq(&expected_bytes)) {
         return Err(invalid_login());
     }
-    let (user_id, _) = record.ok_or_else(invalid_login)?;
-    sign_in(&app, &cookie_name, user_id, StatusCode::OK).await
+    let (user_id, hash) = record.ok_or_else(invalid_login)?;
+    sign_in(&app, &cookie_name, user_id, &hash, StatusCode::OK).await
 }
 
 async fn logout(
@@ -681,13 +836,20 @@ async fn save_profile(
     let edit = json_body(body)?;
     let nickname = edit.nickname.trim();
     if !(1..=20).contains(&nickname.chars().count()) || nickname.chars().any(char::is_control) {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "昵称需要 1～20 个字符。"));
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "昵称需要 1～20 个字符。",
+        ));
     }
-    let invalid_avatar = || ApiError::new(StatusCode::BAD_REQUEST, "头像格式无效，请重新选择图片。");
+    let invalid_avatar =
+        || ApiError::new(StatusCode::BAD_REQUEST, "头像格式无效，请重新选择图片。");
     let avatar = if let Some(png) = edit.avatar_png {
-        if png.len() > 320 * 1024 { return Err(invalid_avatar()); }
+        if png.len() > 320 * 1024 {
+            return Err(invalid_avatar());
+        }
         let bytes = hex::decode(png).map_err(|_| invalid_avatar())?;
-        if bytes.len() < 45 || !bytes.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
+        if bytes.len() < 45
+            || !bytes.starts_with(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR")
             || !bytes.ends_with(b"\0\0\0\0IEND\xaeB\x60\x82")
             || !(1..=192).contains(&u32::from_be_bytes(bytes[16..20].try_into().unwrap()))
             || !(1..=192).contains(&u32::from_be_bytes(bytes[20..24].try_into().unwrap()))
@@ -695,7 +857,9 @@ async fn save_profile(
             return Err(invalid_avatar());
         }
         Some(bytes)
-    } else { None };
+    } else {
+        None
+    };
     let user = sqlx::query_as(
         "UPDATE users SET nickname=?, avatar_blob=COALESCE(?,avatar_blob),
          avatar_updated_at=CASE WHEN ? THEN MAX(?, COALESCE(avatar_updated_at,0)+1) ELSE avatar_updated_at END
@@ -728,8 +892,14 @@ async fn save_appearance(
         LowestDamageEffect::Simple => "simple",
         LowestDamageEffect::Chains => "chains",
     };
-    let user = sqlx::query_as("UPDATE users SET lowest_damage_effect=? WHERE id=? AND disabled=0 RETURNING *")
-        .bind(effect).bind(user.id).fetch_one(&app.store.0).await.map_err(StoreError::from)?;
+    let user = sqlx::query_as(
+        "UPDATE users SET lowest_damage_effect=? WHERE id=? AND disabled=0 RETURNING *",
+    )
+    .bind(effect)
+    .bind(user.id)
+    .fetch_one(&app.store.0)
+    .await
+    .map_err(StoreError::from)?;
     snapshot(&app, Some(user)).await
 }
 
@@ -739,11 +909,24 @@ async fn profile_avatar(
     Path((id, version)): Path<(i64, i64)>,
 ) -> ApiResult<Response> {
     require_user(&app, &headers).await?;
-    let bytes: Vec<u8> = sqlx::query_scalar("SELECT avatar_blob FROM users WHERE id=? AND avatar_updated_at=? AND disabled=0")
-        .bind(id).bind(version).fetch_optional(&app.store.0).await.map_err(StoreError::from)?
-        .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "头像不存在。"))?;
-    Ok(([("Content-Type", "image/png"), ("Cache-Control", "private, max-age=86400, immutable"),
-          ("X-Content-Type-Options", "nosniff")], bytes).into_response())
+    let bytes: Vec<u8> = sqlx::query_scalar(
+        "SELECT avatar_blob FROM users WHERE id=? AND avatar_updated_at=? AND disabled=0",
+    )
+    .bind(id)
+    .bind(version)
+    .fetch_optional(&app.store.0)
+    .await
+    .map_err(StoreError::from)?
+    .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "头像不存在。"))?;
+    Ok((
+        [
+            ("Content-Type", "image/png"),
+            ("Cache-Control", "private, max-age=86400, immutable"),
+            ("X-Content-Type-Options", "nosniff"),
+        ],
+        bytes,
+    )
+        .into_response())
 }
 
 #[derive(Deserialize)]
@@ -766,7 +949,11 @@ struct FriendResponse {
 }
 
 fn friend_id(value: &str) -> ApiResult<i64> {
-    value.trim().parse::<i64>().ok().filter(|id| *id >= 0)
+    value
+        .trim()
+        .parse::<i64>()
+        .ok()
+        .filter(|id| *id >= 0)
         .ok_or_else(|| ApiError::new(StatusCode::BAD_REQUEST, "好友 ID 格式不正确。"))
 }
 
@@ -783,7 +970,10 @@ async fn search_friends(
     let user = require_user(&app, &headers).await?;
     let query = search.q.trim();
     if query.is_empty() || query.chars().count() > 40 || query.chars().any(char::is_control) {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "请输入好友 ID 或网站昵称。"));
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "请输入好友 ID 或网站昵称。",
+        ));
     }
     Ok(Json(app.store.search_friends(user.id, query).await?))
 }
@@ -806,7 +996,11 @@ async fn respond_friend(
     let user = require_user(&app, &headers).await?;
     let response = json_body(body)?;
     let target = friend_id(&response.friend_id)?;
-    Ok(Json(app.store.respond_friend(user.id, target, response.accept).await?))
+    Ok(Json(
+        app.store
+            .respond_friend(user.id, target, response.accept)
+            .await?,
+    ))
 }
 
 async fn remove_friend(
@@ -844,24 +1038,32 @@ async fn bind_riot(
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all="camelCase", deny_unknown_fields)]
-struct SelectGameAccount { account_id: i64 }
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SelectGameAccount {
+    account_id: i64,
+}
 
 async fn select_game_account(
-    State(app): State<App>, headers: HeaderMap,
+    State(app): State<App>,
+    headers: HeaderMap,
     body: Result<Json<SelectGameAccount>, JsonRejection>,
 ) -> ApiResult<Json<Snapshot>> {
     let user = require_user(&app, &headers).await?;
-    app.store.select_game_account(user.id, json_body(body)?.account_id).await?;
+    app.store
+        .select_game_account(user.id, json_body(body)?.account_id)
+        .await?;
     state(State(app), headers).await
 }
 
 async fn delete_game_account(
-    State(app): State<App>, headers: HeaderMap,
+    State(app): State<App>,
+    headers: HeaderMap,
     body: Result<Json<SelectGameAccount>, JsonRejection>,
 ) -> ApiResult<Json<Snapshot>> {
     let user = require_user(&app, &headers).await?;
-    app.store.delete_game_account(user.id, json_body(body)?.account_id).await?;
+    app.store
+        .delete_game_account(user.id, json_body(body)?.account_id)
+        .await?;
     state(State(app), headers).await
 }
 
@@ -904,7 +1106,9 @@ async fn take_room_seat(
     body: Result<Json<JoinRequest>, JsonRejection>,
 ) -> ApiResult<Json<Snapshot>> {
     let user = require_user(&app, &headers).await?;
-    app.store.take_room_seat(user.id, &json_body(body)?.code).await?;
+    app.store
+        .take_room_seat(user.id, &json_body(body)?.code)
+        .await?;
     snapshot(&app, Some(user)).await
 }
 
@@ -914,7 +1118,9 @@ async fn move_to_spectators(
     body: Result<Json<JoinRequest>, JsonRejection>,
 ) -> ApiResult<Json<Snapshot>> {
     let user = require_user(&app, &headers).await?;
-    app.store.move_to_spectators(user.id, &json_body(body)?.code).await?;
+    app.store
+        .move_to_spectators(user.id, &json_body(body)?.code)
+        .await?;
     snapshot(&app, Some(user)).await
 }
 
@@ -977,9 +1183,14 @@ async fn enable_farewell(
     let user = require_user(&app, &headers).await?;
     let request = json_body(body)?;
     if !request.confirmed {
-        return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "请先确认开启完美谢幕。"));
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "请先确认开启完美谢幕。",
+        ));
     }
-    app.store.enable_farewell(user.id, &request.room_code).await?;
+    app.store
+        .enable_farewell(user.id, &request.room_code)
+        .await?;
     snapshot(&app, Some(user)).await
 }
 
@@ -991,11 +1202,17 @@ async fn start_draft(
     let request = json_body(body)?;
     let user = require_user(&app, &headers).await?;
     if request.simulation && !app.simulation_enabled {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "当前网站未开放模拟选牌。"));
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "当前网站未开放模拟选牌。",
+        ));
     }
     match app.store.start_draft(user.id, request).await {
         Err(StoreError::Draft(DraftError::GameStarted)) => {
-            return Err(ApiError::new(StatusCode::CONFLICT, "对局已经开始，请在下一局开打前发牌。"));
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "对局已经开始，请在下一局开打前发牌。",
+            ));
         }
         result => result?,
     }
@@ -1013,9 +1230,15 @@ async fn refresh_card(
     snapshot(&app, Some(user)).await
 }
 
-async fn adventure_action(State(app): State<App>, headers: HeaderMap, body: Result<Json<crate::adventure::Action>, JsonRejection>) -> ApiResult<Json<Snapshot>> {
+async fn adventure_action(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<crate::adventure::Action>, JsonRejection>,
+) -> ApiResult<Json<Snapshot>> {
     let user = require_user(&app, &headers).await?;
-    app.store.adventure_action(user.id, json_body(body)?).await?;
+    app.store
+        .adventure_action(user.id, json_body(body)?)
+        .await?;
     snapshot(&app, Some(user)).await
 }
 
@@ -1156,8 +1379,15 @@ async fn collector_heartbeat(
 }
 
 fn validate_heartbeat(body: &Heartbeat) -> ApiResult<()> {
-    if body.identity.as_ref().is_some_and(|identity| !identity.valid()) {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "客户端游戏账号信息不完整。"));
+    if body
+        .identity
+        .as_ref()
+        .is_some_and(|identity| !identity.valid())
+    {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "客户端游戏账号信息不完整。",
+        ));
     }
     if body
         .gameflow
@@ -1180,7 +1410,9 @@ async fn collector_sync(
     let hash = collector_hash(&headers)?;
     let body = json_body(body)?;
     validate_heartbeat(&body)?;
-    app.store.collector_sync(&hash, body.status, body.gameflow, body.identity, true).await?;
+    app.store
+        .collector_sync(&hash, body.status, body.gameflow, body.identity, true)
+        .await?;
     Ok(Json(app.store.pending_identities(&hash).await?))
 }
 
@@ -1188,7 +1420,11 @@ async fn pair_collector(
     State(app): State<App>,
     body: Result<Json<PairRequest>, JsonRejection>,
 ) -> ApiResult<Json<CollectorToken>> {
-    let PairRequest { code, identity, coordinated } = json_body(body)?;
+    let PairRequest {
+        code,
+        identity,
+        coordinated,
+    } = json_body(body)?;
     if !valid_secret(&code, 32) || !identity.valid() {
         return Err(ApiError::new(
             StatusCode::BAD_REQUEST,
@@ -1197,7 +1433,12 @@ async fn pair_collector(
     }
     let token = hex::encode(rand::random::<[u8; 32]>());
     app.store
-        .pair_collector_connection(&hash_token(&code), &hash_token(&token), &identity, coordinated)
+        .pair_collector_connection(
+            &hash_token(&code),
+            &hash_token(&token),
+            &identity,
+            coordinated,
+        )
         .await?;
     Ok(Json(CollectorToken { token }))
 }
@@ -1347,15 +1588,20 @@ async fn cards(
     let mut cards = rows
         .into_iter()
         .map(|(family, body, enabled)| {
-            serde_json::from_str(&body).map(|card| LibraryCard {
-                card,
-                enabled,
-                status: crate::draft::catalog_status(&family, Some(enabled)),
-            })
+            serde_json::from_str(&body)
+                .map(|card| LibraryCard {
+                    card,
+                    enabled,
+                    status: crate::draft::catalog_status(&family, Some(enabled)),
+                })
                 .map_err(|e| StoreError::Database(sqlx::Error::Decode(Box::new(e))))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    cards.push(LibraryCard { card: crate::draft::REBEL_HUNT.clone(), enabled: true, status: "enabled" });
+    cards.push(LibraryCard {
+        card: crate::draft::REBEL_HUNT.clone(),
+        enabled: true,
+        status: "enabled",
+    });
     Ok(Json(cards))
 }
 
@@ -1384,7 +1630,11 @@ async fn match_history_page(
     Query(query): Query<HistoryPageQuery>,
 ) -> ApiResult<Json<MatchHistoryPage>> {
     let user = require_user(&app, &headers).await?;
-    Ok(Json(app.store.match_history_page(user.id, query.page.unwrap_or(1), query.queue).await?))
+    Ok(Json(
+        app.store
+            .match_history_page(user.id, query.page.unwrap_or(1), query.queue)
+            .await?,
+    ))
 }
 
 async fn match_history_detail(
@@ -1394,9 +1644,14 @@ async fn match_history_detail(
 ) -> ApiResult<Json<MatchHistoryDetail>> {
     let user = require_user(&app, &headers).await?;
     if !valid_key(&platform, &game_id) {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "战绩编号格式不正确。"));
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "战绩编号格式不正确。",
+        ));
     }
-    app.store.match_history_detail(user.id, &platform, &game_id).await?
+    app.store
+        .match_history_detail(user.id, &platform, &game_id)
+        .await?
         .map(Json)
         .ok_or_else(|| ApiError::new(StatusCode::NOT_FOUND, "找不到这条战绩。"))
 }
@@ -1421,7 +1676,9 @@ async fn room_games_page(
 ) -> ApiResult<Json<RoomGamesPage>> {
     let user = require_user(&app, &headers).await?;
     Ok(Json(
-        app.store.room_games_page(user.id, query.page.unwrap_or(1)).await?,
+        app.store
+            .room_games_page(user.id, query.page.unwrap_or(1))
+            .await?,
     ))
 }
 
@@ -1447,18 +1704,37 @@ async fn create_registration_invite(
 ) -> ApiResult<(StatusCode, Json<RegistrationInvite>)> {
     let actor = require_admin(&app, &headers).await?;
     if !actor.is_super_admin {
-        return Err(ApiError::new(StatusCode::FORBIDDEN, "只有超级管理员能生成注册邀请码。"));
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "只有超级管理员能生成注册邀请码。",
+        ));
     }
-    if !app.limits.allow(format!("invite:{}", actor.id), 10, std::time::Duration::from_secs(300)) {
-        return Err(ApiError::new(StatusCode::TOO_MANY_REQUESTS, "生成太频繁，请稍后再试。"));
+    if !app.limits.allow(
+        format!("invite:{}", actor.id),
+        10,
+        std::time::Duration::from_secs(300),
+    ) {
+        return Err(ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "生成太频繁，请稍后再试。",
+        ));
     }
     for _ in 0..16 {
         let code = format!("{:06}", rand::random_range(0..1_000_000));
         let expires_at = store::now() + INVITATION_MS;
-        if app.store.save_registration_invite(&hash_token(&code), expires_at).await? {
-            return Ok((StatusCode::CREATED, Json(RegistrationInvite {
-                code, expires_at, server_now: store::now(),
-            })));
+        if app
+            .store
+            .save_registration_invite(&hash_token(&code), expires_at)
+            .await?
+        {
+            return Ok((
+                StatusCode::CREATED,
+                Json(RegistrationInvite {
+                    code,
+                    expires_at,
+                    server_now: store::now(),
+                }),
+            ));
         }
     }
     Err(ApiError::internal())
@@ -1556,14 +1832,28 @@ async fn admin_users(
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct HealingCardSetting { enabled: bool }
+struct HealingCardSetting {
+    enabled: bool,
+}
 
-async fn admin_healing_card(State(app): State<App>, headers: HeaderMap, Path(id): Path<i64>,
-    body: Result<Json<HealingCardSetting>, JsonRejection>) -> ApiResult<Json<serde_json::Value>> {
+async fn admin_healing_card(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    body: Result<Json<HealingCardSetting>, JsonRejection>,
+) -> ApiResult<Json<serde_json::Value>> {
     let actor = require_admin(&app, &headers).await?;
     let enabled = json_body(body)?.enabled;
-    if !app.store.set_healing_card(actor.id, id, enabled).await.map_err(StoreError::from)? {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "这个设置仅适用于 kkk 账号。"));
+    if !app
+        .store
+        .set_healing_card(actor.id, id, enabled)
+        .await
+        .map_err(StoreError::from)?
+    {
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "这个设置仅适用于 kkk 账号。",
+        ));
     }
     Ok(Json(serde_json::json!({"enabled":enabled})))
 }
@@ -1624,6 +1914,7 @@ fn admin_city_id(path: &str) -> ApiResult<&'static str> {
         "chaos" => Ok(crate::city::CHAOS_ID),
         "quick-refine" => Ok(crate::city::QUICK_REFINE_ID),
         "total-madness" => Ok(crate::city::TOTAL_MADNESS_ID),
+        "brass-blast" => Ok(crate::city::BRASS_BLAST_ID),
         _ => Err(ApiError::new(StatusCode::NOT_FOUND, "找不到这个城邦。")),
     }
 }
@@ -1635,7 +1926,11 @@ async fn admin_city(
 ) -> ApiResult<Json<crate::city::CitySettings>> {
     require_admin(&app, &headers).await?;
     let id = admin_city_id(&city)?;
-    Ok(Json(crate::city::settings(&app.store.0, id).await.map_err(StoreError::from)?))
+    Ok(Json(
+        crate::city::settings(&app.store.0, id)
+            .await
+            .map_err(StoreError::from)?,
+    ))
 }
 
 async fn save_admin_city(
@@ -1649,15 +1944,32 @@ async fn save_admin_city(
     let id = admin_city_id(&city)?;
     if id == crate::adventure::Event::Rebellion.id() {
         settings.probability = None;
-    } else if settings.probability.is_none_or(|probability| probability > 100) {
-        return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "触发概率需为 0–100 的整数。"));
+    } else if settings
+        .probability
+        .is_none_or(|probability| probability > 100)
+    {
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "触发概率需为 0–100 的整数。",
+        ));
     }
     if settings.damage_cap_enabled && id != crate::city::CHAOS_ID {
-        return Err(ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "伤害幅度限制仅适用于混乱之地。"));
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "伤害幅度限制仅适用于混乱之地。",
+        ));
     }
-    app.store.save_city_settings(actor.id, id, settings).await.map_err(StoreError::from)?
+    app.store
+        .save_city_settings(actor.id, id, settings)
+        .await
+        .map_err(StoreError::from)?
         .map(Json)
-        .ok_or_else(|| ApiError::new(StatusCode::UNPROCESSABLE_ENTITY, "启用的城邦触发概率合计不能超过 100%。"))
+        .ok_or_else(|| {
+            ApiError::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "启用的城邦触发概率合计不能超过 100%。",
+            )
+        })
 }
 
 async fn admin_card(
@@ -1682,8 +1994,16 @@ async fn enable_admin_card(
     Path(id): Path<String>,
 ) -> ApiResult<Json<serde_json::Value>> {
     let user = require_admin(&app, &headers).await?;
-    if !app.store.enable_admin_card(user.id, &id).await.map_err(StoreError::from)? {
-        return Err(ApiError::new(StatusCode::NOT_FOUND, "牌库版本已更新，请刷新后重试。"));
+    if !app
+        .store
+        .enable_admin_card(user.id, &id)
+        .await
+        .map_err(StoreError::from)?
+    {
+        return Err(ApiError::new(
+            StatusCode::NOT_FOUND,
+            "牌库版本已更新，请刷新后重试。",
+        ));
     }
     Ok(Json(serde_json::json!({"saved": true})))
 }
@@ -1737,18 +2057,28 @@ async fn send_reaction(
     let user = require_user(&app, &headers).await?;
     let request = json_body(body)?;
     if !valid_key(&platform, &game_id) {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "战绩编号格式不正确。"));
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "战绩编号格式不正确。",
+        ));
     }
     if !request.valid_amount() {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "每次可以送 1、10 或 20 个道具。"));
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "每次可以送 1、10 或 20 个道具。",
+        ));
     }
-    app.store.send_reaction(user.id, &platform, &game_id, request).await?;
+    app.store
+        .send_reaction(user.id, &platform, &game_id, request)
+        .await?;
     snapshot(&app, Some(user)).await
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ClaimBallot { approved: bool }
+struct ClaimBallot {
+    approved: bool,
+}
 
 async fn claim_vote(
     State(app): State<App>,
@@ -1758,7 +2088,9 @@ async fn claim_vote(
 ) -> ApiResult<Json<serde_json::Value>> {
     let user = require_user(&app, &headers).await?;
     let ballot = json_body(body)?;
-    app.store.claim_vote(user.id, &platform, &game_id, ballot.approved).await?;
+    app.store
+        .claim_vote(user.id, &platform, &game_id, ballot.approved)
+        .await?;
     Ok(Json(serde_json::json!({"ok":true})))
 }
 
@@ -1770,9 +2102,14 @@ async fn review_room_game(
 ) -> ApiResult<Json<serde_json::Value>> {
     let user = require_user(&app, &headers).await?;
     if !valid_key(&platform, &game_id) {
-        return Err(ApiError::new(StatusCode::BAD_REQUEST, "战绩编号格式不正确。"));
+        return Err(ApiError::new(
+            StatusCode::BAD_REQUEST,
+            "战绩编号格式不正确。",
+        ));
     }
-    app.store.review_match(user.id, &platform, &game_id, json_body(body)?).await?;
+    app.store
+        .review_match(user.id, &platform, &game_id, json_body(body)?)
+        .await?;
     Ok(Json(serde_json::json!({"saved": true})))
 }
 
@@ -1783,20 +2120,36 @@ struct RoomInviteResponse {
     accept: bool,
 }
 
-async fn invite_to_room(State(app): State<App>, headers: HeaderMap, body: Result<Json<FriendTarget>, JsonRejection>) -> ApiResult<Json<serde_json::Value>> {
+async fn invite_to_room(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<FriendTarget>, JsonRejection>,
+) -> ApiResult<Json<serde_json::Value>> {
     let user = require_user(&app, &headers).await?;
-    app.store.invite_to_room(user.id, friend_id(&json_body(body)?.friend_id)?).await?;
+    app.store
+        .invite_to_room(user.id, friend_id(&json_body(body)?.friend_id)?)
+        .await?;
     Ok(Json(serde_json::json!({"sent": true})))
 }
 
-async fn respond_room_invitation(State(app): State<App>, headers: HeaderMap, body: Result<Json<RoomInviteResponse>, JsonRejection>) -> ApiResult<Json<Snapshot>> {
+async fn respond_room_invitation(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<RoomInviteResponse>, JsonRejection>,
+) -> ApiResult<Json<Snapshot>> {
     let user = require_user(&app, &headers).await?;
     let response = json_body(body)?;
-    app.store.respond_room_invitation(user.id, response.invitation_id, response.accept).await?;
+    app.store
+        .respond_room_invitation(user.id, response.invitation_id, response.accept)
+        .await?;
     snapshot(&app, Some(user)).await
 }
 
-async fn presence(State(app): State<App>, headers: HeaderMap, body: Result<Json<serde::de::IgnoredAny>, JsonRejection>) -> ApiResult<Json<serde_json::Value>> {
+async fn presence(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<serde::de::IgnoredAny>, JsonRejection>,
+) -> ApiResult<Json<serde_json::Value>> {
     json_body(body)?;
     require_user(&app, &headers).await?;
     let hash = session_hash(&headers).ok_or_else(ApiError::unauthorized)?;
@@ -1805,28 +2158,61 @@ async fn presence(State(app): State<App>, headers: HeaderMap, body: Result<Json<
 }
 
 #[derive(Deserialize)]
-struct FriendStatusRequest { status: String, message: String }
+struct FriendStatusRequest {
+    status: String,
+    message: String,
+}
 #[derive(Deserialize)]
-struct FriendGroupRequest { id: Option<i64>, name: Option<String> }
+struct FriendGroupRequest {
+    id: Option<i64>,
+    name: Option<String>,
+}
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct FriendPreferenceRequest { friend_id: String, note: String, group_id: Option<i64> }
+struct FriendPreferenceRequest {
+    friend_id: String,
+    note: String,
+    group_id: Option<i64>,
+}
 
-async fn save_friend_status(State(app): State<App>, headers: HeaderMap, body: Result<Json<FriendStatusRequest>, JsonRejection>) -> ApiResult<Json<FriendOverview>> {
+async fn save_friend_status(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<FriendStatusRequest>, JsonRejection>,
+) -> ApiResult<Json<FriendOverview>> {
     let user = require_user(&app, &headers).await?;
     let body = json_body(body)?;
-    app.store.set_friend_status(user.id, &body.status, &body.message).await?;
+    app.store
+        .set_friend_status(user.id, &body.status, &body.message)
+        .await?;
     Ok(Json(app.store.friend_overview(user.id).await?))
 }
-async fn save_friend_group(State(app): State<App>, headers: HeaderMap, body: Result<Json<FriendGroupRequest>, JsonRejection>) -> ApiResult<Json<FriendOverview>> {
+async fn save_friend_group(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<FriendGroupRequest>, JsonRejection>,
+) -> ApiResult<Json<FriendOverview>> {
     let user = require_user(&app, &headers).await?;
     let body = json_body(body)?;
-    app.store.save_friend_group(user.id, body.id, body.name.as_deref()).await?;
+    app.store
+        .save_friend_group(user.id, body.id, body.name.as_deref())
+        .await?;
     Ok(Json(app.store.friend_overview(user.id).await?))
 }
-async fn save_friend_preference(State(app): State<App>, headers: HeaderMap, body: Result<Json<FriendPreferenceRequest>, JsonRejection>) -> ApiResult<Json<FriendOverview>> {
+async fn save_friend_preference(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: Result<Json<FriendPreferenceRequest>, JsonRejection>,
+) -> ApiResult<Json<FriendOverview>> {
     let user = require_user(&app, &headers).await?;
     let body = json_body(body)?;
-    app.store.save_friend_preference(user.id, friend_id(&body.friend_id)?, &body.note, body.group_id).await?;
+    app.store
+        .save_friend_preference(
+            user.id,
+            friend_id(&body.friend_id)?,
+            &body.note,
+            body.group_id,
+        )
+        .await?;
     Ok(Json(app.store.friend_overview(user.id).await?))
 }

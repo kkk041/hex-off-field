@@ -1,5 +1,5 @@
 export const cityEvents = {
-  onePiece: {"route": "onePiece", "name": "ONE PIECE", "scope": "三人以上", "effect": "秘密决定，要不要独吞20000伤害宝藏。", "detail": "无人独吞全员平分，一人独吞全拿，两人各得10000。三人及以上独吞时宝藏消失，独吞者各扣5%结算伤害。12秒开场后开始60秒选择，超时默认平分。结算公开选择。"},
+  onePiece: { route: 'onePiece', name: 'ONE PIECE', scope: '三人以上', effect: '20,000 伤害宝藏，只有你选独吞才能独得。', detail: '没人抢就全员平分。只有一人抢，他全拿。两人以上抢，抢的人各扣5%结算伤害，选平分的人分完宝藏。全员抢则宝藏沉海。开场12秒，秘密选择60秒，超时算平分。' },
   banquet: {"route": "banquet", "name": "鸿门宴", "scope": "三人以上", "effect": "敬一杯酒，留一杯酒。美酒加8%，毒酒扣4%。", "detail": "全房随机形成敬酒闭环，敬酒与换杯各30秒，超时随机。各人最终喝两杯，增幅合计为+16%、+4%或−8%。秘密选择赛后揭晓。敬酒名单未完整同队参赛时，本局酒杯不加不扣。"},
   treasury: {"route": "treasury", "name": "富可敌国", "scope": "国库补助", "effect": "金币和伤害都低于队内平均时，每少1金币补1点伤害。", "detail": "海克斯结算后，按同队参赛成员的金币和伤害分别计算平均值，向下取整。每少1金币补1点固定伤害，每人最多补6000，最多补到队内平均伤害。金币数据不全时全员不发放。"},
   tournament: {"route": "tournament", "name": "天下第一武道会", "scope": "全房共享", "effect": "随机三项比试，每项冠军增加4000伤害。", "detail": "比赛项目从击杀、助攻、承伤、治疗、控制得分、金币、最高暴击中抽取。并列冠军平分该项4000，余数按对局席位补齐；独占三项冠军再加4000。某项数据不全仅跳过该项。"},
@@ -55,6 +55,13 @@ export const cityEvents = {
     effect: '全员的结算伤害逐位倒序，用反转后的伤害排名。',
     detail: '海克斯和伤害互动先算完，再反转。比如 123,450 会变成 54,321。',
   },
+  brassBlast: {
+    route: 'brass-blast',
+    name: '大喇叭',
+    scope: '全房共享',
+    effect: '局内选中「黄铜爆音」的人增加10%伤害，其他人不增不减。',
+    detail: '本城邦有5%概率出现。结算时核对客户端记录的局内海克斯，确认选中「黄铜爆音」后才获得10%结算伤害，未选中者维持原结算伤害。',
+  },
   dormVsSolo: {
     route: 'dorm-vs-solo',
     name: '孤立无援',
@@ -77,6 +84,7 @@ export function cityAdjustmentText(adjustment, compact = false) {
     return '前 ' + adjustment.previousGames + ' 局共 ' + prior + ' 原始伤害 · 加上本局原始伤害后取平均'
   }
   if (adjustment.kind === 'totalMadness') return '倒序得到 ' + adjustment.reversedDigits
+  if (adjustment.kind === 'brassBlast') return adjustment.selected ? '局内已选黄铜爆音 · 伤害 +10%' : '局内未选黄铜爆音 · 伤害不变'
   if (adjustment.kind === 'quickRefineMissingTimeline') return compact ? '时间线不完整' : '未获得完整的击杀与死亡记录，本局不加不扣。'
   if (adjustment.kind === 'quickRefineStreak') {
     const { followupKills, deathTriples, percent } = adjustment

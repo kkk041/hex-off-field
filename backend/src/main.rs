@@ -32,6 +32,9 @@ use std::{env, path::PathBuf};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if env::args().nth(1).as_deref() == Some("--check-smtp") {
+        return api::check_smtp().await;
+    }
     let database = env::var_os("ROOM_WEB_DB")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("data/rooms.sqlite"));

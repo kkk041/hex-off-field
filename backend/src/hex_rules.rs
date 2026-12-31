@@ -9,8 +9,8 @@ use sha2::{Digest, Sha256};
 
 pub(crate) const REMAINING_GOLD: &str = "remainingGold";
 const ENCHANTER_TOTAL_HEAL: &str = "enchanterTotalHeal";
-const ENCHANTER_NAMES: &str = "索拉卡、娑娜、迦娜、卡尔玛、璐璐、娜美、赛娜、悠米、烈娜塔、米利欧、巴德、艾翁、塔里克、洛";
-const ENCHANTER_IDS: [i64; 14] = [16, 37, 40, 43, 44, 117, 235, 267, 350, 427, 432, 497, 888, 902];
+const ENCHANTER_NAMES: &str = "索拉卡、娑娜、迦娜、卡尔玛、璐璐、娜美、赛娜、悠米、烈娜塔、米利欧、巴德、艾翁、塔里克（宝石）、洛、奈德丽（豹女）";
+const ENCHANTER_IDS: [i64; 15] = [16, 37, 40, 43, 44, 76, 117, 235, 267, 350, 427, 432, 497, 888, 902];
 
 #[derive(Clone, Deserialize, Serialize, Debug)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
@@ -113,6 +113,7 @@ pub(crate) fn condition_name(key: &str) -> Option<&'static str> {
         "participationAbove" => "参团率≥本方平均，且≥40%",
         "topSupport" => "总治疗量为本方最高且≥3000（并列均触发）",
         "roomParticipation" => "至少2位同队房间成员，且他们各自参团率均≥50%",
+        "brassBlast" => "仅在大喇叭城邦中生效",
         _ => return None,
     })
 }
@@ -292,7 +293,7 @@ impl Rule {
                     && *rate > 0.0
                     && *rate <= match condition.as_str() {
                         "enchanterEscort26" | "enchanterMortality" => 0.60,
-                        "alive120" | "spree3" => 0.18,
+                        "alive120" | "spree3" | "cc25" => 0.18,
                         _ => 0.15,
                     }
             }
@@ -309,10 +310,11 @@ impl Rule {
                     | "selfDestruct"
                     | "diveBomb"
                     | "theft"
+                    | "theft4"
                     | "bloodSwap"
             ),
             Self::Milestone { variant } => {
-                matches!(variant.as_str(), "commanderBanner" | "commanderBannerV2") || self.war_god_per_mille().is_some()
+                matches!(variant.as_str(), "commanderBanner" | "commanderBannerV2" | "commanderBannerV3") || self.war_god_per_mille().is_some()
                     || self.manual_rate().is_some()
                     || crate::new_hex::description(self).is_some()
             }
@@ -364,8 +366,8 @@ impl Rule {
                 "随机选一位同队房间队友，你们交换各自原始伤害的10%。".into(),
                 "全房唯一。双方各自的10%向下取整。没有可交换的同队房间队友时不触发。由「不想努力了」固定结算伤害的人不参与交换。".into(),
             ),
-            Self::Interaction { variant } if variant == "theft" => (
-                "偷取每位同队房间队友原始伤害的3%，加到自己的结算伤害。".into(),
+            Self::Interaction { variant } if matches!(variant.as_str(), "theft" | "theft4") => (
+                format!("偷取每位同队房间队友原始伤害的{}%，加到自己的结算伤害。", if variant == "theft4" { 4 } else { 3 }),
                 "每笔向下取整。队友最多扣到0，持牌者只拿实际扣掉的分数。多人持牌时同时计算，偷来的分数不会再被偷。".into()),
             Self::Fun { variant } if variant == "reverseDamage" => (
                 "将自己的结算伤害数字倒序，直接用于最终排名。".into(),
@@ -380,6 +382,9 @@ impl Rule {
             Self::PostGame { .. } => (
                 "伤害尾数与开局日期尾数相同者，失去本局奖励资格；最低者除外。".into(),
                 "全房唯一。比较同队房间成员的最终结算伤害，可同时影响多人，包含持牌者；并列最低均受保护。日期按北京时间开局当天固定，跨午夜不变。不改伤害；奖励按房间约定执行。".into()),
+            Self::Milestone { variant } if variant == "commanderBannerV3" => (
+                "击杀敌方击杀王至少2次，或拿下主水晶最后一击。单项加12%，两项共加35%。".into(),
+                "以敌方最终击杀数定帅，并列时合计击杀次数。夺旗看敌方主水晶最后一击归属。两项单独判定，缺少证据的那项不加分。".into()),
             Self::Milestone { variant } => (
                 if variant == "commanderBannerV2" { "斩帅或夺旗完成一项加10%，两项全成共加30%。" } else { "斩帅或夺旗完成一项加6%，两项全成加15%。" }.into(),
                 "斩帅：击杀敌方伤害王至少2次且本方独占最多；敌方并列伤害王合并计算。夺旗：拿下敌方水晶最后一击，按客户端水晶击杀归属判定（不区分攻击方式）。缺失的条件不判成功；同牌不叠加。".into()),
@@ -722,8 +727,34 @@ fn condition(
                     .iter()
                     .all(|v| *v >= 0.5)
         }
+        // The city applies this card after personal hex calculation. Outside
+        // that city the card is not dealt, so its personal rule is inert.
+        "brassBlast" => false,
         _ => return None,
     })
+}
+
+fn kills_against_leaders(report: &MatchReport, player: &Player) -> Option<i64> {
+    let enemies: Vec<_> = report.players.iter().filter(|p| p.team_id != player.team_id).collect();
+    if enemies.len() != 5 || player.stats.get("hexKillBreakdownVerified") != Some(&1) {
+        return None;
+    }
+    let mut highest = -1;
+    let mut total = 0_i64;
+    let mut slain = 0_i64;
+    for enemy in enemies {
+        let kills = *enemy.stats.get("kills").filter(|&&k| k >= 0)?;
+        let count = player.stats.get(&format!("hexKillsAgainst{}", enemy.participant_id)).copied().unwrap_or(0);
+        if count < 0 { return None; }
+        total = total.checked_add(count)?;
+        if kills > highest {
+            highest = kills;
+            slain = count;
+        } else if kills == highest {
+            slain = slain.checked_add(count)?;
+        }
+    }
+    (highest > 0 && player.stats.get("kills") == Some(&total)).then_some(slain)
 }
 
 pub(crate) fn evaluate(
@@ -776,6 +807,9 @@ pub(crate) fn evaluate(
     let Some(rule) = &card.rule else {
         return (raw, "未提供新版规则".into());
     };
+    if matches!(rule, Rule::Boost { condition, .. } if condition == "brassBlast") {
+        return (raw, "本牌由大喇叭城邦统一结算。".into());
+    }
     if crate::adventure::description(rule).is_some() { return (raw, "按本局互动与挑战结果结算。".into()); }
     if rule.manual_rate().is_some() || rule.uses_damage_prediction() {
         return (raw, "等待房主确认挑战结果。".into());
@@ -829,7 +863,9 @@ pub(crate) fn evaluate(
                     .iter()
                     .filter(|x| x.team_id == p.team_id)
                     .collect();
-                let commander = (|| {
+                let commander = if variant == "commanderBannerV3" {
+                    kills_against_leaders(report, p).map(|kills| kills >= 2)
+                } else { (|| {
                     if team.len() != 5
                         || team
                             .iter()
@@ -844,7 +880,7 @@ pub(crate) fn evaluate(
                         .map(|x| x.stats.get("hexDamageLeaderKills").copied())
                         .collect::<Option<Vec<_>>>()?;
                     Some(count >= 2 && counts.iter().all(|v| *v < count))
-                })();
+                })() };
                 let banner = p
                     .stats
                     .get("nexusKills")
@@ -861,6 +897,8 @@ pub(crate) fn evaluate(
                 };
                 (
                     d * match successes {
+                        2 if variant == "commanderBannerV3" => 0.35,
+                        1 if variant == "commanderBannerV3" => 0.12,
                         2 if variant == "commanderBannerV2" => 0.30,
                         1 if variant == "commanderBannerV2" => 0.10,
                         2 => 0.15,

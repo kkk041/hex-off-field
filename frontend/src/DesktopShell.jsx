@@ -37,19 +37,23 @@ export default function DesktopShell({ screen, user, room, pending, collectorSta
           </a>
         ))}
       </nav>
-      <div className="desktop-rail-footer">
-        <MusicControls />
+    </aside>}
+    <div className="desktop-workspace" tabIndex={-1}>
+      {user && <header className="desktop-tools" aria-label="连接与账号">
         <button className="desktop-connection" title={`${connectionDetail} 点击查看游戏账号设置。`} aria-label={`${connection}，点击查看游戏账号设置`} onClick={openSettings}>
           <Gamepad2 aria-hidden="true" /><span>{connection}</span><i aria-hidden="true" data-ready={collectorStatus === 'ready'} />
         </button>
-        <div className="desktop-user"><Avatar person={user} /><strong title={user.nickname}>{user.nickname}</strong></div>
-        <div className="desktop-user-actions">
+        <MusicControls />
+        <div className="desktop-tools-actions">
           <DesktopUpdateButton />
           <button className="button quiet icon-button" onClick={openSettings} disabled={!!pending} title="游戏账号设置" aria-label="游戏账号设置"><Settings aria-hidden="true" /></button>
+          <a className="desktop-identity" href="#profile" aria-label="个人中心" title={user.nickname}>
+            <Avatar person={user} /><span>{user.nickname}</span>
+          </a>
           <button className="button quiet icon-button" onClick={logout} disabled={!!pending} title="退出登录" aria-label="退出登录"><LogOut aria-hidden="true" /></button>
         </div>
-      </div>
-    </aside>}
-    <div className="desktop-workspace" tabIndex={-1}>{children}</div>
+      </header>}
+      {children}
+    </div>
   </div>
 }

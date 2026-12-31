@@ -92,6 +92,8 @@ pub(crate) struct State {
     pub ring: Vec<i64>,
     pub previous: BTreeMap<i64, Previous>,
     pub choices: BTreeMap<i64, BTreeMap<String, i64>>,
+    // Missing in older rounds, where two claimants split the treasure.
+    pub share_contested_treasure: bool,
     pub emperor: Option<i64>,
     pub rebel: Option<i64>,
     pub pending_hunt: bool,
@@ -479,6 +481,7 @@ pub(crate) async fn view(
     // Other players' secret choices stay private.
     Ok(
         json!({"startedAt": state.started_at, "deadlineAt": state.deadline_at, "own": state.choices.get(&user),
+        "shareContestedTreasure":state.share_contested_treasure,
         "toastTarget": state.ring_next(user), "ring": state.ring, "emperor": state.emperor, "rebel": state.rebel,
         "task": state.tasks.get(&user), "tasks": tasks, "packets": packets, "sports": state.sports, "shuffled": state.shuffled, "secondTargets": second_targets,
         "transfers": state.transfers,
@@ -1174,17 +1177,19 @@ fn settle_city(
                 .filter(|(_, e)| state.choice(e.user_id, "treasure") == Some(1))
                 .map(|(i, _)| i)
                 .collect();
-            let recipients = if greedy.is_empty() {
-                (0..rows.len()).collect::<Vec<_>>()
-            } else {
+            let contested = greedy.len() >= if state.share_contested_treasure { 2 } else { 3 };
+            let recipients = if !contested && !greedy.is_empty() {
                 greedy.clone()
-            };
-            if greedy.len() < 3 {
-                for (position, &i) in recipients.iter().enumerate() {
-                    changes[i] = 20000 / recipients.len() as i64
-                        + i64::from(position < (20000 % recipients.len() as i64) as usize);
-                }
+            } else if state.share_contested_treasure || !contested {
+                (0..rows.len()).filter(|i| !greedy.contains(i)).collect()
             } else {
+                Vec::new()
+            };
+            for (position, &i) in recipients.iter().enumerate() {
+                changes[i] = 20000 / recipients.len() as i64
+                    + i64::from(position < (20000 % recipients.len() as i64) as usize);
+            }
+            if contested {
                 for &i in &greedy {
                     changes[i] = -pct(before[i], 5);
                 }
@@ -1195,6 +1200,21 @@ fn settle_city(
                 .collect::<Vec<_>>()
                 .join("、");
             for i in 0..rows.len() {
+                if state.share_contested_treasure {
+                    let greedy_choice = greedy.contains(&i);
+                    let automatic = state.choice(entrants[i].user_id, "treasure").is_none();
+                    let outcome = match greedy.len() {
+                        0 => "全员平分".to_owned(),
+                        1 => format!("{names} 独得宝藏"),
+                        _ if recipients.is_empty() => "全员独吞，宝藏沉海，所有人扣5%".to_owned(),
+                        _ => format!("{}人争抢，各扣5%，其余{}人平分宝藏", greedy.len(), recipients.len()),
+                    };
+                    let choice = if automatic { "超时平分" } else if greedy_choice { "独吞" } else { "平分" };
+                    messages[i] = format!("{choice} · {outcome}，本次{:+}伤害。", changes[i]);
+                    details[i] = json!({"kind":"onePiece","greedy":greedy_choice,"automatic":automatic,
+                        "claimants":greedy.len(), "recipients":recipients.len(), "contested":contested});
+                    continue;
+                }
                 messages[i] = format!(
                     "独吞者{}；宝藏{}。本次{:+}伤害。有人满载而归，有人葬身大海。",
                     if names.is_empty() { "无人" } else { &names },
@@ -1225,6 +1245,8 @@ fn settle_city(
                     for (who,wine,label) in [(j,received,format!("收到{}的酒",rows[i].nickname)),(i,1-received,format!("敬给{}后留下的酒",rows[j].nickname))] {
                         let rate=if wine==1 {8}else{-4};rates[who]+=rate;
                         cups[who].push(json!({"label":label,"wine":if wine==1 {"美酒"}else{"毒酒"},"percent":rate,
+                            "received":who==j,"fromNickname":rows[i].nickname,
+                            "seat":state.ring.iter().position(|id| *id==entrant.user_id),
                             "offeredWine":if offered==1 {"美酒"}else{"毒酒"},"swapped":swap==1,"decisionBy":rows[j].nickname,
                             "toastAutomatic":state.choice(entrant.user_id,"toast").is_none(),"swapAutomatic":state.choice(entrants[j].user_id,"swap").is_none()}));
                     }
@@ -1563,6 +1585,43 @@ mod tests {
     }
 
     #[test]
+    fn contested_treasure_goes_to_sharers_in_every_room_size() {
+        let game = report();
+        for count in 3..=5 {
+            for mask in 0_usize..1 << count {
+                let mut state = State { share_contested_treasure: true, ..Default::default() };
+                for i in 0..count {
+                    let choice = (mask >> i) & 1;
+                    if i != 0 || choice == 1 {
+                        state.choices.entry(i as i64 + 1).or_default().insert("treasure".into(), choice as i64);
+                    }
+                }
+                let result = score(&game, count, Some(Event::OnePiece), state, &[]);
+                let greedy = mask.count_ones() as usize;
+                let mut prizes = 0;
+                for i in 0..count {
+                    let row = &result["players"][i];
+                    let info = &row["postGame"]["story"]["cityResult"];
+                    let took = mask & (1 << i) != 0;
+                    assert_eq!(info["greedy"], took);
+                    assert_eq!(info["automatic"], i == 0 && !took);
+                    let raw = (i as i64 + 1) * 10000;
+                    let delta = row["adjustedDamage"].as_i64().unwrap() - raw;
+                    if greedy >= 2 && took {
+                        assert_eq!(delta, -raw / 20);
+                    } else if greedy == 1 {
+                        assert_eq!(delta, if took { 20000 } else { 0 });
+                    } else {
+                        assert!((delta - 20000 / (count - greedy) as i64).abs() <= 1);
+                    }
+                    prizes += delta.max(0);
+                }
+                assert_eq!(prizes, if greedy == count { 0 } else { 20000 });
+            }
+        }
+    }
+
+    #[test]
     fn treasure_conserves_twenty_thousand_and_penalizes_three_greedy_players() {
         let game = report();
         for greedy in 0..=4 {
@@ -1776,6 +1835,7 @@ mod tests {
             .unwrap();
         let mut state = load(&mut tx, round).await.unwrap();
         assert_eq!(state.deadline_at - state.started_at, 72000);
+        assert!(state.share_contested_treasure);
         state.started_at -= 13000;
         save(&mut tx, &state).await.unwrap();
         tx.commit().await.unwrap();

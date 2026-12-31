@@ -1,5 +1,15 @@
 .adventure-panel { padding: 16px 20px; margin: 10px 0; background: var(--ui-panel, #183847ed); border: 1px solid var(--ui-border, #8baebb45); border-radius: 14px; color: var(--ink, #edf4f5); }
-.adventure-panel header { display: flex; align-items: center; gap: 12px; }
+.adventure-panel header { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.city-guide { margin-left:auto; font-size:13px; }
+.city-guide summary { cursor:pointer; }
+.city-guide[open] { flex-basis:100%; }
+.city-picks, .city-duel, .city-podium { margin-top:10px; }
+.city-picks > small { grid-column:1 / -1; display:flex; align-items:center; justify-content:center; gap:5px; }
+.city-picks button > svg, .city-duel svg, .city-podium svg { flex:none; color:var(--accent); }
+.city-duel, .city-podium, .city-duel span, .city-podium span { display:flex; flex-wrap:wrap; align-items:center; gap:8px; }
+.city-podium span, .city-duel span { flex:1; justify-content:center; padding:8px; background:var(--ui-panel); font-size:14px; overflow-wrap:anywhere; }
+.city-podium b { color:var(--accent); font-weight:500; }
+.city-duel small { flex-basis:100%; text-align:center; color:var(--muted); }
 .adventure-panel header > svg { color: var(--accent); flex: none; width: 28px; height: 28px; }
 .adventure-panel h3 { margin: 0 0 4px; font: 600 17px var(--title-face, inherit); }
 .adventure-panel p { margin: 8px 0; font-size: 13px; line-height: 1.6; }
@@ -10,6 +20,12 @@
 .adventure-treasure { display: grid; grid-template-columns: 130px 1fr; gap: 10px 20px; align-items: center; margin-top: 16px; }
 .adventure-treasure > div:first-child { display: flex; flex-direction: column; gap: 2px; }
 .adventure-treasure strong { font-size: 32px; font-family: Georgia,serif; color: #f1d48e; }
+.adventure-treasure .city-picks { margin: 0; }
+.adventure-treasure .city-picks button { min-height: 72px; }
+.adventure-treasure .city-picks button svg:first-child { width: 25px; height: 25px; color: #efc678; }
+.adventure-treasure .city-picks button:first-child svg:first-child { color: #7adac8; }
+.adventure-treasure .city-picks button small { display:block; margin-top: 5px; color: #d4e2e7; font-size:12px; }
+@media (max-width: 740px) { .adventure-treasure .city-picks button { flex-direction:column; position:relative; } .adventure-treasure .city-picks button svg:last-child { position:absolute; top:7px; right:7px; } }
 .adventure-treasure p { grid-column: 1 / -1; color: #d6dece; margin: 0; }
 .adventure-options { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .adventure-options button { display: inline-flex; gap: 6px; align-items: center; min-height: 40px; }

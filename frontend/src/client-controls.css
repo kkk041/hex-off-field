@@ -374,3 +374,11 @@
     .admin-page .admin-tabs .button { font-size: 12px; padding: 9px 8px; }
   }
 }
+.auth-form-area .desktop-download {
+  margin-top: 14px;
+  width: 100%;
+  gap: 8px;
+  color: var(--accent);
+  text-decoration: none;
+}
+.desktop-download svg { width: 17px; height: 17px; }

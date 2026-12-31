@@ -28,7 +28,8 @@ export function useArchmageGuide(room, userId, syncError) {
   const [choice, setChoice] = useState(null)
   const [previewId, setPreviewId] = useState(() => import.meta.env.DEV
     ? new URLSearchParams(window.location.search).get('archmagePreview') : null)
-  const selecting = room.gameflow?.phase === 'ChampSelect'
+  const selecting = ['ChampSelect', 'GameStart', 'InProgress', 'InGame', 'Reconnect']
+    .includes(room.gameflow?.phase)
   const preview = import.meta.env.DEV && !selecting && Object.hasOwn(guide.heroes, previewId)
   const pick = preview ? { championId: previewId, attemptId: 'preview' }
     : !syncError && !room.spectating && selecting && room.championSelection

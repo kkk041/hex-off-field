@@ -1,8 +1,9 @@
 import useDismissibleMenus from './useDismissibleMenus.js'
 import ValidatedForm from './ValidatedForm.jsx'
+import { EmailFields, SecurityForm } from './AccountSecurity.jsx'
 import { lazy, useCallback, useEffect, useRef, useState } from 'react'
 import {
-  ArrowRight, Eye, EyeOff, LogOut, UsersRound,
+  ArrowRight, Download, Eye, EyeOff, LogOut, UsersRound,
 } from 'lucide-react'
 import { desktop, request } from './api.js'
 import { timeoutSignal } from './request-timeout.js'
@@ -11,6 +12,7 @@ import { useCollectorConnection, useDesktopCollector } from './useCollectorConne
 import DeferredContent from './DeferredContent.jsx'
 import Avatar from './Avatar.jsx'
 import Room, { BindingInviteDialog, ImperialBrandDialog } from './Room.jsx'
+import { useArchmageGuide } from './ArchmageGuide.jsx'
 import { MusicControls, RoomMusicProvider } from './RoomMusic.jsx'
 import { OnePieceArrival } from './Adventure.jsx'
 import { appliesImperialBrand, targetSelectionClosed } from './card-constraints.js'
@@ -23,6 +25,27 @@ const History = lazy(() => import('./History.jsx'))
 const Profile = lazy(() => import('./Profile.jsx'))
 const FriendsDrawer = lazy(() => import('./FriendsDrawer.jsx'))
 const SiteUpdates = lazy(() => import('./SiteUpdates.jsx'))
+
+function ArchmagePreview() {
+  const room = { code: 'LOCAL-PREVIEW', gameflow: { phase: 'Loading' }, spectating: false }
+  const guide = useArchmageGuide(room, 'local-preview', false)
+  return <main className="frame workspace archmage-preview-page">
+    <header className="page-heading">
+      <h1>大法师匹配预览</h1>
+      <p>本地开发预览，真实房间会在选人阶段匹配到已收录英雄时出现。</p>
+    </header>
+    {guide}
+  </main>
+}
+
+function DesktopDownload({ compact = false }) {
+  const links = <div className="win-downloads">{['x64','x86'].map((arch,i) =>
+    <a className={i ? 'button secondary' : 'button primary'} key={arch}
+       href={`/downloads/HexOffField-Setup-${arch}.exe`} download>
+      <Download aria-hidden="true" /> Windows {i ? 32 : 64} 位
+    </a>)}</div>
+  return compact ? <details className="win-menu"><summary className="button quiet icon-button" title="下载 Windows 安装程序" aria-label="下载 Windows 安装程序"><Download /></summary>{links}</details> : links
+}
 
 function Header({ user, pending, logout, historyActive, adminActive, libraryActive, profileActive, updatesActive, openFriends }) {
   return (
@@ -39,6 +62,7 @@ function Header({ user, pending, logout, historyActive, adminActive, libraryActi
         <MusicControls />
         <div className="account">
           {user && <>
+            <DesktopDownload compact />
             <a className="button quiet icon-button site-announcements" href="#updates" aria-label="更新公告" title="更新公告" aria-current={updatesActive ? 'page' : undefined}><ThemeIcon name="updates" /></a>
             <button className="button quiet icon-button" onClick={openFriends} aria-label="好友" title="好友"><UsersRound aria-hidden="true" /></button>
             <Avatar person={user} /><span className="account-name">{user.nickname}</span>
@@ -69,11 +93,15 @@ function AccountConflictDialog({ close, openSettings }) {
 }
 
 function Auth({ pending, error, submit, clearError }) {
+  const [reset, setReset] = useState(false)
+  const [changed, setChanged] = useState(() => !!sessionStorage.getItem('password-changed'))
+  useEffect(() => { sessionStorage.removeItem('password-changed') }, [])
   const [register, setRegister] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
 
   function switchMode(next) {
     if (register === next) return
+    setChanged(false)
     clearError()
     setShowPassword(false)
     setRegister(next)
@@ -85,15 +113,19 @@ function Auth({ pending, error, submit, clearError }) {
   }
 
   return (
-    <main id="main" className="frame auth-layout">
+    <main id="main" className="frame auth-layout auth-home">
       <section className="auth-art">
         <div className="auth-intro">
-          <h2>五个人，<br />一起开打。</h2>
-          <p>和朋友进同一间房，开局选海克斯，打完查战绩。</p>
+          <h2>HexOffField</h2>
+          <p>鹅毛山见，今晚谁登顶？</p>
+          {!desktop && <div className="win-install"><h3>下载桌面客户端</h3><DesktopDownload /></div>}
         </div>
       </section>
       <section className="auth-form-area" aria-labelledby="auth-title">
-        <h1 id="auth-title">{register ? '创建账号' : '登录 HexOffField'}</h1>
+        <h1 id="auth-title">{reset ? '找回密码' : register ? '创建账号' : '登录 HexOffField'}</h1>
+        {reset ? <SecurityForm purpose="reset" back={() => setReset(false)}
+          done={() => { setReset(false); setChanged(true) }} /> : <>
+        {changed && <p role="status" className="security-note">密码已更新，请用新密码登录。</p>}
         <div className="mode-switch" role="group" aria-label="账号操作">
           <button type="button" aria-pressed={!register} onClick={() => switchMode(false)} disabled={!!pending}>登录</button>
           <button type="button" aria-pressed={register} onClick={() => switchMode(true)} disabled={!!pending}>注册</button>
@@ -106,11 +138,17 @@ function Auth({ pending, error, submit, clearError }) {
           {register && <>
             <label htmlFor="nickname">昵称</label>
             <input id="nickname" name="nickname" autoComplete="nickname" placeholder="房间里的朋友会看到这个名字" required maxLength={40} />
+            <EmailFields purpose="register" pending={pending} />
+            <label htmlFor="signup-game">游戏 ID（选填）</label>
+            <input id="signup-game" name="riotId" autoComplete="off" placeholder="昵称#TAG，进入游戏后核实" maxLength={64}
+              pattern="[^#]+#[^#]+" data-pattern-message="游戏 ID 请填写 昵称#TAG，或留空。" />
             <label htmlFor="invite-code">邀请码（选填）</label>
             <input id="invite-code" name="inviteCode" inputMode="numeric" pattern="\s*([0-9]{6})?\s*"
               data-pattern-message="请输入 6 位数字邀请码，或留空注册。" autoComplete="off" placeholder="6 位数字，可留空" />
           </>}
-          <label htmlFor="password">密码</label>
+          <div className="security-label"><label htmlFor="password">密码</label>
+            {!register && <button type="button" disabled={!!pending} onClick={() => { setReset(true); clearError(); setChanged(false); setShowPassword(false) }}>忘记密码？</button>}
+          </div>
           <div className="password-field">
             <input id="password" name="password" type={showPassword ? 'text' : 'password'} required maxLength={128}
               minLength={register ? 8 : undefined} autoComplete={register ? 'new-password' : 'current-password'}
@@ -126,6 +164,7 @@ function Auth({ pending, error, submit, clearError }) {
             <ArrowRight aria-hidden="true" />
           </button>
         </ValidatedForm>
+        </>}
       </section>
     </main>
   )
@@ -369,6 +408,7 @@ function LiveApp({ showHistory, historySelection, showAdmin, showLibrary, showPr
 }
 
 export default function App() {
+  const localArchmagePreview = import.meta.env.DEV && new URLSearchParams(window.location.search).has('archmagePreview')
   useDismissibleMenus()
   const [hash, setHash] = useState(() => window.location.hash)
 
@@ -377,6 +417,8 @@ export default function App() {
     window.addEventListener('hashchange', onHashChange)
     return () => window.removeEventListener('hashchange', onHashChange)
   }, [])
+
+  if (localArchmagePreview) return <ArchmagePreview />
 
   const matched = hash.match(/^#(?:history|room-matches)(?:\/([A-Z0-9_]{1,24}\/\d{1,20}))?\/?$/)
   return <LiveApp showHistory={!!matched} historySelection={matched?.[1]} showAdmin={/^#admin\/?$/.test(hash)} showLibrary={/^#cards\/?$/.test(hash)} showProfile={/^#profile\/?$/.test(hash)} showUpdates={/^#updates\/?$/.test(hash)} />

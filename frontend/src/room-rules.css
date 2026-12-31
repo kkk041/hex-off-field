@@ -1,0 +1,16 @@
+.rule-editor { width:min(720px,95vw); margin:auto; padding:20px; border:1px solid var(--line); border-radius:8px; background:#10212e; color:#eaf5ff; }
+.rule-editor[open] { display:flex;flex-direction:column; gap:12px; max-height:90dvh; }
+.rule-editor::backdrop { background:#04101bcc; }
+.rule-editor header,.rule-editor nav,.rule-editor footer,.rule-line,.rule-line label { display:flex; align-items:center; gap:10px; }
+.rule-editor nav { flex-wrap:wrap; }
+.rule-editor header button,.rule-editor nav input { margin-left:auto; }
+.rule-editor nav input { flex:1 1 150px; min-width:120px; }
+.rule-editor h2 { font-size:21px; }
+.rule-editor p,.rule-editor header span { font-size:14px; }
+.rule-editor fieldset { padding:0 6px; border:0; min-height:0; max-height:52dvh; overflow-y:auto; display:grid;grid-template-columns:repeat(auto-fit,minmax(min(275px,100%),1fr)); column-gap:24px; }
+.rule-line { min-height:48px; border-bottom:1px solid #ffffff1a; }
+.rule-line label { flex:1; color:inherit; cursor:pointer; font-size:15px; min-height:44px; }
+.rule-line input[type=checkbox] { width:18px; height:18px; flex-shrink:0; accent-color:var(--ui-primary); }
+.rule-line input[type=number] { width:78px; padding:5px; }
+.rule-line:has(:not(:checked)[type=checkbox]) { opacity:.65; }
+.rule-editor footer { justify-content:space-between; }

@@ -56,7 +56,7 @@ pub(crate) fn allocate(offers: &[(usize, i64)], capacity: i64, rows: &[ResultRow
 }
 
 fn apply_theft(entrants: &[Entrant<'_>], rows: &mut [ResultRow], fixed_scores: &[bool]) {
-    let thieves: Vec<_> = (0..rows.len()).filter(|&i| variant(&rows[i], "theft")).collect();
+    let thieves: Vec<_> = (0..rows.len()).filter(|&i| variant(&rows[i], "theft") || variant(&rows[i], "theft4")).collect();
     if thieves.is_empty() {
         return;
     }
@@ -65,10 +65,12 @@ fn apply_theft(entrants: &[Entrant<'_>], rows: &mut [ResultRow], fixed_scores: &
         if fixed_scores[target] {
             continue;
         }
-        let amount = percent(rows[target].original_damage, 3);
         let offers: Vec<_> = thieves.iter().copied().filter(|&source| {
             source != target && entrants[source].player.team_id == entrants[target].player.team_id
-        }).map(|source| (source, amount)).collect();
+        }).map(|source| {
+            let rate = if variant(&rows[source], "theft4") { 4 } else { 3 };
+            (source, percent(rows[target].original_damage, rate))
+        }).collect();
         for (source, taken) in allocate(&offers, rows[target].adjusted_damage, rows) {
             if taken == 0 {
                 continue;

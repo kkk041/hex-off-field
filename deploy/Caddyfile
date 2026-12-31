@@ -1,12 +1,4 @@
-{
-	email {$ACME_EMAIL}
-	# Only the TCP HTTPS port is published by this starter deployment.
-	servers {
-		protocols h1 h2
-	}
-}
-
-{$SITE_DOMAIN} {
+hexofffield.com, www.hexofffield.com {
 	encode zstd gzip
 	header {
 		Strict-Transport-Security "max-age=15552000"
@@ -43,6 +35,20 @@
 			Content-Type "application/octet-stream"
 			Content-Disposition "attachment; filename=HexOffField-Collector.cmd"
 		}
+		file_server
+	}
+	handle /downloads/HexOffField-Windows-x64.zip {
+		root * /srv
+		header Cache-Control "no-cache"
+		header Content-Disposition "attachment; filename=HexOffField-Windows-x64.zip"
+		file_server
+	}
+	@installers path /downloads/HexOffField-Setup-x64.exe /downloads/HexOffField-Setup-x86.exe
+	handle @installers {
+		root * /srv
+		header Cache-Control "no-cache"
+		header Content-Type "application/octet-stream"
+		header Content-Disposition "attachment"
 		file_server
 	}
 	handle /downloads/* {

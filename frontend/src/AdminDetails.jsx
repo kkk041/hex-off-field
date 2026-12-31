@@ -54,9 +54,8 @@ export function AdminGameDetail({ record, close }) {
       {data.settlement?.players?.length ? <div className="admin-settlements">{data.settlement.players.map(p => <article key={p.participantId}>
         <div><strong>{p.nickname}</strong><span>原伤 {num(p.originalDamage)} → 最终 {num(p.adjustedDamage)}</span></div>
         <HexCardBadge card={p.card} automatic={p.automatic} />
-        <PostGameOutcome outcome={p.postGame} />
+        <PostGameOutcome result={p} />
         <p>{p.reason ?? '本局没有额外的计算说明。'}</p>
-        {p.teamEffects?.map((note, index) => <p key={index}>{note}</p>)}
         {p.displayDamage != null && <p>倒序彩蛋：{p.displayDamage}，真实结算分数为 {num(p.adjustedDamage)}。</p>}
       </article>)}</div> : <AdminEmpty title="本局未进行海克斯结算">没有符合条件的赛前选牌记录，仍可查看下方原始对局数据。</AdminEmpty>}
       <h3>完整对局数据</h3><p className="admin-hint">点击玩家展开；数据按战斗、输出、承伤、经济等分类展示。</p><AdminStats players={data.players ?? []} assets={assets} />

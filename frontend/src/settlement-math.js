@@ -38,7 +38,7 @@ export function calculationFacts(result, game) {
   const ownShare = sum('totalDamageDealtToChampions') > 0 ? result.originalDamage / sum('totalDamageDealtToChampions') : null
   const rule = result.appliedCard?.rule ?? result.card?.rule
   if (rule?.kind === 'interaction' && rule.variant === 'bloodSwap') return [['交换比例', '双方各自原始伤害的10%，分别向下取整'], ['交换对象', '随机一位同队房间队友。对象和实际差额见好友互动明细']]
-  if (rule?.kind === 'interaction' && rule.variant === 'theft') return [['偷取比例', '每位同队房间队友原始伤害的3%，逐笔向下取整'], ['实际到账', '队友实际扣掉的分数，逐笔见好友互动明细']]
+  if (rule?.kind === 'interaction' && ['theft', 'theft4'].includes(rule.variant)) return [['偷取比例', '每位同队房间队友原始伤害的' + (rule.variant === 'theft4' ? 4 : 3) + '%，逐笔向下取整'], ['实际到账', '队友实际扣掉的分数，逐笔见好友互动明细']]
   if (rule?.kind === 'postGame' && rule.variant === 'twin') return [['计算方式', '双方伤害取均值，向下取整'], ['惩罚', '均值为房间最低时，两人各受双倍惩罚']]
   if (rule?.kind === 'postGame' && rule.variant === 'imperialBrand') return [['臣子要求', '第二件成装购买骑士之誓，赛后由房主确认'], ['遵旨', '目标结算伤害加 5%'], ['违令', '目标结算伤害扣 8%']]
   if (rule?.kind === 'fun' && (result.appliedCard ?? result.card)?.halveOnHighDeathShare) return []
@@ -62,6 +62,20 @@ export function calculationFacts(result, game) {
   if (rule?.kind === 'milestone') {
     const minutes = Math.floor(game.duration / 60)
     switch (rule.variant) {
+      case 'femaleKillsEnemy': return [['每次击杀敌方女性英雄', '+1.2%'], ['群雄争霸', '仅敌方无女性英雄时，直接加12%']]
+      case 'commanderBannerV3': {
+        const enemies = game.players.filter(p => p.teamId !== player.teamId)
+        const highest = enemies.length === 5 ? Math.max(...enemies.map(p => stat(p, 'kills'))) : NaN
+        const leaders = enemies.filter(p => stat(p, 'kills') === highest)
+        const against = p => stat(player, 'hexKillsAgainst' + p.participantId) ?? 0
+        const verified = highest > 0 && stat(player, 'hexKillBreakdownVerified') === 1
+          && enemies.reduce((total, p) => total + against(p), 0) === stat(player, 'kills')
+        const count = leaders.reduce((total, p) => total + against(p), 0)
+        return [['敌方击杀王', highest > 0 ? leaders.map(p => p.gameName || '席位 ' + p.participantId).join('、') + ' · ' + highest + ' 杀' : '无有效记录'],
+          ['斩帅', verified ? '击杀 ' + count + ' / 2 次' : '缺少有效击杀明细'],
+          ['夺旗', stat(player, 'nexusKills') === 1 ? '主水晶最后一击' : '没有最后一击记录'],
+          ['奖励', '单项 +12%，两项共 +35%']]
+      }
       case 'femaleKills': return [['叠加方式', '亲手击杀敌方女性英雄，每次加1.2%原始伤害。同一英雄重复击杀照算，无上限。'], ['群雄争霸', '双方都没有女性英雄时，伤害加10%。']]
       case 'changeDigit': return [['换算方式', '随机抽一位数字，翻倍或减半']]
       case 'roomAverage': return [['换算方式', '同队四名房间成员的原始伤害平均值']]
@@ -70,6 +84,14 @@ export function calculationFacts(result, game) {
         const first = Math.min(10, Math.max(0, minutes - 10))
         const second = Math.max(0, minutes - 20)
         return [['10至20分钟', fmt(first) + ' 分钟 × 1.0%'], ['20分钟以后', fmt(second) + ' 分钟 × 1.2%'], ['累计加成', percent((first * 10 + second * 12) / 1000)]]
+      }
+      case 'slowCookThreeStages': {
+        const start = Math.min(10, minutes)
+        const middle = Math.min(10, Math.max(0, minutes - 10))
+        const end = Math.max(0, minutes - 20)
+        return [['累计加成', percent((start * 5 + middle * 10 + end * 12) / 1000)],
+          ['前10分钟', fmt(start) + ' 分钟 × 0.5%'], ['10至20分钟', fmt(middle) + ' 分钟 × 1.0%'],
+          ['20分钟以后', fmt(end) + ' 分钟 × 1.2%']]
       }
       case 'slowCook': return [['打满分钟数', fmt(minutes)], ['加成比例', percent(minutes * .008)]]
       case 'quickDraw': return [['打满分钟数', fmt(minutes)], ['伤害变化', percent((250 - minutes * 8) / 1000)]]

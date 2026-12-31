@@ -1,0 +1,45 @@
+.auth-home.auth-layout .auth-art { background:none; border:0; justify-content:center; min-height:0; padding: 12px 0; }
+.auth-home .auth-intro h2 { font: 700 56px/1.15 "Segoe UI",sans-serif; letter-spacing:0; color:white; text-shadow:0 2px 14px #02101c; }
+.auth-home .auth-intro p { font-size:20px; letter-spacing:0; color:white; max-width:none; text-shadow:0 1px 6px black; }
+.win-install { margin-top:56px; }
+.win-install h3 { font-size:16px; color:white; margin-bottom:14px; }
+.win-downloads { display:flex; gap:12px; flex-wrap:wrap; }
+.win-install .button { min-height:58px; font-size:17px; padding-inline:24px; }
+.win-install .secondary { background:#102434eb; color:white; border:1px solid #ffffff70; }
+.win-menu { position:relative; }
+.win-menu .win-downloads { position:absolute; top:calc(100% + 8px); right:0; width:194px; display:grid; padding:12px; background:#122332; border-radius:8px; }
+#root:has(> .site-filing),#root:has(> .auth-home) { display:flex; flex-direction:column; min-height:100svh; }
+#root .auth-home .auth-intro h2 { font-family:"Segoe UI",sans-serif; letter-spacing:0; }
+#root .win-downloads a.button { text-decoration:none; }
+#root .win-install a.button { height:auto; min-height:56px; padding:12px 22px; font-size:17px; }
+#root .win-install a.button svg { width:21px; height:21px; }
+#root .auth-home .security-label button { color:#9ddfff; }
+#root .auth-home .auth-form-area h1 { font:600 25px/1.25 "Segoe UI","Microsoft YaHei",sans-serif; }
+#root > .site-filing { margin-top:auto; background:#06121de6; color:#c6d5e2; width:100%; padding:14px; }
+#root > .site-filing a { color:inherit; }
+#root > .auth-home { min-height:0; flex:1; padding-block:24px; }
+#root .music-login .music-toggle { background:#0a182cec; color:white; border:1px solid #fff9; width:40px; height:40px; border-radius:50%; }
+#root .music-login .music-toggle svg { width:23px; height:23px; }
+#root .music-login .music-toggle[aria-pressed=true] { background:var(--ui-primary); }
+@media(max-width:900px){
+  .auth-home .auth-intro h2 { font-size:36px; }
+  .auth-home .auth-intro p { font-size:16px; }
+  .win-install { margin-top:20px; }
+  #root .win-install a.button { padding-inline:10px; font-size:14px; min-height:46px; }
+  .win-downloads { gap:6px; }
+}
+.auth-form .email-code-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: stretch; gap: 8px; }
+.email-code-row input { min-width: 0; }
+.email-code-row .button { min-width: 116px; font-size: 14px; padding-inline: 10px; white-space: nowrap; }
+.email-recipient, .security-label { display: flex; align-items: center; gap: 8px; margin-top: 9px; }
+.email-recipient { overflow-wrap: anywhere; }
+.security-label { justify-content: space-between; }
+.security-label button { background: none; border: 0; padding: 3px 0; color: var(--ui-primary, currentColor); cursor: pointer; font-size: 14px; }
+.security-label button:hover { text-decoration: underline; }
+.account-security .security-form { max-width: 420px; min-width: 0; }
+.account-security h2 { font-size: 18px; }
+.security-note { font-size: 14px; line-height: 1.55; opacity: .88; }
+@media (max-width: 760px) {
+  .profile-ios .profile-settings-navigation { overflow-x: auto; }
+  .profile-ios .profile-settings-navigation button { flex: 1 0 auto; white-space: nowrap; padding-inline: 8px; }
+}
