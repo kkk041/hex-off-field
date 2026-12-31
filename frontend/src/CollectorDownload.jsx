@@ -41,14 +41,15 @@ export default function CollectorDownload() {
       <span className="profile-tool-icon" aria-hidden="true"><MonitorDown /></span>
       <div className="profile-tool-label">
         <h2 id="collector-title">房主采集器</h2>
-        <p>房主在玩 LOL 的电脑运行 · Windows 64 位</p>
+        <p>优先使用桌面客户端，自动采集并弹出选牌提醒。网页采集器仅作为备用方案，运行期间请勿关闭。</p>
       </div>
-      <a className="button profile-tool-download" href="/downloads/HexOffField-Collector.cmd" download="HexOffField-Collector.cmd"><Download aria-hidden="true" />下载</a>
+      <a className="button profile-tool-download" href="/downloads/HexOffField-Setup-x64.exe" download><Download aria-hidden="true" />下载桌面客户端</a>
     </div>
     <details className="profile-pairing">
       <summary>手动配对<ChevronDown aria-hidden="true" /></summary>
       <div className="profile-pairing-content">
-        <p>在采集器窗口按 P，输入生成的配对码。配对码 5 分钟内有效。</p>
+        <p>暂时只能使用网页采集器时，再下载命令行备用采集器。它必须保持运行，配对码 5 分钟内有效。</p>
+        <a className="button quiet" href="/downloads/HexOffField-Collector.cmd" download>下载备用采集器</a>
         <button type="button" className="button secondary" disabled={busy} onClick={generate}>{busy ? '生成中…' : '生成配对码'}</button>
         {error && <p role="alert" className="error">{error}</p>}
         {pairing && <div className="profile-pair-code">

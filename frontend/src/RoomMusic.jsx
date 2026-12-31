@@ -7,6 +7,7 @@ import { timeoutSignal } from './request-timeout.js'
 
 const preferenceKey = 'hexofffield.room-music'
 const volumeKey = `${preferenceKey}.volume`
+const loginVolumeKey = `${preferenceKey}.login-volume`
 const playedKey = 'hexofffield.last-room-music'
 const cueDuration = 60_000
 const cues = {
@@ -27,12 +28,21 @@ function readVolume() {
     const saved = Number(localStorage.getItem(volumeKey))
     if (Number.isInteger(saved) && saved > 0 && saved <= 100) return saved
   } catch { /* Storage may be disabled. */ }
-  return 10
+  return 20
+}
+
+function readLoginVolume() {
+  try {
+    const saved = Number(localStorage.getItem(loginVolumeKey))
+    if (Number.isInteger(saved) && saved >= 0 && saved <= 100) return saved
+  } catch { /* Storage may be disabled. */ }
+  return 5
 }
 
 export function RoomMusicProvider({ room, loginScreen, children }) {
   const [enabled, setEnabled] = useState(readPreference)
   const [volume, setVolume] = useState(readVolume)
+  const [loginVolume, setLoginVolume] = useState(readLoginVolume)
   const [blocked, setBlocked] = useState(false)
   const [cueVolume, setCueVolume] = useState(null)
   const cuePlaying = cueVolume != null
@@ -109,9 +119,9 @@ export function RoomMusicProvider({ room, loginScreen, children }) {
   }, [clearCue])
 
   useEffect(() => {
-    background.current.volume = volume / 100
+    background.current.volume = (loginScreen ? loginVolume : volume) / 100
     audio.current.volume = arrival.current.volume = (cueVolume ?? volume) / 100
-  }, [volume, cueVolume])
+  }, [volume, loginVolume, loginScreen, cueVolume])
 
   useEffect(() => {
     if (loginScreen && enabled) playBackground()
@@ -158,7 +168,7 @@ export function RoomMusicProvider({ room, loginScreen, children }) {
     clearCue()
     const { provider, id, offset, arrival: hasArrival } = cues[fresh[0].kind]
     // 临时插播不改写用户的登录曲开关和音量。
-    const level = preferences.current.enabled ? preferences.current.volume : 10
+    const level = preferences.current.enabled ? (loginScreen ? loginVolume : preferences.current.volume) : 10
     audio.current.volume = arrival.current.volume = level / 100
     const arrivalRemaining = hasArrival ? Math.max(0, 12_000 - (serverNow - fresh[0].at)) : 0
     const cue = { controller: new AbortController(), offset, started: false, introEndsAt: performance.now() + arrivalRemaining }
@@ -182,7 +192,7 @@ export function RoomMusicProvider({ room, loginScreen, children }) {
     }).catch(() => {
       if (activeCue.current === cue) failCue()
     })
-  }, [boundAt, cityAt, city, code, serverNow, clearCue, failCue, playCue])
+  }, [boundAt, cityAt, city, code, serverNow, clearCue, failCue, playCue, loginScreen, loginVolume])
 
   function changeEnabled(next) {
     if (activeCue.current) {
@@ -207,12 +217,15 @@ export function RoomMusicProvider({ room, loginScreen, children }) {
       if (blocked) void playCue()
       return
     }
-    setVolume(value)
+    if (loginScreen) {
+      setLoginVolume(value)
+      try { localStorage.setItem(loginVolumeKey, String(value)) } catch { /* Keep current setting in memory. */ }
+    } else setVolume(value)
     if (!enabled || blocked) changeEnabled(true)
     try { localStorage.setItem(volumeKey, String(value)) } catch { /* Keep the current setting in memory. */ }
   }
 
-  return <RoomMusic.Provider value={{ enabled: enabled || cuePlaying, blocked, changeEnabled, volume: cueVolume ?? volume, changeVolume, loginScreen, cuePlaying }}>
+  return <RoomMusic.Provider value={{ enabled: enabled || cuePlaying, blocked, changeEnabled, volume: cueVolume ?? (loginScreen ? loginVolume : volume), changeVolume, loginScreen, cuePlaying }}>
     <audio ref={arrival} src={arrivalSound} hidden preload="none" />
     <audio ref={background} src={loginScreen ? backgroundTrack : undefined} hidden loop preload="none" onPlaying={() => setBlocked(false)} />
     <audio ref={audio} hidden preload="none" onLoadedMetadata={event => {

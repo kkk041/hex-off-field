@@ -169,3 +169,8 @@ pub fn desktop_exit(app: tauri::AppHandle) {
     app.state::<Collector>().stop();
     app.exit(0);
 }
+
+#[tauri::command]
+pub fn desktop_hide_window(app: tauri::AppHandle) -> Result<(), String> {
+    app.get_webview_window("main").ok_or("找不到主窗口。".to_owned())?.hide().map_err(|error| error.to_string())
+}

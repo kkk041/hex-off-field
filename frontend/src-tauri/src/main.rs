@@ -20,7 +20,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             collector::collector_stop,
             updates::desktop_check_update,
             updates::desktop_install_update,
-            updates::desktop_exit
+            updates::desktop_exit,
+            updates::desktop_hide_window
         ])
         .build(tauri::generate_context!())?
         .run(|app, event| {

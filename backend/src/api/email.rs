@@ -15,6 +15,7 @@ fn expired_and_exhausted_codes_fail() {
 }
 use lettre::{
     AsyncSmtpTransport, AsyncTransport, Message, Tokio1Executor,
+    message::header::ContentType,
     transport::smtp::authentication::{Credentials as Login, Mechanism},
 };
 use serde_json::{Value, json};
@@ -151,9 +152,11 @@ pub(crate) fn transport() -> Result<AsyncSmtpTransport<Tokio1Executor>, &'static
 }
 async fn deliver(email: &str, kind: Purpose, code: &str) -> ApiResult<()> {
     let title = kind.title();
+    let html = format!(r#"<!doctype html><html lang="zh-CN"><body style="margin:0;background:#0b1724;color:#eaf4fb;font-family:Arial,'Microsoft YaHei',sans-serif"><div style="max-width:560px;margin:32px auto;padding:28px;background:#122337;border:1px solid #28445d;border-radius:16px"><div style="font-size:20px;font-weight:700;letter-spacing:.02em">HexOffField</div><p style="margin:28px 0 8px;color:#9fc0d8;font-size:13px">{title}</p><h1 style="margin:0 0 18px;font-size:24px">你的邮箱验证码</h1><div style="padding:18px;text-align:center;background:#0b1724;border:1px solid #38617c;border-radius:12px;color:#8ee7ce;font-size:34px;font-weight:700;letter-spacing:8px">{code}</div><p style="margin:18px 0 4px;color:#b9cada;font-size:14px">验证码 5 分钟内有效，仅可使用一次。</p><p style="margin:0;color:#8298aa;font-size:12px">请勿将验证码告诉任何人。如非本人操作，请忽略这封邮件。</p></div></body></html>"#);
     let message=Message::builder().from(format!("HexOffField <{SENDER}>").parse().map_err(|_|unavailable())?)
  .to(email.parse().map_err(|_|unavailable())?).subject(format!("【HexOffField】{title}验证码"))
- .body(format!("你正在 HexOffField {title}。\r\n\r\n验证码为 {code}，5 分钟内有效，仅可使用一次。\r\n请勿将验证码告诉任何人。如非本人操作，请忽略这封邮件。")).map_err(|_|unavailable())?;
+ .header(ContentType::TEXT_HTML)
+ .body(html).map_err(|_|unavailable())?;
     if cfg!(test) {
         return Ok(());
     }

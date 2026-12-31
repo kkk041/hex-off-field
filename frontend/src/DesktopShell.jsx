@@ -1,4 +1,6 @@
-import { Gamepad2, LogOut, Settings } from 'lucide-react'
+import { useEffect, useState } from 'react'
+import { invoke } from '@tauri-apps/api/core'
+import { Gamepad2, LogOut, Settings, X } from 'lucide-react'
 import ThemeIcon from './ThemeIcons.jsx'
 import Avatar from './Avatar.jsx'
 import { DesktopUpdateButton } from './DesktopUpdates.jsx'
@@ -15,6 +17,16 @@ const navigation = [
 ]
 
 export default function DesktopShell({ screen, user, room, pending, collectorStatus, logout, openSettings, children }) {
+  const [draftReminder, setDraftReminder] = useState(false)
+  const [exitPrompt, setExitPrompt] = useState(false)
+  useEffect(() => {
+    const onDraft = () => {
+      try { if (localStorage.getItem('hexofffield.desktop-draft-reminder') === 'never') return } catch { /* Continue with the reminder. */ }
+      setDraftReminder(true)
+    }
+    window.addEventListener('hexofffield-draft-reminder', onDraft)
+    return () => window.removeEventListener('hexofffield-draft-reminder', onDraft)
+  }, [])
   const active = screen === 'lobby' ? 'room' : screen
   const [connection, connectionDetail] = {
     ready: ['LOL 已连接', '已连接这台电脑上的 LOL，可以同步队伍和战绩。'],
@@ -50,10 +62,26 @@ export default function DesktopShell({ screen, user, room, pending, collectorSta
           <a className="desktop-identity" href="#profile" aria-label="个人中心" title={user.nickname}>
             <Avatar person={user} /><span>{user.nickname}</span>
           </a>
-          <button className="button quiet icon-button" onClick={logout} disabled={!!pending} title="退出登录" aria-label="退出登录"><LogOut aria-hidden="true" /></button>
+          <button className="button quiet icon-button" onClick={() => {
+            try {
+              if (localStorage.getItem('hexofffield.exit-prompt') === 'never') return void invoke('desktop_hide_window')
+            } catch { /* Show the prompt when storage is unavailable. */ }
+            setExitPrompt(true)
+          }} disabled={!!pending} title="退出应用" aria-label="退出应用"><LogOut aria-hidden="true" /></button>
         </div>
       </header>}
       {children}
     </div>
+    {draftReminder && <aside className="desktop-toast" role="status">
+      <div><strong>别忘了选局外海克斯</strong><span>已经进入选人阶段，先锁定海克斯再开局。</span></div>
+      <button type="button" className="button primary" onClick={() => { setDraftReminder(false); window.dispatchEvent(new Event('hexofffield-open-draft')) }}>去选牌</button>
+      <button type="button" className="button quiet icon-button" title="下次不再提醒" aria-label="下次不再提醒" onClick={() => { try { localStorage.setItem('hexofffield.desktop-draft-reminder', 'never') } catch {} setDraftReminder(false) }}><X /></button>
+    </aside>}
+    {exitPrompt && <dialog className="desktop-exit-dialog" open>
+      <h2>要怎么离开 HexOffField？</h2>
+      <p>缩小到托盘后，采集器仍会继续运行。以后可在这里重新打开窗口。</p>
+      <label><input type="checkbox" onChange={event => { try { localStorage.setItem('hexofffield.exit-prompt', event.currentTarget.checked ? 'never' : 'ask') } catch {} }} /> 下次不再提醒，直接缩小到托盘</label>
+      <div className="desktop-update-actions"><button type="button" className="button quiet" onClick={() => setExitPrompt(false)}>取消</button><button type="button" className="button secondary" onClick={() => { setExitPrompt(false); void invoke('desktop_hide_window') }}>缩小到托盘</button><button type="button" className="button primary" onClick={() => void invoke('desktop_exit')}>退出应用</button></div>
+    </dialog>}
   </div>
 }

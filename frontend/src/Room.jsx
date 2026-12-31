@@ -292,7 +292,6 @@ export default function Room({ room, user, pending, error: actionError, syncErro
     clearError()
     setMemberAction(action)
   }
-  const canStart = owner && !choosing && !draft?.prepared && !targetSelectionClosed(room.gameflow?.phase)
   const farewellActive = room.farewellActive || (draft?.city === 'perfectFarewell' && !draft.settled)
   const notices = { unpaired: desktop ? '确认游戏账号后，即可自动同步对局。' : '同局队友开着桌面版，就能同步战绩。全员用网页时，由房主启动采集器。', offline: '暂时连不上游戏客户端，恢复后会继续同步。', waitingForLol: '等待国服 LOL 客户端登录。', accountMismatch: '当前 LOL 账号与所选账号不同，请到个人中心切换。', identityConflict: '请检查游戏昵称和标签。' }
   useEffect(() => {
@@ -323,6 +322,14 @@ export default function Room({ room, user, pending, error: actionError, syncErro
     if (selected) setModalOpen(false)
   }, [selected?.id, draft?.id])
   useEffect(() => {
+    const open = () => setModalOpen(true)
+    window.addEventListener('hexofffield-open-draft', open)
+    return () => window.removeEventListener('hexofffield-open-draft', open)
+  }, [])
+  useEffect(() => {
+    if (desktop && canChoose && !selected) window.dispatchEvent(new Event('hexofffield-draft-reminder'))
+  }, [canChoose, desktop, selected?.id, draft?.id])
+  useEffect(() => {
     if (memberAction && !managedMember) setMemberAction(null)
   }, [memberAction, managedMember])
   useEffect(() => {
@@ -344,10 +351,6 @@ export default function Room({ room, user, pending, error: actionError, syncErro
   async function enableFarewell() {
     if (await act('farewell', '/rooms/cities/perfect-farewell', { roomCode: room.code, confirmed: true })) closeFarewell()
   }
-  function startRound() {
-    void act('draft-start', '/rooms/draft/start', { roomCode: room.code, previousRoundId: room.draft?.id ?? null, manual: true })
-  }
-
   const flow = <GameflowStatus gameflow={room.gameflow} latestGame={room.latestGame} syncError={syncError}
         partyCount={knownParty ? inParty : null} memberCount={room.members.length} />
   const invite = <div className="room-invite"><div><label htmlFor="room-code">房间码</label><input id="room-code" ref={codeRef} value={room.code} readOnly /></div><button className="button quiet icon-button" type="button" onClick={copy} aria-label="复制房间码" title="复制房间码">{copyStatus === '已复制' ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}</button><span className="visually-hidden" role="status">{copyStatus}</span></div>
@@ -442,7 +445,6 @@ export default function Room({ room, user, pending, error: actionError, syncErro
             {owner && <RoomRules key={room.code} code={room.code}/>}
             {farewell}{notice}
             </div></details>
-            {canStart && <button type="button" className="button primary" onClick={() => startRound()} disabled={!!pending}><ThemeIcon name="cards" />{pending === 'draft-start' ? '正在发牌…' : '手动发牌'}</button>}
             {canChoose && <button type="button" className="button primary" onClick={() => setModalOpen(true)}>选择海克斯</button>}{leave}</div>
         </header>
         {choosing && <div className="room-team-flow">{progress}</div>}

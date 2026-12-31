@@ -98,6 +98,15 @@ function Auth({ pending, error, submit, clearError }) {
   useEffect(() => { sessionStorage.removeItem('password-changed') }, [])
   const [register, setRegister] = useState(false)
   const [showPassword, setShowPassword] = useState(false)
+  const [rememberPassword, setRememberPassword] = useState(() => {
+    try { return localStorage.getItem('hexofffield.remember-login') === 'yes' } catch { return false }
+  })
+  const savedLogin = (() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('hexofffield.saved-login') || 'null')
+      return saved && saved.expiresAt > Date.now() ? saved : null
+    } catch { return null }
+  })()
 
   function switchMode(next) {
     if (register === next) return
@@ -132,7 +141,7 @@ function Auth({ pending, error, submit, clearError }) {
         </div>
         <ValidatedForm key={String(register)} className="auth-form" onSubmit={onSubmit} onChange={clearError}>
           <label htmlFor="username">账号</label>
-          <input id="username" name="username" autoComplete="username" autoCapitalize="none" spellCheck={false}
+          <input id="username" name="username" defaultValue={savedLogin?.username ?? ''} autoComplete="username" autoCapitalize="none" spellCheck={false}
             placeholder={register ? '3–24 位字母、数字或下划线' : '输入账号'} required maxLength={24}
             pattern={register ? '[A-Za-z0-9_]{3,24}' : undefined} />
           {register && <>
@@ -150,7 +159,7 @@ function Auth({ pending, error, submit, clearError }) {
             {!register && <button type="button" disabled={!!pending} onClick={() => { setReset(true); clearError(); setChanged(false); setShowPassword(false) }}>忘记密码？</button>}
           </div>
           <div className="password-field">
-            <input id="password" name="password" type={showPassword ? 'text' : 'password'} required maxLength={128}
+            <input id="password" name="password" defaultValue={!register ? savedLogin?.password ?? '' : ''} type={showPassword ? 'text' : 'password'} required maxLength={128}
               minLength={register ? 8 : undefined} autoComplete={register ? 'new-password' : 'current-password'}
               placeholder={register ? '至少 8 个字符' : '输入密码'} />
             <button className="button quiet icon-button" type="button" aria-label={showPassword ? '隐藏密码' : '显示密码'}
@@ -158,6 +167,10 @@ function Auth({ pending, error, submit, clearError }) {
               {showPassword ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
             </button>
           </div>
+          {!register && <label className="remember-login"><input type="checkbox" name="rememberPassword" checked={rememberPassword} onChange={event => {
+            setRememberPassword(event.currentTarget.checked)
+            try { localStorage.setItem('hexofffield.remember-login', event.currentTarget.checked ? 'yes' : 'no') } catch { /* Optional preference. */ }
+          }} /> <span>记住密码 30 天</span></label>}
           {error && <p className="error" role="alert">{error}</p>}
           <button type="submit" className="button primary submit" disabled={!!pending}>
             {pending ? (register ? '正在注册…' : '正在登录…') : (register ? '注册并登录' : '登录')}
@@ -332,9 +345,18 @@ function LiveApp({ showHistory, historySelection, showAdmin, showLibrary, showPr
       const result = await request(path, body, draftAction ? timeoutSignal(5000) : undefined)
       setState(result)
       setSyncError(false)
+      if (action === 'login') {
+        try {
+          if (body.rememberPassword) localStorage.setItem('hexofffield.saved-login', JSON.stringify({ username: body.username, password: body.password, expiresAt: Date.now() + 30 * 24 * 60 * 60 * 1000 }))
+          else localStorage.removeItem('hexofffield.saved-login')
+        } catch { /* Login still succeeds when storage is unavailable. */ }
+      }
       if (action === 'join' || action === 'logout') setCode('')
       return true
     } catch (failure) {
+      if (action === 'login' && failure.status === 401) {
+        try { localStorage.removeItem('hexofffield.saved-login') } catch { /* Ignore storage failures. */ }
+      }
       const identityError = action === 'bind' ? identityErrors[failure.status] : null
       setError({ action, code: failure.code, roundId: draftAction ? body.roundId : undefined, message: identityError ?? failure.message })
       syncDraft = draftAction && failure.status !== 401

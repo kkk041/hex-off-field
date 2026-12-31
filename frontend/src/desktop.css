@@ -69,6 +69,16 @@
   font-size: 14px;
 }
 .desktop-identity:hover { color: var(--accent); }
+.desktop-toast { position: fixed; z-index: 20; right: 20px; bottom: 20px; display:flex; align-items:center; gap:12px; max-width:440px; padding:13px 14px; border:1px solid color-mix(in srgb, var(--accent) 45%, var(--line)); border-radius:12px; background:color-mix(in srgb, var(--paper) 96%, transparent); box-shadow:0 14px 38px #0005; }
+.desktop-toast > div { display:grid; gap:3px; min-width:0; }
+.desktop-toast strong { font-size:13px; }
+.desktop-toast span { color:var(--muted); font-size:12px; }
+.desktop-toast .icon-button { flex:none; min-width:32px; padding:6px; }
+.desktop-exit-dialog { position:fixed; inset:50% auto auto 50%; transform:translate(-50%,-50%); width:min(440px,calc(100vw - 32px)); padding:22px; border:1px solid var(--line); border-radius:14px; background:var(--paper); color:var(--ink); box-shadow:0 24px 80px #0008; }
+.desktop-exit-dialog::backdrop { background:#06111d99; }
+.desktop-exit-dialog h2 { margin:0 0 8px; font-size:18px; }
+.desktop-exit-dialog p { margin:0 0 16px; color:var(--muted); font-size:13px; }
+.desktop-exit-dialog label { display:flex; gap:8px; align-items:center; color:var(--muted); font-size:12px; }
 .desktop-identity .avatar { width: 30px; height: 30px; }
 .desktop-identity span { max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .desktop-tools-actions .button { min-width: 34px; min-height: 34px; }

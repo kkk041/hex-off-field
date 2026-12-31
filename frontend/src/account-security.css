@@ -21,6 +21,9 @@
 #root .music-login .music-toggle { background:#0a182cec; color:white; border:1px solid #fff9; width:40px; height:40px; border-radius:50%; }
 #root .music-login .music-toggle svg { width:23px; height:23px; }
 #root .music-login .music-toggle[aria-pressed=true] { background:var(--ui-primary); }
+#root .music-login .music-toggle { box-shadow: 0 5px 18px #06111d66; border-color: color-mix(in srgb, var(--ui-primary) 55%, white); }
+.remember-login { display:flex; align-items:center; gap:8px; margin-top:2px; color:var(--muted); font-size:12px; cursor:pointer; }
+.remember-login input { accent-color:var(--ui-primary); }
 @media(max-width:900px){
   .auth-home .auth-intro h2 { font-size:36px; }
   .auth-home .auth-intro p { font-size:16px; }
