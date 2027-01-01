@@ -1,4 +1,17 @@
-.sync-login { min-height:100dvh; background:rgb(var(--classic-panel, 23 26 33)); color:var(--ink); }
+.sync-status-window { position:fixed; inset:0; min-height:100dvh; overflow:hidden; color:var(--ink); background:rgb(var(--classic-panel, 23 26 33) / 94%); }
+.sync-status-window::before { content:''; position:absolute; inset:0; z-index:0; pointer-events:none; background:var(--bridge-scene) center/cover no-repeat; opacity:.15; }
+.sync-status-window > * { position:relative; z-index:1; }
+.sync-status-window header { display:flex; align-items:center; height:40px; padding:2px 8px 0 17px; gap:2px; color:var(--muted); }
+.sync-status-window header > div { flex:1; align-self:stretch; }
+.sync-status-window section { display:flex; align-items:center; gap:14px; padding:18px 20px 12px; }
+.sync-status-window section strong { display:block; font-size:16px; font-weight:650; }
+.sync-status-window section p { margin:5px 0 3px; color:var(--muted); font-size:12px; line-height:1.45; }
+.sync-status-window section small { color:var(--muted); font-size:11px; }
+.sync-status-window footer { padding:8px 20px 13px; border-top:1px solid color-mix(in srgb,var(--ink) 12%,transparent); color:var(--muted); font-size:11px; }
+.sync-status-window footer span[data-connected=true] { color:#78d9bd; }
+.collector-mark { display:grid; place-items:center; width:42px; height:42px; flex:none; border-radius:12px; background:color-mix(in srgb,var(--accent) 14%,transparent); color:var(--accent); }
+.collector-mark svg { width:24px; height:24px; }
+
 .sync-login header { display:flex; align-items:center; justify-content:flex-end; padding:4px 8px; }
 .sync-login form { display:grid; padding:6px 32px 21px; gap:14px; }
 .sync-login h1 { font:600 20px "Segoe UI","Microsoft YaHei",sans-serif; line-height:1.4; margin:0 0 3px; font-weight:600; }
