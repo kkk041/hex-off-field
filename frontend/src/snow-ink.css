@@ -2371,4 +2371,36 @@
   .room-collector-indicator:hover .room-collector-tooltip,.room-collector-indicator:focus-within .room-collector-tooltip { display: block; }
   .room-team-card > header { gap: 10px; padding-top: 10px; }
   .room-team-card[data-compact] .room-member-rows { padding-block: 8px 12px; }
+}/* Built-in daylight palette. */
+:root[data-site-theme="light"] {
+  --bg: #e8f0f1; --paper: #f7fbfb; --raised: #e5eff0; --ink: #17272c; --muted: #587078;
+  --line: #b7c9cc; --control-line: #91aaaf; --danger: #b4233b; --stage: #eef5f5;
+  --stage-ink: #17272c; --stage-muted: #587078; --stage-line: #b7c9cc;
+  --site-surface-opacity: 80%; --site-glass: rgb(247 251 251 / 88%); --site-inset: rgb(255 255 255 / 92%);
+  --site-raised: #dcebed; --snow-panel: rgb(247 251 251 / 88%); --snow-panel-strong: #f7fbfb;
+  --ui-panel: #f7fbfb; --ui-raised: #e5eff0; --ui-input: #fff; --ui-border: #b7c9cc;
+  --ui-divider: #d3e0e2; --ui-hover: #dcebed; --scroll-thumb: #8eaaaf;
 }
+:root[data-site-theme="light"] body { background:var(--bg); color:var(--ink); }
+:root[data-site-theme="light"] #root::before {
+  background: linear-gradient(rgb(238 247 247 / 72%),rgb(238 247 247 / 72%)),var(--bridge-scene) center / cover no-repeat #e8f0f1;
+}
+:root[data-site-theme="light"] .profile-settings-app,
+:root[data-site-theme="light"] .profile-settings-group,
+:root[data-site-theme="light"] .profile-visuals,
+:root[data-site-theme="light"] .profile-effect,
+:root[data-site-theme="light"] .profile-tools { color:var(--ink); border-color:var(--line); }
+:root[data-site-theme="light"] .profile-settings-sidebar,
+:root[data-site-theme="light"] .profile-settings-title,
+:root[data-site-theme="light"] .profile-settings-group,
+:root[data-site-theme="light"] .profile-tools { background:rgb(255 255 255 / 82%); }
+:root[data-site-theme="light"] .profile-settings-navigation button { color:var(--muted); }
+:root[data-site-theme="light"] .profile-settings-navigation button[aria-current="page"] { color:var(--accent); background:#dcebed; }
+:root[data-site-theme="light"] .profile-tool-icon { background:#dcebed; color:#176c73; }
+:root[data-site-theme="light"] .profile-tool-label p,
+:root[data-site-theme="light"] .profile-field,
+:root[data-site-theme="light"] .profile-pairing,
+:root[data-site-theme="light"] .client-preferences label { color:var(--muted); }
+:root[data-site-theme="light"] .profile-tool-download,
+:root[data-site-theme="light"] .profile-edit-trigger { color:#15555d; background:#e5f2f3; border-color:#9fc4c7; }
+:root[data-site-theme="light"] .profile-edit-form { background:#f2f8f8; border-color:var(--line); }

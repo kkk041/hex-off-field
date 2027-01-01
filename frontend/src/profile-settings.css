@@ -171,4 +171,17 @@
 .desktop-storage p { font-size: 13px; overflow-wrap: anywhere; margin: 6px 0; color: var(--muted); }
 .desktop-storage p[role=status] { color: var(--accent); }
 .desktop-storage p[role=alert] { color: var(--danger); }
-.desktop-storage > div { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }
+.desktop-storage > div { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }/* Compact settings layout shared by web and desktop. */
+.profile-settings-app { max-width:1120px; margin:0 auto; border:1px solid color-mix(in srgb,var(--line) 78%,transparent); border-radius:12px; background:color-mix(in srgb,var(--paper) 68%,transparent); box-shadow:0 18px 55px #06121d42; overflow:hidden; }
+.profile-settings-sidebar { background:color-mix(in srgb,var(--paper) 82%,transparent); border-right:1px solid var(--line); }
+.profile-settings-person { padding:22px 20px; border-bottom:1px solid var(--line); }
+.profile-settings-navigation { padding:10px; }
+.profile-settings-navigation button { min-height:42px; border-radius:7px; }
+.profile-settings-content { min-width:0; }
+.profile-settings-title { padding:22px 28px 16px; border-bottom:1px solid var(--line); background:color-mix(in srgb,var(--paper) 60%,transparent); }
+.profile-settings-title h1 { font-size:23px; letter-spacing:0; }
+.profile-settings-section { padding:18px 24px 24px; }
+.profile-settings-group { border:1px solid var(--line); border-radius:10px; background:color-mix(in srgb,var(--paper) 70%,transparent); }
+.profile-setting-row { min-height:58px; padding-inline:16px; }
+.profile-tools { margin:14px 0 0; }
+@media (max-width:720px) { .profile-settings-app{border-radius:9px;} .profile-settings-title{padding:18px 17px 13px;} .profile-settings-section{padding:13px;} }

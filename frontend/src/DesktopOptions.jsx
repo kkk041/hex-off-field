@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { FolderOpen, Undo2, Minimize2, Power, Trash2, X } from 'lucide-react'
+import { FolderOpen, Undo2, Minimize2, Minus, Power, Trash2, X } from 'lucide-react'
 import { desktop } from './api.js'
 import './draft-window.css'
 
@@ -47,10 +47,13 @@ export function restoreDraft() {
 
 export function DraftPreference() {
   const [off, setOff] = useState(() => !popups())
-  return <label className="draft-pref"><input type="checkbox" checked={off} onChange={event => {
+  return <><label className="draft-pref"><input type="checkbox" checked={off} onChange={event => {
     setOff(event.target.checked)
     localStorage.setItem(popupKey, event.target.checked ? 'never' : 'on')
   }}/>下次不弹出</label>
+    <button type="button" className="draft-minimize window-tool" aria-label="最小化选牌窗口" title="最小化选牌窗口"
+      onClick={() => windowAction('minimize')}><Minus aria-hidden="true"/></button>
+  </>
 }
 
 function StorageLocation() {
