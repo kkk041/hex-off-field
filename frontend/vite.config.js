@@ -47,7 +47,11 @@ export default defineConfig(({ mode }) => {
     configurePreviewServer(server) { server.middlewares.use(musicApi) },
   }
   return {
-    plugins: [react(), music, localCollectorDownload(), localUpdates({ manageBackend: !apiTarget })],
+    plugins: [mode === 'collector' && {
+      name: 'standalone-collector',
+      transformIndexHtml: { order: 'pre', handler: html => html.replace('/src/main.jsx', '/src/collector-main.jsx')
+        .replace('<head>', '<head><meta name="hexofffield-collector-entry" content="standalone">') },
+    }, react(), music, localCollectorDownload(), localUpdates({ manageBackend: !apiTarget })],
     server: {
       host: '127.0.0.1', port: 5173, strictPort: true, proxy, allowedHosts,
       headers: { 'Cache-Control': 'no-store' },

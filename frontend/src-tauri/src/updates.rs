@@ -72,6 +72,9 @@ pub async fn desktop_check_update(
     api: tauri::State<'_, Api>,
     state: tauri::State<'_, Updates>,
 ) -> Result<UpdateInfo, String> {
+    if crate::windows::collector_mode() {
+        return Err("请从官网下载独立采集器".into());
+    }
     let _operation = state.begin()?;
     let endpoint = format!("{}/api/desktop/update", api.origin())
         .parse()

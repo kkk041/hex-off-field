@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "build:collector": "vite build --mode collector --outDir dist-collector",
     "preview": "vite preview",
     "desktop:collector": "powershell -NoProfile -ExecutionPolicy Bypass -File src-tauri/build-collector.ps1",
     "desktop:dev": "npm run desktop:collector && tauri dev",

@@ -1,19 +1,24 @@
 import { useEffect, useRef, useState } from 'react'
 import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
-import { Minimize2, Power, Trash2, X } from 'lucide-react'
+import { FolderOpen, Undo2, Minimize2, Power, Trash2, X } from 'lucide-react'
 import { desktop } from './api.js'
+import './draft-window.css'
 
 const closeKey = 'hexofffield.window-close'
 const popupKey = 'hexofffield.desktop-draft-reminder'
 const mode = () => localStorage.getItem(closeKey) || 'ask'
-const popups = () => localStorage.getItem(popupKey) !== 'never'
+export const popups = () => localStorage.getItem(popupKey) !== 'never'
 export const windowAction = action => invoke('window_action', { action })
-export function useDraftWindow(room, user, screen) {
+export function draftKey(room, user) {
   const draft = room?.draft
   const canPick = !!user && !room?.spectating && !draft?.settled && draft?.locked < draft?.participants &&
     !!draft?.options?.length && !draft.selections?.some(s => s.userId === user.id)
-  const key = canPick ? [room.code, draft.id, user.id].join('/') : null
+  return canPick ? [room.code, draft.id, user.id].join('/') : null
+}
+
+export function useDraftWindow(room, user, screen) {
+  const key = draftKey(room, user)
   const shown = useRef(null)
   useEffect(() => {
     if (!key) return
@@ -37,9 +42,7 @@ export function useDraftWindow(room, user, screen) {
 export function restoreDraft() {
   if (!document.body.dataset.floating) return
   delete document.body.dataset.floating
-  void windowAction('restore').then(() => {
-    if (document.body.dataset.mini === 'true') return windowAction('mini')
-  }).catch(() => {})
+  void windowAction('restore').catch(() => {})
 }
 
 export function DraftPreference() {
@@ -47,7 +50,29 @@ export function DraftPreference() {
   return <label className="draft-pref"><input type="checkbox" checked={off} onChange={event => {
     setOff(event.target.checked)
     localStorage.setItem(popupKey, event.target.checked ? 'never' : 'on')
-  }}/>下次不弹出桌面浮窗</label>
+  }}/>下次不弹出</label>
+}
+
+function StorageLocation() {
+  const [data, setData] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  function run(action) {
+    setBusy(true)
+    setError('')
+    invoke(action).then(setData).catch(failure => setError(String(failure))).finally(() => setBusy(false))
+  }
+  useEffect(() => { run('storage_info') }, [])
+  return <div className="desktop-storage">
+    <h2>本机数据与缓存</h2>
+    {data && <p>{data.active}</p>}
+    {data?.pending && <p role="status">下次启动后使用 {data.pending}</p>}
+    {!!(error || data?.pending && data.warning) && <p role="alert">{error || data.warning}</p>}
+    <div>
+      <button className="button quiet" disabled={busy} onClick={() => run('choose_storage')}><FolderOpen/>更改位置</button>
+      {data?.pending && <button className="button quiet" disabled={busy} onClick={() => run('reset_storage')}><Undo2/>撤销更改</button>}
+    </div>
+  </div>
 }
 
 export function ClientPreferences() {
@@ -67,10 +92,11 @@ export function ClientPreferences() {
     <button className="button quiet" onClick={() => invoke('credentials', { action: 'clear' })
       .then(() => setStatus('已清除')).catch(() => setStatus('无法清除，请重试'))}><Trash2 size={15}/>清除本机记住的密码</button>
     <small role="status">{status}</small>
+    <StorageLocation/>
   </section>
 }
 
-export function ClosePrompt() {
+export function ClosePrompt({ collector = false }) {
   const dialog = useRef(null)
   const [always, setAlways] = useState(false)
   const [failure, setFailure] = useState(false)
@@ -94,7 +120,7 @@ export function ClosePrompt() {
   return <dialog ref={dialog} className="desktop-exit-dialog" aria-labelledby="close-label" onClose={() => setAlways(false)}>
     <button className="button quiet icon-button" style={{float:'right'}} aria-label="取消" onClick={() => dialog.current.close()}><X/></button>
     <h2 id="close-label">还要继续同步对局吗？</h2>
-    <p>缩小到托盘后仍会同步战绩。点击任务栏右下角的图标就能回来。</p>
+    <p>缩小到托盘后仍会同步战绩。点击托盘图标可打开{collector ? '采集器' : '主界面'}。</p>
     <label><input type="checkbox" checked={always} onChange={e => setAlways(e.target.checked)}/>记住这次选择，下次不再询问</label>
     {failure && <p role="alert">操作失败，请重试。</p>}
     <div className="desktop-update-actions">

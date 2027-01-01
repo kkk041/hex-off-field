@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { Channel, invoke } from '@tauri-apps/api/core'
-import { ArrowDownToLine, RefreshCw } from 'lucide-react'
+import { ArrowDownToLine, RefreshCw, Minus, X } from 'lucide-react'
 import './desktop-updates.css'
 
 const UpdateContext = createContext(null)
@@ -104,6 +104,10 @@ export default function DesktopUpdates({ children }) {
   const showApp = checked && !required
   return <UpdateContext.Provider value={{ open: () => void check(true) }}>
     {showApp ? children : <main className="desktop-update-start" aria-live="polite">
+      <div className="desktop-start-tools" data-tauri-drag-region="">
+        <button type="button" className="window-tool" aria-label="最小化" title="最小化" onClick={() => invoke('window_action', { action:'minimize' })}><Minus/></button>
+        <button type="button" className="window-tool" data-danger="true" aria-label="关闭" title="关闭" onClick={() => invoke('window_action', { action:'close' })}><X/></button>
+      </div>
       <img src={`${import.meta.env.BASE_URL}hexofffield-logo.png`} width="56" height="56" alt="" />
       <h1>HexOffField</h1>
       <p>{required ? '更新后继续开黑' : phase === 'error' ? error : '正在检查版本…'}</p>

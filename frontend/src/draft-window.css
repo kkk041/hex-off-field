@@ -1,0 +1,92 @@
+/* Both native hosts dedicate the entire frameless viewport to the draft.
+   The normal in-room dialog and web page keep their existing dimensions. */
+body:is([data-floating],[data-mini=true]):has(.room-draft-dialog[open]) {
+  overflow: hidden;
+  background: #161b24;
+}
+html:has(body:is([data-floating],[data-mini=true]) .room-draft-dialog[open]) {
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
+body:is([data-floating],[data-mini=true]):has(.room-draft-dialog[open]) #root {
+  visibility: hidden;
+  overflow: hidden;
+  height: 100dvh;
+}
+body:is([data-floating],[data-mini=true]) #root :is(dialog[open],.ui-select-menu) {
+  visibility: visible;
+}
+body:is([data-floating],[data-mini=true]) #root .room-draft-dialog[open] {
+  position: fixed;
+  inset: 0;
+  box-sizing: border-box;
+  margin: 0;
+  width: 100dvw;
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  padding: 14px 21px 12px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: rgb(var(--classic-panel, 23 27 36));
+  color: var(--ink);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  overflow: auto;
+  scrollbar-gutter: auto;
+  &::backdrop { background: #161b24; backdrop-filter: none; }
+  & > .archmage { max-height: 22vh; overflow: auto; flex: none; margin: 0 0 6px; }
+  & > .hex-draft { margin: 0; display: flex; flex-direction: column; flex: 1; min-height: 0; }
+  & .hex-draft > :not(.hex-options) { flex-shrink: 0; }
+  & .hex-header { display:flex; gap: 14px; align-items: center; min-height: 38px; user-select:none; }
+  & .hex-header > div { display: flex; gap: 14px; align-items: baseline; margin-right: auto; pointer-events: none; }
+  & .hex-header h2 { font: 600 20px/1.4 "Microsoft YaHei",sans-serif; margin: 0; }
+  & .hex-header p { margin: 0; font-size: 12px; }
+  & .draft-pref { margin: 0; color: var(--muted); font-size: 12px; padding: 5px 10px; cursor: pointer; }
+  & .hex-time { font-size: 21px; }
+  & .hex-time-track { height: 3px; margin-top: 9px; }
+  & .hex-options {
+    flex: 1; width: 100%; max-width: none;
+    min-height: 294px; margin: 14px 0 0; gap: 15px;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  & .hex-options[data-four] { grid-template-columns: repeat(4, minmax(0,1fr)); }
+  & .hex-slot { min-height: 0; gap: 7px; }
+  & .hex-slot > :not(.hex-reveal) { flex-shrink: 0; }
+  & .hex-reveal, & .hex-rotor { min-height: 0; grid-template-rows: minmax(0, 1fr); }
+  & .hex-face {
+    height: 100%; min-height: 0; overflow: auto; padding: 14px 15px;
+    gap: 7px; align-content: safe center; scrollbar-width: thin;
+  }
+  & .hex-emblem { width: 88px; margin: 0 auto; }
+  & .hex-face h3 { font-size: 22px; margin-bottom: 3px; }
+  & .hex-face p { font-size: 14px; line-height: 1.55; }
+  & .hex-face .hex-detail { font-size: 12px; line-height: 1.55; }
+  & .hex-prediction { display: grid; gap: 3px; font-size: 12px; }
+  & .hex-prediction input { padding-block: 5px; height: 34px; }
+  & .hex-actions { min-height: 38px; align-items: center; }
+  & .hex-actions .button { min-height: 36px; }
+  & .hex-hint { margin: 6px 0 0; text-align: center; font-size: 12px; }
+  & .hex-draft > aside { max-height: 23dvh; overflow: auto; margin: 5px 0 0; }
+  @media (max-height: 590px), (max-width: 900px) {
+    padding: 8px 14px;
+    & .hex-header { min-height: 32px; gap: 6px; }
+    & .hex-emblem { width: 60px; }
+    & .hex-options { margin-top: 9px; gap: 9px; }
+    & .hex-face { padding: 9px; gap: 3px; }
+    & .hex-face h3 { font-size: 19px; }
+    & .hex-face p { font-size: 13px; }
+    & .hex-face .hex-detail { font-size: 12px; }
+    & .hex-actions .button { min-height: 33px; }
+  }
+  @media (max-width: 750px) {
+    & .hex-header p, & .hex-options + .hex-hint { display: none; }
+    & .hex-header h2 { font-size: 16px; }
+    & .hex-options[data-four] { grid-template-columns: repeat(2,minmax(0,1fr)); grid-auto-rows: auto; grid-template-rows: none; }
+    & .hex-slot { min-height: 270px; flex-direction: column; }
+    & .hex-actions { align-self: stretch; flex-direction: row; }
+    & .hex-actions .button { width: auto; }
+  }
+}

@@ -1,0 +1,11 @@
+.sync-login { min-height:100dvh; background:rgb(var(--classic-panel, 23 26 33)); color:var(--ink); }
+.sync-login header { display:flex; align-items:center; justify-content:flex-end; padding:4px 8px; }
+.sync-login form { display:grid; padding:6px 32px 21px; gap:14px; }
+.sync-login h1 { font:600 20px "Segoe UI","Microsoft YaHei",sans-serif; line-height:1.4; margin:0 0 3px; font-weight:600; }
+.sync-login label { color:var(--muted); display:grid; font-size:13px; gap:6px; }
+.sync-login input { width:100%; min-width:0; padding:9px 12px; background:rgb(255 255 255 / 5%); color:var(--ink); border-radius:6px; border:1px solid var(--line); }
+.sync-login button.primary { min-height:40px; background:var(--accent); color:#10151a; }
+.sync-login small { font-size:12px; color:var(--danger); }
+body:has(.room-draft-dialog[open],.identity-dialog[open]) #root .mini-sync { visibility:hidden; }
+#root .sync-login h1 { font:600 20px "Segoe UI","Microsoft YaHei",sans-serif; }
+#root .sync-login button.primary { background:var(--accent); color:#15191f; }

@@ -3,6 +3,7 @@
 mod api;
 mod credentials;
 mod windows;
+mod storage;
 mod collector;
 mod updates;
 
@@ -25,6 +26,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             updates::desktop_install_update,
             updates::desktop_exit,
             credentials::credentials,
+            storage::storage_info,
+            storage::choose_storage,
+            storage::reset_storage,
             windows::collector_mode,
             windows::window_action
         ])

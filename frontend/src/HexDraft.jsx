@@ -102,7 +102,7 @@ function DraftCard({ option, slot, refreshing, picking, disabled, teammates, tar
   )
 }
 
-export default function HexDraft({ room, userId, isOwner, pending, error, act, visible, onClose, onPacket, banquet }) {
+export default function HexDraft({ room, userId, isOwner, pending, error, act, visible, onClose, onPacket, banquet, preference }) {
   const draft = room.draft
   const city = cityEvents[draft?.city]
   const solo = room.members.find(member => member.id === draft?.citySoloUserId)
@@ -136,11 +136,12 @@ export default function HexDraft({ room, userId, isOwner, pending, error, act, v
   return (
     <section className="hex-draft" aria-labelledby="hex-title" data-state={selected ? 'locked' : draft ? 'dealt' : 'waiting'}>
       <AdventurePanel room={room} userId={userId} act={act} pending={pending} error={banquet?.error ?? error} onPacket={onPacket} banquet={banquet} visible={visible} />
-      <header className="hex-header">
+      <header className="hex-header" data-tauri-drag-region="">
         <div>
           <h2 id="hex-title">{draft && !selected && !roundComplete && draft.options.length ? '选一张局外海克斯' : '局外海克斯'}</h2>
           {draft && <p role="status">{roundComplete ? '本轮选牌已结束' : `已锁定 ${draft.locked} / ${draft.participants} 人`}</p>}
         </div>
+        {preference}
         {mayStart && !!draft && <button type="button" className="button primary" onClick={start} disabled={!!pending}>
           {pending === 'draft-start' ? '发牌中…' : '开始下一轮'}
         </button>}

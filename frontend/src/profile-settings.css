@@ -167,3 +167,8 @@
 .profile-effect-score > strong { color: #f4c4c0; font-size: 21px; font-variant-numeric: tabular-nums; }
 .profile-effect-score > :is(span, strong) { position: relative; z-index: 1; }
 @media (max-width: 720px) { .profile-effect { grid-template-columns: minmax(0,1fr); } }
+.desktop-storage { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 16px; }
+.desktop-storage p { font-size: 13px; overflow-wrap: anywhere; margin: 6px 0; color: var(--muted); }
+.desktop-storage p[role=status] { color: var(--accent); }
+.desktop-storage p[role=alert] { color: var(--danger); }
+.desktop-storage > div { display:flex; flex-wrap:wrap; gap:8px; margin-top:10px; }

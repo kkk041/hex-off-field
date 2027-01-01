@@ -7,13 +7,19 @@ fn main() {
         assert!(std::env::var("HEXOFFFIELD_SERVER_URL").is_ok_and(|origin| origin.starts_with("https://")),
             "正式桌面版需要 HTTPS 服务地址，请使用 build-desktop-release.ps1 构建");
     }
+    if std::env::var_os("CARGO_FEATURE_TAURI_CUSTOM_PROTOCOL").is_some() || std::env::var("PROFILE").as_deref() == Ok("release") {
+        println!("cargo:rerun-if-changed=../dist-desktop/index.html");
+        let html = std::fs::read_to_string("../dist-desktop/index.html").expect("缺少桌面构建资源");
+        let portable = std::env::var_os("CARGO_FEATURE_COLLECTOR_ONLY").is_some();
+        assert_eq!(html.contains("hexofffield-collector-entry"), portable, "前端入口与构建目标不一致");
+    }
     println!(
         "cargo:rustc-env=HEX_COLLECTOR_TARGET={}",
         std::env::var("TARGET").unwrap()
     );
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
-            "collector_mode", "credentials", "window_action", "api_avatar", "api_request",
+            "storage_info", "choose_storage", "reset_storage", "collector_mode", "credentials", "window_action", "api_avatar", "api_request",
             "collector_status",
             "collector_pair",
             "collector_stop",

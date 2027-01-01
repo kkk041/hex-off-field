@@ -1,6 +1,8 @@
 use tauri::{App, Emitter, Manager, WebviewWindow, WindowEvent, LogicalSize, PhysicalPosition, PhysicalSize,
     menu::{Menu, MenuItem}, tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}};
 use std::sync::Mutex;
+use ::windows::core::Interface;
+use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3;
 
 struct Bounds {
     size: PhysicalSize<u32>,
@@ -13,21 +15,92 @@ struct Bounds {
 #[derive(Default)]
 struct Overlay(Mutex<Option<Bounds>>);
 
+#[derive(Default)]
+struct Compact(Mutex<Option<Bounds>>);
+
 fn show(window: &WebviewWindow) -> tauri::Result<()> {
+    // A deliberate tray click takes precedence over an automatic draft restore.
+    if let Some(mut old) = window.state::<Overlay>().0.lock().unwrap().take() {
+        old.hidden = false;
+        old.minimized = false;
+        restore(window, old)?;
+    }
+    if !collector_mode() {
+        expand(window)?;
+        window.emit("desktop-open-main", ())?;
+    }
     window.unminimize()?;
     window.show()?;
     window.set_focus()
 }
 
+fn bounds(window: &WebviewWindow) -> tauri::Result<Bounds> {
+    let minimized = window.is_minimized()?;
+    let hidden = !window.is_visible()?;
+    if minimized { window.unminimize()?; }
+    let maximized = window.is_maximized()?;
+    if maximized { window.unmaximize()?; }
+    Ok(Bounds { size: window.inner_size()?, pos: window.outer_position()?, maximized, minimized, hidden })
+}
+
+fn restore(window: &WebviewWindow, old: Bounds) -> tauri::Result<()> {
+    window.set_always_on_top(false)?;
+    if old.hidden { window.hide()?; }
+    window.set_size(old.size)?;
+    window.set_position(old.pos)?;
+    if old.maximized { window.maximize()?; }
+    if old.minimized { window.minimize()?; }
+    Ok(())
+}
+
+fn expand(window: &WebviewWindow) -> tauri::Result<()> {
+    if let Some(old) = window.state::<Compact>().0.lock().unwrap().take() {
+        window.set_resizable(true)?;
+        window.set_min_size(Some(LogicalSize::new(640., 520.)))?;
+        restore(window, old)?;
+    }
+    Ok(())
+}
+
+fn compact(window: &WebviewWindow, login: bool) -> tauri::Result<()> {
+    let height = if login { 396. } else { 116. };
+    window.set_min_size(Some(LogicalSize::new(352., 114.)))?;
+    window.set_size(LogicalSize::new(376., height))?;
+    window.set_resizable(false)?;
+    Ok(())
+}
+
 pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(Overlay::default());
-    let main = app.get_webview_window("main").ok_or("no main window")?;
-    let open = MenuItem::with_id(app, "open", "打开 HexOffField", true, None::<&str>)?;
+    app.manage(Compact::default());
+    let config = &app.config().app.windows[0];
+    let data = crate::storage::prepare(app, collector_mode())?;
+    let mut builder = tauri::WebviewWindowBuilder::from_config(app, config)?
+        .data_directory(data)
+        .visible(false)
+        .min_inner_size(640., 520.);
+    if collector_mode() {
+        builder = builder.title("HexOffField 网页采集器").inner_size(376., 396.)
+            .min_inner_size(352., 114.).resizable(false);
+    }
+    let main = builder.build()?;
+    main.with_webview(|webview| unsafe {
+        if let Ok(settings) = webview.controller().CoreWebView2().and_then(|v| v.Settings()) {
+            let _ = settings.SetAreDefaultContextMenusEnabled(false);
+            if let Ok(keyboard) = settings.cast::<ICoreWebView2Settings3>() {
+                let _ = keyboard.SetAreBrowserAcceleratorKeysEnabled(false);
+            }
+        }
+    })?;
+    main.center()?;
+    main.show()?;
+    let label = if collector_mode() { "打开网页采集器" } else { "打开 HexOffField" };
+    let open = MenuItem::with_id(app, "open", label, true, None::<&str>)?;
     let exit = MenuItem::with_id(app, "exit", "退出并停止采集", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &exit])?;
     TrayIconBuilder::new()
         .icon(app.default_window_icon().ok_or("no app icon")?.clone())
-        .tooltip("HexOffField")
+        .tooltip(if collector_mode() { "HexOffField 网页采集器" } else { "HexOffField" })
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, e| match e.id.as_ref() {
@@ -52,7 +125,7 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
 
 #[tauri::command]
 pub fn collector_mode() -> bool {
-    std::env::args().any(|arg| arg == "--collector")
+    cfg!(feature = "collector-only")
 }
 
 #[tauri::command]
@@ -61,20 +134,24 @@ pub fn window_action(window: WebviewWindow, action: String) -> tauri::Result<()>
     let mut overlay = state.0.lock().unwrap();
     match action.as_str() {
         "hide" => window.hide()?,
-        "mini" | "full" => {
-            if window.is_maximized()? { window.unmaximize()?; }
-            let mini = action == "mini";
-            window.set_min_size(Some(LogicalSize::new(360., if mini { 180. } else { 560. })))?;
-            window.set_size(if mini { LogicalSize::new(392., 210.) } else { LogicalSize::new(1220., 780.) })?;
-            window.center()?;
+        "minimize" => window.minimize()?,
+        "close" => window.close()?,
+        "mini" if !collector_mode() && overlay.is_none() => {
+            let compact_state = window.state::<Compact>();
+            let mut old = compact_state.0.lock().unwrap();
+            if old.is_none() {
+                *old = Some(bounds(&window)?);
+                compact(&window, false)?;
+                window.center()?;
+            }
+        }
+        "full" if !collector_mode() => expand(&window)?,
+        "login" | "status" if collector_mode() && overlay.is_none() => {
+            compact(&window, action == "login")?;
+            if action == "login" { window.center()?; }
         }
         "draft" if overlay.is_none() => {
-            let minimized = window.is_minimized()?;
-            let hidden = !window.is_visible()?;
-            if minimized { window.unminimize()?; }
-            let maximized = window.is_maximized()?;
-            if maximized { window.unmaximize()?; }
-            *overlay = Some(Bounds { size: window.inner_size()?, pos: window.outer_position()?, maximized, minimized, hidden });
+            *overlay = Some(bounds(&window)?);
             let mut size = LogicalSize::new(1060., 680.);
             if let Some(m) = window.current_monitor()? {
                 let available = m.size().to_logical::<f64>(m.scale_factor());
@@ -87,12 +164,7 @@ pub fn window_action(window: WebviewWindow, action: String) -> tauri::Result<()>
             window.show()?;
         }
         "restore" => if let Some(previous) = overlay.take() {
-            window.set_always_on_top(false)?;
-            if previous.hidden { window.hide()?; }
-            window.set_size(previous.size)?;
-            window.set_position(previous.pos)?;
-            if previous.maximized { window.maximize()?; }
-            if previous.minimized { window.minimize()?; }
+            restore(&window, previous)?;
         },
         _ => (),
     }
