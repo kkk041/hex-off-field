@@ -66,7 +66,8 @@ export function Banquet({ room, userId, pending, act, error, blocked, dismissed,
   const stage = !left ? 'closed' : toast ? 'toast' : 'swap'
   const isToast = stage === 'toast'
   const seconds = Math.min(toast || left, left)
-  const eligible = !room.spectating && draft.dealtUserIds.includes(userId) && ring.includes(userId)
+  const dealtUserIds = Array.isArray(draft.dealtUserIds) ? draft.dealtUserIds : []
+  const eligible = !room.spectating && dealtUserIds.includes(userId) && ring.includes(userId)
   const source = ring[(ring.indexOf(userId) + ring.length - 1) % ring.length]
   const member = id => room.members.find(m => m.id === id) ?? { id, nickname: '离开的队友' }
   const value = own?.[stage]

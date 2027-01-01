@@ -23,7 +23,8 @@ export function AdventurePanel({ room, userId, act, pending, error, onPacket, ba
   const event = cityEvents[draft.city]
   const Icon = cityIcons[draft.city]
   const own = state.own ?? {}
-  const eligible = !room.spectating && draft.dealtUserIds.includes(userId)
+  const dealtUserIds = Array.isArray(draft.dealtUserIds) ? draft.dealtUserIds : []
+  const eligible = !room.spectating && dealtUserIds.includes(userId)
   const name = id => room.members.find(member => member.id === id)?.nickname ?? '离开的队友'
   const packets = state.packets ?? []
   const interactive = ['onePiece', 'banquet', 'rebellion'].includes(draft.city)
@@ -84,7 +85,7 @@ export function AdventurePanel({ room, userId, act, pending, error, onPacket, ba
     {draft.city === 'treasury' && <div className="city-duel"><span><Coins/>金币、伤害均低于平均</span><ArrowRight/><span>补助 ≤ 6,000</span></div>}
     {draft.city === 'deathBook' && <DeathBookTasks tasks={state.tasks} room={room} userId={userId} />}
     {draft.city === 'shuffle' && (state.shuffled ? <ShuffleTransfers transfers={state.transfers} userId={userId} /> : <div className="shuffle-wait" role="status">
-      <div>{draft.dealtUserIds.map(id => <span key={id} data-locked={draft.selections?.some(p => p.userId === id) || undefined} title={name(id)}>
+      <div>{dealtUserIds.map(id => <span key={id} data-locked={draft.selections?.some(p => p.userId === id) || undefined} title={name(id)}>
         <Avatar person={room.members.find(member => member.id === id) ?? { id, nickname: name(id) }} />
       </span>)}</div><span>{draft.locked} / {draft.participants} 已锁牌</span>
     </div>)}
@@ -180,7 +181,7 @@ export function RedPacketInbox({ room, userId, senderId, select, onClose, blocke
       </div>}
     </div>
     {!canOpen && <div className="hex-packet-receipts">
-      <p>已领取 {Object.keys(selected.claims).length} / {draft.dealtUserIds.length - 1}</p>
+      <p>已领取 {Object.keys(selected.claims).length} / {Math.max(0, dealtUserIds.length - 1)}</p>
       <ul>{Object.entries(selected.claims).map(([id, amount]) => {
         const member = room.members.find(player => String(player.id) === id)
         return <li key={id}>{member && <Avatar person={member} />}<span>{member?.nickname ?? '离开的队友'}</span><b>{amount == null ? '已领取' : '+' + damage.format(amount)}</b></li>

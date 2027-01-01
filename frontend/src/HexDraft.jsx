@@ -102,20 +102,22 @@ function DraftCard({ option, slot, refreshing, picking, disabled, teammates, tar
 
 export default function HexDraft({ room, userId, isOwner, pending, error, act, visible, onClose, onPacket, banquet, preference }) {
   const draft = room.draft
+  const options = Array.isArray(draft?.options) ? draft.options : []
+  const members = Array.isArray(room?.members) ? room.members : []
   const [details, setDetails] = useState(null)
   useEffect(() => { setDetails(null) }, [draft?.id, visible])
-  const inspected = details && draft?.options?.find(option => option.card.id === details)?.card
+  const inspected = details && options.find(option => option.card.id === details)?.card
   const roundComplete = draft && draft.locked === draft.participants
   const seconds = useSecondsRemaining(roundComplete ? null : draft?.deadlineAt, draft?.serverNow, visible)
   const selection = draft?.selections?.find(s => s.userId === userId)
   const selected = selection?.card
   const selectedTarget = selection?.targetUserId
-  const mayStart = isOwner && (!draft || roundComplete) && room.members.some(member => member.id === userId && member.inLolParty === true)
+  const mayStart = isOwner && (!draft || roundComplete) && members.some(member => member.id === userId && member.inLolParty === true)
   const introSeconds = useSecondsRemaining(draft?.city === 'onePiece' ? (draft?.adventure?.startedAt ?? draft?.introStartedAt) + 12_000 : null, draft?.serverNow, visible)
   const locked = selected || roundComplete || seconds === 0 || introSeconds > 0
-  const teammates = room.members.filter(member => member.id !== userId && draft?.dealtUserIds?.includes(member.id))
+  const teammates = members.filter(member => member.id !== userId && draft?.dealtUserIds?.includes(member.id))
   const targetLocked = targetSelectionClosed(room.gameflow?.phase) || error?.code === 'targetSelectionClosed'
-  const hasPregameOptions = draft?.options.some(({ card }) => requiresTarget(card) || requiresDamagePrediction(card))
+  const hasPregameOptions = options.some(({ card }) => requiresTarget(card) || requiresDamagePrediction(card))
   const invite = draft?.bindingInvite
   const bindingPending = !!invite && !invite.declined && !invite.expired
   const sentInvite = invite?.senderId === userId
@@ -133,7 +135,7 @@ export default function HexDraft({ room, userId, isOwner, pending, error, act, v
     <section className="hex-draft" aria-labelledby="hex-title" data-state={selected ? 'locked' : draft ? 'dealt' : 'waiting'}>
       <header className="hex-header" data-tauri-drag-region="">
         <div>
-          <h2 id="hex-title">{draft && !selected && !roundComplete && draft.options.length ? '选一张局外海克斯' : '局外海克斯'}</h2>
+          <h2 id="hex-title">{draft && !selected && !roundComplete && options.length ? '选一张局外海克斯' : '局外海克斯'}</h2>
           {draft && <p role="status">{roundComplete ? '本轮选牌已结束' : `已锁定 ${draft.locked} / ${draft.participants} 人`}</p>}
         </div>
         {preference}
@@ -178,8 +180,8 @@ export default function HexDraft({ room, userId, isOwner, pending, error, act, v
         {(sentInvite || receivedInvite) && (invite.declined || invite.expired || targetLocked) && <p className="hex-hint" role="status">
           {invite.declined ? sentInvite ? '队友已拒绝双生花邀请。' : '你已拒绝双生花邀请。' : invite.expired ? '双生花邀请已超时。' : '对局已开始，双生花邀请已结束。'}请继续选择你的海克斯。
         </p>}
-        <ul className="hex-options" data-four={draft.options.length === 4 || undefined} key={draft.id} aria-label="当前海克斯">
-          {draft.options.map((option, slot) => (
+        <ul className="hex-options" data-four={options.length === 4 || undefined} key={draft.id} aria-label="当前海克斯">
+          {options.map((option, slot) => (
             <DraftCard key={slot} option={option} slot={slot} teammates={teammates} userId={userId}
               rebel={room.members.find(member => member.id === draft.rebelUserId)} targetLocked={targetLocked} bindingPending={bindingPending}
               refreshing={pending === `draft-refresh-${slot}`} picking={pending === `draft-pick-${slot}`}
@@ -191,12 +193,12 @@ export default function HexDraft({ room, userId, isOwner, pending, error, act, v
         </ul>
         <p className="hex-hint" role="status">
           {seconds === 0 ? '时间到，正在从可自动锁定的牌面里补选。'
-            : draft.options.length === 4 ? '增伤牌各可刷新一次。超时会自动补选可直接锁定的牌。'
+            : options.length === 4 ? '增伤牌各可刷新一次。超时会自动补选可直接锁定的牌。'
               : '每张牌可刷新一次。超时从无需指定目标的牌中自动选择。'}
         </p>
       </>}
-      {draft && draft.options.length === 0 && <p className="hex-hint">你将在下一轮收到牌。</p>}
-      {error && (selected || !draft?.options.length) && <p className="error hex-hint" role="alert">{error.message}</p>}
+      {draft && options.length === 0 && <p className="hex-hint">你将在下一轮收到牌。</p>}
+      {error && (selected || !options.length) && <p className="error hex-hint" role="alert">{error.message}</p>}
     </section>
   )
 }
