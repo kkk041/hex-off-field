@@ -44,13 +44,13 @@ class PairHandler(BaseHTTPRequestHandler):
 
     def allowed(self):
         return (self.headers.get("Host") == f"{PAIR_HOST}:{self.server.server_port}"
-                and self.headers.get("Origin") == self.server.pairing.origin)
+                and self.headers.get("Origin") in self.server.origins)
 
     def respond(self, status, payload=None):
         data = json.dumps(payload).encode() if payload is not None else b""
         self.send_response(status)
         if self.allowed():
-            self.send_header("Access-Control-Allow-Origin", self.server.pairing.origin)
+            self.send_header("Access-Control-Allow-Origin", self.headers["Origin"])
             self.send_header("Vary", "Origin")
             if self.command == "OPTIONS" and status == 204:
                 self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
@@ -65,35 +65,49 @@ class PairHandler(BaseHTTPRequestHandler):
             self.wfile.write(data)
 
     def do_OPTIONS(self):
-        allowed = self.allowed() and self.path in ("/status", "/pair")
+        allowed = self.allowed() and (self.path in ("/status", "/pair")
+                                      or self.path == "/draft" and self.server.draft_bridge)
         self.respond(204 if allowed else 403)
 
     def do_GET(self):
         if not self.allowed() or self.path != "/status":
             self.respond(403)
             return
-        self.respond(200, {"status": self.server.pairing.status})
+        self.respond(200, {"status": self.server.pairing.status, "draftBridge": self.server.draft_bridge})
 
     def do_POST(self):
-        if not self.allowed() or self.path != "/pair":
+        draft = self.path == "/draft" and self.server.draft_bridge
+        if not self.allowed() or not (draft or self.path == "/pair"):
             self.respond(403)
             return
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if self.headers.get_content_type() != "application/json" or not 0 < length <= 256:
+            if self.headers.get_content_type() != "application/json" or not 0 < length <= (65536 if draft else 256):
                 self.respond(400)
                 return
-            code = json.loads(self.rfile.read(length)).get("code")
-        except (ValueError, AttributeError):
+            data = json.loads(self.rfile.read(length))
+            code = data.get("code")
+        except (ValueError, AttributeError, RecursionError):
             self.respond(400)
+            return
+        if draft:
+            status, response = self.server.pairing.exchange(self.headers["Origin"], data)
+            self.respond(status, response)
             return
         if not isinstance(code, str) or not PAIR_CODE.fullmatch(code):
             self.respond(400)
             return
-        self.respond(202 if self.server.pairing.accept(code) else 409)
+        pairing = self.server.pairing
+        accepted = (pairing.accept_web(code, self.headers["Origin"], data.get("channel"))
+                    if self.server.draft_bridge else pairing.accept(code))
+        self.respond(202 if accepted else 409)
 
 
-def create_pair_server(origin, port=PAIR_PORT):
+def create_pair_server(origin, port=PAIR_PORT, *, bridge=None):
     server = ThreadingHTTPServer((PAIR_HOST, port), PairHandler)
-    server.pairing = LocalPairing(origin)
+    server.origins = {origin}
+    if bridge and origin == "https://hexofffield.com":
+        server.origins.add("https://www.hexofffield.com")
+    server.draft_bridge = bridge is not None
+    server.pairing = bridge or LocalPairing(origin)
     return server

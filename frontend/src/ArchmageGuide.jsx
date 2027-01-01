@@ -23,7 +23,7 @@ function Build({ build, mage }) {
   </div>
 }
 
-// Keep the same choice when moving between the room and the native draft dialog.
+// Preserve the room's chosen combo until the player or champion changes.
 export function useArchmageGuide(room, userId, syncError) {
   const [choice, setChoice] = useState(null)
   const [previewId, setPreviewId] = useState(() => import.meta.env.DEV

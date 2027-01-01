@@ -25,10 +25,8 @@ fn show(window: &WebviewWindow) -> tauri::Result<()> {
         old.minimized = false;
         restore(window, old)?;
     }
-    if !collector_mode() {
-        expand(window)?;
-        window.emit("desktop-open-main", ())?;
-    }
+    if !collector_mode() { expand(window)?; }
+    window.emit("desktop-open-main", ())?;
     window.unminimize()?;
     window.show()?;
     window.set_focus()
@@ -45,10 +43,10 @@ fn bounds(window: &WebviewWindow) -> tauri::Result<Bounds> {
 
 fn restore(window: &WebviewWindow, old: Bounds) -> tauri::Result<()> {
     window.set_always_on_top(false)?;
+    if old.hidden { window.hide()?; }
     if window.is_resizable()? {
         window.set_min_size(Some(LogicalSize::new(640., 520.)))?;
     }
-    if old.hidden { window.hide()?; }
     window.set_size(old.size)?;
     window.set_position(old.pos)?;
     if old.maximized { window.maximize()?; }
@@ -170,7 +168,14 @@ pub fn window_action(window: WebviewWindow, action: String) -> tauri::Result<()>
     let state = window.state::<Overlay>();
     let mut overlay = state.0.lock().unwrap();
     match action.as_str() {
-        "hide" => window.hide()?,
+        "hide" => {
+            if let Some(mut previous) = overlay.take() {
+                previous.hidden = true;
+                restore(&window, previous)?;
+            } else {
+                window.hide()?;
+            }
+        }
         "minimize" => window.minimize()?,
         "close" => window.close()?,
         "mini" if !collector_mode() && overlay.is_none() => {
@@ -188,8 +193,12 @@ pub fn window_action(window: WebviewWindow, action: String) -> tauri::Result<()>
             if action == "login" { window.center()?; }
         }
         "draft" if overlay.is_none() => {
-            *overlay = Some(bounds(&window)?);
-            show_draft(&window)?;
+            let previous = bounds(&window)?;
+            if let Err(error) = show_draft(&window) {
+                let _ = restore(&window, previous);
+                return Err(error);
+            }
+            *overlay = Some(previous);
         }
         "restore" => if let Some(previous) = overlay.take() {
             restore(&window, previous)?;

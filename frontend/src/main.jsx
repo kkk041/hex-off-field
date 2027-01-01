@@ -1,5 +1,6 @@
 import { guardDesktopWindow } from './DesktopGuard.js'
 import { ClosePrompt } from './DesktopOptions.jsx'
+import DesktopRecovery from './DesktopRecovery.jsx'
 import { createRoot } from 'react-dom/client'
 import App from './App.jsx'
 import { desktop } from './api.js'
@@ -14,4 +15,4 @@ import './classic-themes.css'
 
 if (desktop) guardDesktopWindow()
 applySiteAppearance()
-createRoot(document.getElementById('root')).render(desktop ? <><DesktopUpdates><App /></DesktopUpdates><ClosePrompt /></> : <App />)
+createRoot(document.getElementById('root')).render(desktop ? <DesktopRecovery><DesktopUpdates><App /></DesktopUpdates><ClosePrompt /></DesktopRecovery> : <App />)

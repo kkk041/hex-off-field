@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { useDraftWindow } from './DesktopOptions.jsx'
+import { useCollectorDraft } from './useCollectorConnection.js'
 import useDismissibleMenus from './useDismissibleMenus.js'
 import ValidatedForm from './ValidatedForm.jsx'
 import { EmailFields, SecurityForm } from './AccountSecurity.jsx'
@@ -288,6 +289,7 @@ function LiveApp({ showHistory, historySelection, showAdmin, showLibrary, showPr
   }, [])
   const screen = state && (user && showUpdates ? 'updates' : user && showProfile ? 'profile' : user && showLibrary ? 'cards' : user && showAdmin ? 'admin' : user && showHistory ? 'history' : room ? 'room' : user ? 'lobby' : 'auth')
   useDraftWindow(room, user, screen)
+  useCollectorDraft(room, user, pending, error, act)
   const clearError = () => setError(null)
   const logout = () => act('logout', '/auth/logout')
   const openSettings = () => { clearError(); window.location.hash = "profile" }

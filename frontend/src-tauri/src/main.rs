@@ -20,6 +20,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             api::api_request,
             api::api_avatar,
             collector::collector_status,
+            collector::collector_draft,
             collector::collector_pair,
             collector::collector_stop,
             updates::desktop_check_update,

@@ -112,14 +112,6 @@
 @keyframes classic-stage {
   from { transform: scale(.88); }
   60% { transform: scale(1.07); }
-}:root[data-site-theme="light"] {
-  --bg:#dce9eb; --paper:#f2f8f8; --raised:#e2eff0; --ink:#17272c;
-  --muted:#38555b; --line:#9ab4b8; --control-line:#66878e;
-  --site-surface-opacity:94%; --site-glass:rgb(242 248 248 / 96%);
-  --site-inset:#ffffff; --site-raised:#e1edef; --snow-panel:rgb(242 248 248 / 96%);
-  --snow-border-soft:#b6cdd0; --snow-border:#8faeb2;
-  --ui-panel:#f2f8f8; --ui-raised:#e1edef; --ui-input:#ffffff; --ui-hover:#d5e9eb;
-  --ui-border:#9ab4b8; --ui-divider:#c4d8da;
 }
 
 :root[data-site-theme="light"] {

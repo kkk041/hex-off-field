@@ -405,7 +405,7 @@ export default function Room({ room, user, pending, error: actionError, syncErro
         <RoomJourney room={room} syncError={syncError} />
       </section>
       <div className="room-session-notices">
-        {!draftVisible && archmage}
+        {archmage}
         <RoomDiagnostics connection={owner && !syncError && !room.gameflow && !choosing && notices[collectorStatus]}
           collectorStatus={collectorStatus} members={room.members} userId={user.id} openSettings={openSettings} />
         {farewellMessage && <div className="room-selection-reminder" role="status"><div><Castle aria-hidden="true" /><span>{farewellMessage}</span></div></div>}
@@ -460,7 +460,6 @@ export default function Room({ room, user, pending, error: actionError, syncErro
       </div>
     </dialog>}
     {!spectating && <DraftDialog open={draftVisible} close={() => { setModalOpen(false); restoreDraft() }}>
-      {draftVisible && archmage}
       <HexDraft preference={desktop && <DraftPreference />} room={room} userId={user.id} isOwner={owner} pending={pending} error={draftError} act={act} visible={draftVisible} onPacket={setPacketSender} banquet={banquet} onClose={() => { setModalOpen(false); restoreDraft() }} />
     </DraftDialog>}
     {!spectating && <RedPacketInbox key={draft?.id} room={room} userId={user.id} senderId={packetSender} select={setPacketSender}

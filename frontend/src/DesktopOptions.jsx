@@ -3,6 +3,8 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { FolderOpen, Undo2, Minimize2, Minus, Power, Trash2, X } from 'lucide-react'
 import { desktop } from './api.js'
+import { draftKey, watchDraftDialog } from './draft-window.js'
+import useSecondsRemaining from './useSecondsRemaining.js'
 import './draft-window.css'
 
 const closeKey = 'hexofffield.window-close'
@@ -10,31 +12,29 @@ const popupKey = 'hexofffield.desktop-draft-reminder'
 const mode = () => localStorage.getItem(closeKey) || 'ask'
 export const popups = () => localStorage.getItem(popupKey) !== 'never'
 export const windowAction = action => invoke('window_action', { action })
-export function draftKey(room, user) {
-  const draft = room?.draft
-  const canPick = !!user && !room?.spectating && !draft?.settled && draft?.locked < draft?.participants &&
-    !!draft?.options?.length && !draft.selections?.some(s => s.userId === user.id)
-  return canPick ? [room.code, draft.id, user.id].join('/') : null
-}
-
 export function useDraftWindow(room, user, screen) {
-  const key = draftKey(room, user)
+  const candidate = draftKey(room, user)
+  const seconds = useSecondsRemaining(candidate ? room.draft.deadlineAt : null, room?.draft?.serverNow)
+  const key = seconds > 0 ? candidate : null
   const shown = useRef(null)
   useEffect(() => {
     if (!key) return
     const old = document.title
     document.title = '【请选海克斯】' + old
+    let stop
     if (desktop && popups() && shown.current !== key) {
-      shown.current = key
       if (screen !== 'room') window.location.hash = ''
-      if (!document.hasFocus() || document.body.dataset.mini === 'true') {
+      const background = !document.hasFocus() || document.body.dataset.mini === 'true'
+      if (background) stop = watchDraftDialog(() => {
+        if (shown.current === key || !popups()) return
+        shown.current = key
         document.body.dataset.floating = 'true'
         void windowAction('draft').catch(restoreDraft)
-      }
+      }, restoreDraft)
     }
     return () => {
       document.title = old
-      restoreDraft()
+      stop?.()
     }
   }, [key])
 }
@@ -118,7 +118,11 @@ export function ClosePrompt({ collector = false }) {
       if (mode() === 'ask') dialog.current?.showModal()
       else leave(mode(), false)
     })
-    return () => { void listening.then(stop => stop()) }
+    const opened = listen('desktop-open-main', () => dialog.current?.close())
+    return () => {
+      void listening.then(stop => stop())
+      void opened.then(stop => stop())
+    }
   }, [])
   return <dialog ref={dialog} className="desktop-exit-dialog" aria-labelledby="close-label" onClose={() => setAlways(false)}>
     <button className="button quiet icon-button" style={{float:'right'}} aria-label="取消" onClick={() => dialog.current.close()}><X/></button>

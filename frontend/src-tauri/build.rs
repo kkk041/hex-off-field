@@ -21,6 +21,7 @@ fn main() {
         tauri_build::AppManifest::new().commands(&[
             "storage_info", "choose_storage", "reset_storage", "collector_mode", "credentials", "window_action", "api_avatar", "api_request",
             "collector_status",
+            "collector_draft",
             "collector_pair",
             "collector_stop",
             "desktop_check_update",

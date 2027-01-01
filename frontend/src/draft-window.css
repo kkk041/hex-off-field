@@ -1,21 +1,21 @@
 /* Both native hosts dedicate the entire frameless viewport to the draft.
    The normal in-room dialog and web page keep their existing dimensions. */
 #root .hex-header .draft-minimize.window-tool { display: none; }
-html:has(body:is([data-floating],[data-mini=true]) .room-draft-dialog[open]),
-:root body:is([data-floating],[data-mini=true]):has(.room-draft-dialog[open]) {
+html:has(body[data-floating] .room-draft-dialog[open]),
+:root body[data-floating]:has(.room-draft-dialog[open]) {
   overflow: hidden;
   background: transparent;
   scrollbar-gutter: auto;
 }
-body:is([data-floating],[data-mini=true]):has(.room-draft-dialog[open]) #root {
+body[data-floating]:has(.room-draft-dialog[open]) #root {
   visibility: hidden;
   overflow: hidden;
   height: 100dvh;
 }
-body:is([data-floating],[data-mini=true]) #root :is(dialog[open],.ui-select-menu) {
+body[data-floating] #root :is(dialog[open],.ui-select-menu) {
   visibility: visible;
 }
-body:is([data-floating],[data-mini=true]) #root .room-draft-dialog[open] {
+body[data-floating] #root .room-draft-dialog[open] {
   position: fixed;
   inset: 0;
   box-sizing: border-box;
@@ -36,10 +36,10 @@ body:is([data-floating],[data-mini=true]) #root .room-draft-dialog[open] {
   overflow: auto;
   scrollbar-gutter: auto;
   &::backdrop { background: transparent; backdrop-filter: none; }
-  & > .archmage { max-height: 22vh; overflow: auto; flex: none; margin: 0 0 6px; }
   & > .hex-draft { margin: 0; display: flex; flex-direction: column; flex: 1; min-height: 0; }
   & .hex-draft > :not(.hex-options) { flex-shrink: 0; }
-  & .hex-header { display:flex; gap: 8px; align-items: center; min-height: 34px; user-select:none; }
+  & .hex-header { display:flex; gap: 8px; align-items: center; min-height: 34px; user-select:none; flex-wrap: nowrap; order: -1; }
+  & .hex-header > :is(label,button,.hex-time) { flex: none; white-space: nowrap; }
   & .hex-header > div { display: flex; gap: 14px; align-items: baseline; margin-right: auto; pointer-events: none; }
   & .hex-header h2 { font: 600 20px/1.4 "Microsoft YaHei",sans-serif; margin: 0; }
   & .hex-header p { margin: 0; font-size: 12px; }

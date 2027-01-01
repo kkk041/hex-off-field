@@ -637,6 +637,73 @@ class DesktopPairing(LocalPairing):
         # stdin is owned by the desktop process. Exit if it closes unexpectedly.
         os._exit(0)
 
+
+class WebWindowPairing(DesktopPairing):
+    """Keep the web session in the browser. Only the tab that paired can mirror a deal."""
+    channel = None
+    pending_action = None
+    round_id = None
+
+    def accept_web(self, code, origin, channel):
+        with self.lock:
+            if self.status != "available" or self.code is not None:
+                return False
+            self.channel = (origin, channel) if isinstance(channel, str) and PAIR_CODE.fullmatch(channel) else None
+            self.code, self.status = code, "connecting"
+            self.pending_action = self.round_id = None
+        print("HEX_STATUS connecting", flush=True)
+        return True
+
+    def exchange(self, origin, data):
+        with self.lock:
+            if self.status != "linked" or self.channel != (origin, data.get("channel")):
+                return 403, None
+            view = data.get("view")
+            if view is not None and not isinstance(view, dict):
+                return 400, None
+            self.round_id = view.get("roundId") if view else None
+            action, self.pending_action = self.pending_action, None
+            if action and action.get("roundId") != self.round_id:
+                action = None
+            print("HEX_DRAFT " + json.dumps(view, ensure_ascii=False, separators=(",", ":")), flush=True)
+            return 200, {"action": action}
+
+    def read_commands(self):
+        for line in sys.stdin:
+            try:
+                action = json.loads(line)
+                with self.lock:
+                    if (self.status == "linked" and self.round_id is not None
+                            and action.get("roundId") == self.round_id
+                            and action.get("kind") in ("pick", "refresh", "binding")):
+                        self.pending_action = action
+            except (ValueError, AttributeError):
+                continue
+        os._exit(0)
+
+
+def run_web_window(args, url):
+    pairing = WebWindowPairing(url)
+    Thread(target=pairing.read_commands, daemon=True).start()
+    try:
+        server = create_pair_server(url, bridge=pairing)
+    except OSError:
+        pairing.publish("portBusy")
+        while True:
+            time.sleep(3)
+            try:
+                server = create_pair_server(url, bridge=pairing)
+                break
+            except OSError:
+                continue
+    with server:
+        Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            run_monitor(args, pairing, url, None)
+        finally:
+            server.shutdown()
+
+
 def manual_console_code(args):
     if os.name != "nt" or not getattr(args, "interactive", False):
         return None
@@ -713,7 +780,7 @@ def run_monitor(args, pairing, url, config):
 
 def main():
     parser = argparse.ArgumentParser(description="同桌国服身份校验采集器")
-    parser.add_argument("command", nargs="?", choices=("pair", "bind", "watch", "check", "inspect-match", "sync-history", "desktop"), default="bind")
+    parser.add_argument("command", nargs="?", choices=("pair", "bind", "watch", "check", "inspect-match", "sync-history", "desktop", "web-window"), default="bind")
     parser.add_argument("--interactive", action="store_true", help="允许从 Windows 控制台手动输入配对码")
     parser.add_argument("--server", help="网站根地址，初次配对时使用")
     parser.add_argument("--site-origin", help="浏览器网站根地址；本机穿透部署可与仅本机访问的 --server 分开配置")
@@ -747,6 +814,9 @@ def main():
                 raise CollectorError("请回到客户端大厅后，再手动补同步历史战绩。")
             sync_history(credentials, config)
             print("最近 20 局历史战绩已补同步。")
+        elif args.command == "web-window":
+            sys.stdout.reconfigure(encoding="utf-8")
+            run_web_window(args, website_url(args.server or "http://127.0.0.1:8787"))
         elif args.command == "desktop":
             url = website_url(args.server or "http://127.0.0.1:8787")
             sys.stdout.reconfigure(encoding="utf-8")

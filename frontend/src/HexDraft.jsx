@@ -115,7 +115,7 @@ export default function HexDraft({ room, userId, isOwner, pending, error, act, v
   const selected = selection?.card
   const selectedTarget = selection?.targetUserId
   const mayStart = isOwner && (!draft || roundComplete) && room.members.some(member => member.id === userId && member.inLolParty === true)
-  const introSeconds = useSecondsRemaining(draft?.city === 'onePiece' ? draft?.adventure?.startedAt + 12_000 : null, draft?.serverNow, visible)
+  const introSeconds = useSecondsRemaining(draft?.city === 'onePiece' ? (draft?.adventure?.startedAt ?? draft?.introStartedAt) + 12_000 : null, draft?.serverNow, visible)
   const locked = selected || roundComplete || seconds === 0 || introSeconds > 0
   const teammates = room.members.filter(member => member.id !== userId && draft?.dealtUserIds?.includes(member.id))
   const targetLocked = targetSelectionClosed(room.gameflow?.phase) || error?.code === 'targetSelectionClosed'
