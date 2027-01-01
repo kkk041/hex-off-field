@@ -113,3 +113,102 @@
   from { transform: scale(.88); }
   60% { transform: scale(1.07); }
 }
+
+:root[data-site-theme="light"] {
+  --bg:#dce9eb; --paper:#f2f8f8; --raised:#e2eff0; --ink:#17272c;
+  --muted:#38555b; --line:#9ab4b8; --control-line:#66878e;
+  --site-surface-opacity:94%; --site-glass:rgb(242 248 248 / 96%);
+  --site-inset:#ffffff; --site-raised:#e1edef; --snow-panel:rgb(242 248 248 / 96%);
+  --snow-border-soft:#b6cdd0; --snow-border:#8faeb2;
+  --ui-panel:#f2f8f8; --ui-raised:#e1edef; --ui-input:#ffffff; --ui-hover:#d5e9eb;
+  --ui-border:#9ab4b8; --ui-divider:#c4d8da;
+}
+:root[data-site-theme="light"] #root::before {
+  background:linear-gradient(rgb(234 244 245 / 50%),rgb(234 244 245 / 50%)),var(--bridge-scene) center / cover no-repeat #e8f0f1;
+}
+:root[data-site-theme="light"] .site-nav a,
+:root[data-site-theme="light"] .desktop-nav a,
+:root[data-site-theme="light"] .profile-settings-navigation button,
+:root[data-site-theme="light"] .profile-tool-label p,
+:root[data-site-theme="light"] .profile-setting-label { color:#52666c; }
+:root[data-site-theme="light"] .profile-settings-person strong,
+:root[data-site-theme="light"] .profile-settings-title h1,
+:root[data-site-theme="light"] .profile-setting-row strong,
+:root[data-site-theme="light"] .profile-tool-label h2 { color:#17272c; }
+
+/* Light mode keeps the settings surface readable over the shared artwork. */
+:root[data-site-theme="light"] .profile-settings-app,
+:root[data-site-theme="light"] .profile-settings-sidebar,
+:root[data-site-theme="light"] .profile-settings-title,
+:root[data-site-theme="light"] .profile-settings-group,
+:root[data-site-theme="light"] .profile-tools,
+:root[data-site-theme="light"] .profile-friends,
+:root[data-site-theme="light"] .profile-visuals,
+:root[data-site-theme="light"] .profile-effect {
+  background: rgb(246 251 251 / 96%);
+  border-color: #9ab4b8;
+}
+:root[data-site-theme="light"] .profile-settings-sidebar { background: rgb(238 247 248 / 97%); }
+:root[data-site-theme="light"] .profile-settings-title { background: rgb(250 253 253 / 97%); }
+:root[data-site-theme="light"] .profile-settings-navigation button,
+:root[data-site-theme="light"] .profile-tool-label p,
+:root[data-site-theme="light"] .profile-setting-label,
+:root[data-site-theme="light"] .profile-friends-heading p,
+:root[data-site-theme="light"] .profile-tool-message,
+:root[data-site-theme="light"] .profile-pairing,
+:root[data-site-theme="light"] .profile-theme-picker > span,
+:root[data-site-theme="light"] .profile-effect-controls p,
+:root[data-site-theme="light"] .desktop-storage p {
+  color: #38555b;
+}
+:root[data-site-theme="light"] .profile-settings-navigation button:hover,
+:root[data-site-theme="light"] .profile-settings-navigation button[aria-current='page'] {
+  color: #0c5d63;
+  background: #d2eaeb;
+}
+:root[data-site-theme="light"] .profile-tool-label h2,
+:root[data-site-theme="light"] .profile-setting-row strong,
+:root[data-site-theme="light"] .profile-settings-title h1,
+:root[data-site-theme="light"] .profile-friend-block h3,
+:root[data-site-theme="light"] .profile-friend-person strong {
+  color: #17272c;
+}
+:root[data-site-theme="light"] .profile-tool-label p,
+:root[data-site-theme="light"] .profile-friend-block h3 span,
+:root[data-site-theme="light"] .profile-friend-person > div:nth-child(2) span {
+  color: #49666b;
+}
+:root[data-site-theme="light"] .profile-tool-icon,
+:root[data-site-theme="light"] .profile-friends-heading > span {
+  background: #d7ecee;
+  color: #176b71;
+}
+:root[data-site-theme="light"] .profile-tool-label h2 span {
+  background: #dcebed;
+  color: #31545a;
+}
+:root[data-site-theme="light"] .profile-tool-download,
+:root[data-site-theme="light"] .profile-edit-trigger {
+  background: #e1f0f1;
+  border-color: #7fa8ad;
+  color: #145b61;
+}
+:root[data-site-theme="light"] .profile-tool-download:hover,
+:root[data-site-theme="light"] .profile-edit-trigger:hover {
+  background: #cde7e9;
+  color: #0d4e54;
+}
+:root[data-site-theme="light"] .profile-setting-row + .profile-setting-row,
+:root[data-site-theme="light"] .profile-tool + .profile-tool,
+:root[data-site-theme="light"] .profile-friend-person + .profile-friend-person {
+  border-color: #c4d8da;
+}
+:root[data-site-theme="light"] .profile-edit-form,
+:root[data-site-theme="light"] .profile-tool-form input,
+:root[data-site-theme="light"] .profile-field input,
+:root[data-site-theme="light"] .profile-friend-search input {
+  background: #ffffff;
+  border-color: #9ab4b8;
+  color: #17272c;
+}
+:root[data-site-theme="light"] .profile-upload { background: #e1f0f1; color: #145b61; border-color: #7fa8ad; }
