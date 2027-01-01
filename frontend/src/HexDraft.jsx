@@ -1,19 +1,18 @@
 import Select from './Select.jsx'
-import { AdventurePanel } from './Adventure.jsx'
-import { useState } from 'react'
+import DraftCity, { DraftDetails } from './DraftCity.jsx'
+import { useEffect, useState } from 'react'
 import useSecondsRemaining from './useSecondsRemaining.js'
-import { Castle, Check, Clock3, RefreshCw, X } from 'lucide-react'
+import { CircleHelp, Check, Clock3, RefreshCw, X } from 'lucide-react'
 import ThemeIcon from './ThemeIcons.jsx'
 import './hex-draft.css'
 import HexEmblem from './HexEmblem.jsx'
 import HexCardAuthor from './HexCardAuthor.jsx'
-import Avatar from './Avatar.jsx'
-import { cityEvents, cityRuleDetail, isolatedCityComparison } from './city-events.js'
+import './draft-panel.css'
 import { isUniqueCard, isRebelHunt, requiresConsent, requiresDamagePrediction, requiresTarget, targetLabel, targetSelectionClosed } from './card-constraints.js'
 
 const damageNumber = new Intl.NumberFormat('zh-CN')
 
-function CardFace({ card, previousHalfDamage, outgoing = false }) {
+function CardFace({ card, previousHalfDamage, onDetails, outgoing = false }) {
   return <div className={`hex-face${outgoing ? ' hex-face-outgoing' : ''}`}
     aria-hidden={outgoing || undefined} data-category={card.category}>
     <HexEmblem card={card} />
@@ -23,12 +22,11 @@ function CardFace({ card, previousHalfDamage, outgoing = false }) {
     {!outgoing && card.rule?.variant === 'previousHalf' && <p className="hex-damage-preview">
       {previousHalfDamage == null ? '暂未同步到上一局伤害' : <><span>按上局原伤预估</span><strong>{damageNumber.format(previousHalfDamage)}</strong></>}
     </p>}
-    {card.detail && <p className="hex-detail">{card.detail}</p>}
-    <HexCardAuthor card={card} />
+    {!outgoing && <button type="button" className="draft-card-info" aria-label={card.name + '详情'} title="查看完整效果" aria-haspopup="dialog" onClick={onDetails}><CircleHelp size={17}/></button>}
   </div>
 }
 
-function DraftCard({ option, slot, refreshing, picking, disabled, teammates, targetLocked, bindingPending, rebel, userId, onPick, onRefresh }) {
+function DraftCard({ option, slot, refreshing, picking, disabled, teammates, targetLocked, bindingPending, rebel, userId, onPick, onRefresh, onDetails }) {
   const { card, refreshed, refreshable = true } = option
   const hunt = isRebelHunt(card)
   const cannotHunt = hunt && (!rebel || rebel.id === userId)
@@ -53,12 +51,12 @@ function DraftCard({ option, slot, refreshing, picking, disabled, teammates, tar
   }
 
   return (
-    <li className={needsTarget || needsPrediction ? 'hex-slot hex-slot-target' : 'hex-slot'} style={{ '--deal-delay': `${slot * 85}ms` }}>
+    <li className={needsTarget || needsPrediction ? 'hex-slot hex-slot-target' : 'hex-slot'} data-kind={card.category} style={{ '--deal-delay': `${slot * 85}ms` }}>
       <div className="hex-reveal">
         <div key={card.id} className={`hex-rotor${reveal.previous ? ' hex-reroll' : ''}`}>
           <div className="hex-card-back" aria-hidden="true"><ThemeIcon name="room" /></div>
           {reveal.previous && <CardFace card={reveal.previous} outgoing />}
-          <CardFace card={card} previousHalfDamage={option.previousHalfDamage} />
+          <CardFace card={card} previousHalfDamage={option.previousHalfDamage} onDetails={onDetails} />
         </div>
       </div>
       {needsTarget && !!teammates.length && <Select className="hex-target" aria-label={`${card.name}的${targetLabel(card)}`}
@@ -104,11 +102,9 @@ function DraftCard({ option, slot, refreshing, picking, disabled, teammates, tar
 
 export default function HexDraft({ room, userId, isOwner, pending, error, act, visible, onClose, onPacket, banquet, preference }) {
   const draft = room.draft
-  const city = cityEvents[draft?.city]
-  const solo = room.members.find(member => member.id === draft?.citySoloUserId)
-  const team = solo ? room.members.filter(member => member.id !== solo.id && draft.dealtUserIds?.includes(member.id)) : []
-  const soloBonus = draft?.citySoloBonusPercent
-  const cityLabel = draft?.settled ? '上一局城邦' : '本局城邦'
+  const [details, setDetails] = useState(null)
+  useEffect(() => { setDetails(null) }, [draft?.id, visible])
+  const inspected = details && draft?.options?.find(option => option.card.id === details)?.card
   const roundComplete = draft && draft.locked === draft.participants
   const seconds = useSecondsRemaining(roundComplete ? null : draft?.deadlineAt, draft?.serverNow, visible)
   const selection = draft?.selections?.find(s => s.userId === userId)
@@ -135,7 +131,6 @@ export default function HexDraft({ room, userId, isOwner, pending, error, act, v
 
   return (
     <section className="hex-draft" aria-labelledby="hex-title" data-state={selected ? 'locked' : draft ? 'dealt' : 'waiting'}>
-      <AdventurePanel room={room} userId={userId} act={act} pending={pending} error={banquet?.error ?? error} onPacket={onPacket} banquet={banquet} visible={visible} />
       <header className="hex-header" data-tauri-drag-region="">
         <div>
           <h2 id="hex-title">{draft && !selected && !roundComplete && draft.options.length ? '选一张局外海克斯' : '局外海克斯'}</h2>
@@ -150,31 +145,14 @@ export default function HexDraft({ room, userId, isOwner, pending, error, act, v
         </span>}
         <button type="button" className="button quiet icon-button" onClick={onClose} aria-label="暂时收起选牌" title="暂时收起选牌"><X aria-hidden="true" /></button>
       </header>
-      {city && !['onePiece', 'deathBook', 'shuffle', 'treasury', 'emperor', 'tournament', 'banquet', 'rebellion'].includes(draft.city) && (solo ? <aside className="hex-city-versus-banner" aria-label={`${cityLabel}：${city.name}`}>
-        <h2>{city.name}</h2>
-        <div className="hex-city-teams">
-          <section className="hex-city-faction hex-city-faction-team" aria-label="团队阵营">
-            <h3>团队</h3>
-            <ul style={{ '--city-team-size': Math.max(team.length, 1) }}>
-              {team.map(member => <li key={member.id}><Avatar person={member} /><span>{member.nickname}</span></li>)}
-            </ul>
-          </section>
-          <span className="hex-city-versus" aria-hidden="true">VS</span>
-          <section className="hex-city-faction hex-city-faction-solo" aria-label="孤立者阵营">
-            <h3>孤立者</h3>
-            <div className="hex-city-solo-player">
-              <div className="hex-city-solo-identity"><Avatar person={solo} /><strong>{solo.nickname}</strong></div>
-              {soloBonus != null && <div className="hex-city-solo-bonus"><strong>+{soloBonus}%</strong><span>{draft.settled ? '上一局伤害加成' : '结算伤害加成'}</span></div>}
-            </div>
-          </section>
-        </div>
-        <p className="hex-city-versus-rule">{draft.settled ? '上一局按当时的城邦规则结算。' : isolatedCityComparison}</p>
-      </aside> : <aside className="hex-city-banner" aria-label={`${cityLabel}：${city.name}`}>
-        <Castle aria-hidden="true" />
-        <h2>{city.name}</h2>
-        <p>{city.effect}</p>
-        <small>{cityRuleDetail(city, draft.cityDamageCapPercent)}</small>
-      </aside>)}
+      {!roundComplete && draft && <div className="hex-time-track" aria-hidden="true"><span style={{ transform: `scaleX(${Math.min(1, seconds / 60)})` }} /></div>}
+      <DraftCity room={room} userId={userId} act={act} pending={pending} error={banquet?.error ?? error} onPacket={onPacket}
+        banquet={banquet} visible={visible} expanded={visible && details === 'city'} toggle={() => setDetails(details === 'city' ? null : 'city')}/>
+      {visible && inspected && <DraftDetails title={inspected.name} close={() => setDetails(null)}>
+        <p>{inspected.effect}</p>
+        {inspected.detail && <p>{inspected.detail}</p>}
+        <HexCardAuthor card={inspected}/>
+      </DraftDetails>}
       {!draft && <div className="hex-waiting">
         {isOwner && <button type="button" className="button primary" onClick={start} disabled={!!pending}>
           {pending === 'draft-start' ? '发牌中…' : '开始选牌'}
@@ -200,7 +178,6 @@ export default function HexDraft({ room, userId, isOwner, pending, error, act, v
         {(sentInvite || receivedInvite) && (invite.declined || invite.expired || targetLocked) && <p className="hex-hint" role="status">
           {invite.declined ? sentInvite ? '队友已拒绝双生花邀请。' : '你已拒绝双生花邀请。' : invite.expired ? '双生花邀请已超时。' : '对局已开始，双生花邀请已结束。'}请继续选择你的海克斯。
         </p>}
-        {!roundComplete && <div className="hex-time-track" aria-hidden="true"><span style={{ transform: `scaleX(${Math.min(1, seconds / 60)})` }} /></div>}
         <ul className="hex-options" data-four={draft.options.length === 4 || undefined} key={draft.id} aria-label="当前海克斯">
           {draft.options.map((option, slot) => (
             <DraftCard key={slot} option={option} slot={slot} teammates={teammates} userId={userId}
@@ -208,6 +185,7 @@ export default function HexDraft({ room, userId, isOwner, pending, error, act, v
               refreshing={pending === `draft-refresh-${slot}`} picking={pending === `draft-pick-${slot}`}
               disabled={!!pending || !!locked}
               onPick={(target, prediction, choice) => update('pick', slot, option.card.id, target, prediction, choice)}
+              onDetails={() => setDetails(option.card.id)}
               onRefresh={() => update('refresh', slot, option.card.id)} />
           ))}
         </ul>

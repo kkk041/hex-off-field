@@ -8,26 +8,29 @@ const UpdateContext = createContext(null)
 export function DesktopUpdateButton() {
   const update = useContext(UpdateContext)
   if (!update) return null
-  return <button className="button quiet icon-button" onClick={update.open} title="检查版本更新" aria-label="检查版本更新">
+  const label = update.version ? '可更新至 ' + update.version : '检查版本更新'
+  return <button className="button quiet icon-button desktop-update-button" data-available={!!update.version || undefined}
+    onClick={update.open} title={label} aria-label={label}>
     <ArrowDownToLine aria-hidden="true" />
   </button>
 }
 
 export default function DesktopUpdates({ children }) {
   const [info, setInfo] = useState(null)
-  const [checked, setChecked] = useState(false)
   const [required, setRequired] = useState(false)
   const [open, setOpen] = useState(false)
   const [phase, setPhase] = useState('checking')
   const [error, setError] = useState('')
   const [progress, setProgress] = useState(null)
   const operation = useRef(false)
-  const ignored = useRef(null)
   const dialog = useRef(null)
   const busy = phase === 'downloading' || phase === 'installing'
 
   const check = useCallback(async (manual = false) => {
-    if (operation.current) return
+    if (operation.current) {
+      if (manual) setOpen(true)
+      return
+    }
     operation.current = true
     if (manual) setOpen(true)
     setPhase('checking')
@@ -36,9 +39,8 @@ export default function DesktopUpdates({ children }) {
       const result = await invoke('desktop_check_update')
       setInfo(result)
       setRequired(result.required)
-      setChecked(true)
       setPhase(result.version ? 'available' : 'current')
-      if (result.required || (result.version && ignored.current !== result.version)) setOpen(true)
+      if (result.required) setOpen(true)
     } catch (failure) {
       setError(typeof failure === 'string' ? failure : '检查更新失败，请稍后重试。')
       setPhase('error')
@@ -65,6 +67,14 @@ export default function DesktopUpdates({ children }) {
     }
   }, [check])
 
+  useEffect(() => {
+    const makeRoom = () => {
+      if (!required && !busy) setOpen(false)
+    }
+    window.addEventListener('room-select-hex', makeRoom)
+    return () => window.removeEventListener('room-select-hex', makeRoom)
+  }, [required, busy])
+
   const visible = open || required
   useEffect(() => {
     const element = dialog.current
@@ -75,7 +85,6 @@ export default function DesktopUpdates({ children }) {
 
   function close() {
     if (required || busy) return
-    ignored.current = info?.version
     setOpen(false)
   }
 
@@ -101,20 +110,15 @@ export default function DesktopUpdates({ children }) {
   }
 
   const percent = progress?.total ? Math.min(100, Math.floor(progress.downloaded / progress.total * 100)) : null
-  const showApp = checked && !required
-  return <UpdateContext.Provider value={{ open: () => void check(true) }}>
-    {showApp ? children : <main className="desktop-update-start" aria-live="polite">
+  return <UpdateContext.Provider value={{ open: () => void check(true), version: info?.version }}>
+    {!required ? children : <main className="desktop-update-start" aria-live="polite">
       <div className="desktop-start-tools" data-tauri-drag-region="">
         <button type="button" className="window-tool" aria-label="最小化" title="最小化" onClick={() => invoke('window_action', { action:'minimize' })}><Minus/></button>
         <button type="button" className="window-tool" data-danger="true" aria-label="关闭" title="关闭" onClick={() => invoke('window_action', { action:'close' })}><X/></button>
       </div>
       <img src={`${import.meta.env.BASE_URL}hexofffield-logo.png`} width="56" height="56" alt="" />
       <h1>HexOffField</h1>
-      <p>{required ? '更新后继续开黑' : phase === 'error' ? error : '正在检查版本…'}</p>
-      {!required && phase === 'error' && <div className="desktop-update-actions">
-        <button className="button quiet" onClick={() => invoke('desktop_exit')}>退出应用</button>
-        <button className="button primary" onClick={() => void check()}>重试</button>
-      </div>}
+      <p>更新后继续开黑</p>
     </main>}
     {visible && <dialog ref={dialog} className="desktop-update-dialog" aria-labelledby="desktop-update-title"
       onCancel={event => { event.preventDefault(); close() }}>

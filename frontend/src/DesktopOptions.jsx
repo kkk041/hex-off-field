@@ -27,8 +27,13 @@ export function useDraftWindow(room, user, screen) {
       const background = !document.hasFocus() || document.body.dataset.mini === 'true'
       if (background) stop = watchDraftDialog(() => {
         if (shown.current === key || !popups()) return
-        shown.current = key
         document.body.dataset.floating = 'true'
+        const pick = document.querySelector('.room-draft-dialog[open] .hex-pick')
+        if (!pick?.getClientRects().length || getComputedStyle(pick).visibility !== 'visible') {
+          delete document.body.dataset.floating
+          return
+        }
+        shown.current = key
         void windowAction('draft').catch(restoreDraft)
       }, restoreDraft)
     }

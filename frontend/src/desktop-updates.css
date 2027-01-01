@@ -1,3 +1,8 @@
+.desktop-update-button { position:relative; }
+.desktop-update-button[data-available]::after {
+  content:""; position:absolute; top:3px; right:3px; width:7px; height:7px;
+  border-radius:50%; background:#ff785d; box-shadow:0 0 0 2px var(--paper);
+}
 .desktop-update-start {
   min-height: 100svh;
   display: flex;

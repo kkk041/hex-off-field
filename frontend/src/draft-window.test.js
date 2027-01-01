@@ -33,6 +33,7 @@ test('show only after choices mount, restore immediately when they disappear', t
   globalThis.document = { querySelector: () => node, getElementById: () => ({}) }
   t.after(() => { delete globalThis.MutationObserver; delete globalThis.document })
   const stop = watchDraftDialog(() => calls.push('open'), () => calls.push('restore'))
+  check()
   assert.deepEqual(calls, [])
   const dialog = {}
   node = { closest: () => dialog }

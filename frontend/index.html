@@ -6,9 +6,21 @@
     <meta name="theme-color" content="#091019" />
     <link rel="icon" type="image/png" sizes="32x32" href="%BASE_URL%hexofffield-favicon.png" />
     <title>HexOffField</title>
+    <style>
+      .startup-recovery { display:none; }
+      #root:empty + .startup-recovery {
+        position:fixed; inset:0; display:grid; place-content:center; justify-items:center; gap:12px;
+        background:#142130; color:#f1f6fc; font:16px "Microsoft YaHei",sans-serif;
+      }
+      .startup-recovery a { color:#f3cf86; font-size:14px; }
+    </style>
   </head>
   <body>
     <div id="root"></div>
+    <div class="startup-recovery" data-tauri-drag-region="">
+      <strong>HexOffField</strong>
+      <a href="./">重新载入界面</a>
+    </div>
     <script type="module" src="/src/main.jsx"></script>
   </body>
 </html>

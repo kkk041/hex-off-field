@@ -8,7 +8,11 @@ export function DraftDialog({ open, close, children }) {
     if (open && !element.open) { window.dispatchEvent(new Event('room-select-hex')); element.showModal() }
     if (!open && element.open) element.close()
   }, [open])
-  return <dialog ref={dialog} className="room-draft-dialog" aria-labelledby="hex-title" onCancel={event => { event.preventDefault(); close() }}>
+  return <dialog ref={dialog} className="room-draft-dialog" aria-labelledby="hex-title" onCancel={event => {
+    if (event.target !== event.currentTarget) return
+    event.preventDefault()
+    close()
+  }}>
     {children}
   </dialog>
 }

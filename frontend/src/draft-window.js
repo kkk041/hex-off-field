@@ -16,7 +16,7 @@ export function watchDraftDialog(show, restore) {
   const check = () => {
     const next = document.querySelector('.room-draft-dialog[open] .hex-options .hex-pick')
       ?.closest('.room-draft-dialog')
-    if (current === next) return
+    if (current === next || (!current && !next)) return
     if (current) restore()
     current = next
     if (next) show()

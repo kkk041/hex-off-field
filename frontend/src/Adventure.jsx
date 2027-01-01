@@ -14,7 +14,7 @@ const damage = new Intl.NumberFormat('zh-CN')
 const sports = { kills: '击杀数', assists: '助攻数', totalDamageTaken: '承受伤害', totalHeal: '治疗量', timeCCingOthers: '控制得分', goldEarned: '获得金币', largestCriticalStrike: '最高暴击伤害' }
 const cityIcons = { onePiece: Anchor, banquet: Wine, treasury: Crown, tournament: Swords, emperor: Crown, deathBook: BookOpen, shuffle: Compass, rebellion: Swords }
 
-export function AdventurePanel({ room, userId, act, pending, error, onPacket, banquet, visible = true }) {
+export function AdventurePanel({ room, userId, act, pending, error, onPacket, banquet, visible = true, compact = false }) {
   const draft = room.draft
   const state = draft?.adventure
   const seconds = useSecondsRemaining(state?.deadlineAt, draft?.serverNow, !draft?.settled)
@@ -47,6 +47,22 @@ export function AdventurePanel({ room, userId, act, pending, error, onPacket, ba
         </button>
       })}
       <small><LockKeyhole size={13}/>{!eligible ? '观战中' : own[action] != null ? '已锁定' : seconds === 0 ? '已封存' : contested ? '秘密选择 · 超时平分' : '秘密选择'}</small>
+    </div>
+  }
+  if (compact) {
+    const mine = state.tasks?.[userId]
+    const person = id => <strong title={name(id)}>{name(id)}</strong>
+    return <div className="draft-city-action">
+      {draft.city === 'onePiece' && <><b>20,000 伤害</b>{options('treasure', ['一起分', '独吞'])}</>}
+      {draft.city === 'rebellion' && ([state.emperor, state.rebel].includes(userId)
+        ? <><Crown/>{person(state.emperor)}<Swords/>{person(state.rebel)}<Flag/></>
+        : options('faction', [name(state.emperor), name(state.rebel)]))}
+      {draft.city === 'banquet' && visible && <Banquet room={room} userId={userId} act={act} pending={pending} {...banquet}/>}
+      {draft.city === 'emperor' && <>{person(state.emperor)}<b>+15%</b><span>原伤超过皇帝 +8%，每超一人皇帝扣 5 个百分点</span></>}
+      {draft.city === 'deathBook' && (mine ? <><Target/>{mine.name}<b>+{mine.bonus}%</b></> : '正在分配任务…')}
+      {draft.city === 'tournament' && <>{state.sports?.map(sport => <span key={sport}>{sports[sport]}</span>)}<b>每项 +4,000</b></>}
+      {interactive && draft.city !== 'banquet' && seconds > 0 && <time>{Math.min(seconds, 60)} 秒</time>}
+      {error?.action?.startsWith('adventure-') && <span role="alert">{error.message}</span>}
     </div>
   }
   return <section className="adventure-panel" aria-label="本轮城邦互动" data-city={draft.city}>
@@ -91,7 +107,7 @@ export function AdventurePanel({ room, userId, act, pending, error, onPacket, ba
   </section>
 }
 
-function DeathBookTasks({ tasks = {}, room, userId }) {
+export function DeathBookTasks({ tasks = {}, room, userId }) {
   const mine = tasks[userId]
   const others = Object.entries(tasks).filter(([id]) => id !== String(userId))
   if (!mine && !others.length) return <p className="adventure-task" role="status">正在分配任务…</p>

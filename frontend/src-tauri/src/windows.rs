@@ -2,7 +2,10 @@ use tauri::{App, Emitter, Manager, WebviewWindow, WindowEvent, LogicalSize, Phys
     menu::{Menu, MenuItem}, tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}};
 use std::sync::Mutex;
 use ::windows::core::Interface;
-use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Settings3;
+use webview2_com::{ProcessFailedEventHandler, Microsoft::Web::WebView2::Win32::{
+    ICoreWebView2Settings3, COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+}};
+use std::time::{Duration, Instant};
 
 struct Bounds {
     size: PhysicalSize<u32>,
@@ -17,6 +20,14 @@ struct Overlay(Mutex<Option<Bounds>>);
 
 #[derive(Default)]
 struct Compact(Mutex<Option<Bounds>>);
+
+fn recover(window: &WebviewWindow) -> tauri::Result<()> {
+    let previous = window.state::<Overlay>().0.lock().unwrap().take();
+    if let Some(old) = previous { restore(window, old)?; }
+    window.set_always_on_top(false)?;
+    expand(window)?;
+    window.reload()
+}
 
 fn show(window: &WebviewWindow) -> tauri::Result<()> {
     // A deliberate tray click takes precedence over an automatic draft restore.
@@ -119,7 +130,26 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
             .min_inner_size(352., 114.).resizable(false);
     }
     let main = builder.build()?;
-    main.with_webview(|webview| unsafe {
+    let host = app.handle().clone();
+    main.with_webview(move |webview| unsafe {
+        if let Ok(core) = webview.controller().CoreWebView2() {
+            let mut last_reload: Option<Instant> = None;
+            let handler = ProcessFailedEventHandler::create(Box::new(move |_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let mut kind = Default::default();
+                args.ProcessFailedKind(&mut kind)?;
+                if kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
+                    && last_reload.is_none_or(|at| at.elapsed() >= Duration::from_secs(60)) {
+                    last_reload = Some(Instant::now());
+                    if let Some(window) = host.get_webview_window("main") {
+                        let _ = recover(&window);
+                    }
+                }
+                Ok(())
+            }));
+            let mut token = 0;
+            let _ = core.add_ProcessFailed(&handler, &mut token);
+        }
         if let Ok(settings) = webview.controller().CoreWebView2().and_then(|v| v.Settings()) {
             let _ = settings.SetAreDefaultContextMenusEnabled(false);
             if let Ok(keyboard) = settings.cast::<ICoreWebView2Settings3>() {
@@ -131,8 +161,9 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     main.show()?;
     let label = if collector_mode() { "打开网页采集器" } else { "打开 HexOffField" };
     let open = MenuItem::with_id(app, "open", label, true, None::<&str>)?;
+    let reload = MenuItem::with_id(app, "reload", "重新载入界面", true, None::<&str>)?;
     let exit = MenuItem::with_id(app, "exit", "退出并停止采集", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &exit])?;
+    let menu = Menu::with_items(app, &[&open, &reload, &exit])?;
     TrayIconBuilder::new()
         .icon(app.default_window_icon().ok_or("no app icon")?.clone())
         .tooltip(if collector_mode() { "HexOffField 网页采集器" } else { "HexOffField" })
@@ -140,6 +171,10 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, e| match e.id.as_ref() {
             "open" => if let Some(window) = app.get_webview_window("main") { let _ = show(&window); },
+            "reload" => if let Some(window) = app.get_webview_window("main") {
+                let _ = recover(&window);
+                let _ = show(&window);
+            },
             "exit" => app.exit(0),
             _ => (),
         })
