@@ -45,6 +45,9 @@ fn bounds(window: &WebviewWindow) -> tauri::Result<Bounds> {
 
 fn restore(window: &WebviewWindow, old: Bounds) -> tauri::Result<()> {
     window.set_always_on_top(false)?;
+    if window.is_resizable()? {
+        window.set_min_size(Some(LogicalSize::new(640., 520.)))?;
+    }
     if old.hidden { window.hide()?; }
     window.set_size(old.size)?;
     window.set_position(old.pos)?;
@@ -56,7 +59,6 @@ fn restore(window: &WebviewWindow, old: Bounds) -> tauri::Result<()> {
 fn expand(window: &WebviewWindow) -> tauri::Result<()> {
     if let Some(old) = window.state::<Compact>().0.lock().unwrap().take() {
         window.set_resizable(true)?;
-        window.set_min_size(Some(LogicalSize::new(640., 520.)))?;
         restore(window, old)?;
     }
     Ok(())
@@ -70,6 +72,40 @@ fn compact(window: &WebviewWindow, login: bool) -> tauri::Result<()> {
     Ok(())
 }
 
+fn draft_frame(origin: PhysicalPosition<i32>, screen: PhysicalSize<u32>, scale: f64)
+    -> (PhysicalPosition<i32>, PhysicalSize<u32>)
+{
+    let width = (1060. * scale).round().min(screen.width as f64 - 32. * scale) as u32;
+    let height = (460. * scale).round().min(screen.height as f64 - 60. * scale) as u32;
+    let pos = PhysicalPosition::new(
+        origin.x + ((screen.width - width) / 2) as i32,
+        origin.y + ((screen.height - height) / 2) as i32,
+    );
+    (pos, PhysicalSize::new(width, height))
+}
+
+fn show_draft(window: &WebviewWindow) -> tauri::Result<()> {
+    let screen = window.cursor_position().ok()
+        .and_then(|point| window.monitor_from_point(point.x, point.y).ok().flatten())
+        .or_else(|| window.current_monitor().ok().flatten())
+        .or_else(|| window.primary_monitor().ok().flatten());
+    if window.is_resizable()? {
+        window.set_min_size(Some(LogicalSize::new(640., 380.)))?;
+    }
+    if let Some(monitor) = screen {
+        let (position, size) = draft_frame(*monitor.position(), *monitor.size(), monitor.scale_factor());
+        // Move onto the chosen display first so Windows applies its DPI before sizing.
+        window.set_position(position)?;
+        window.set_size(size)?;
+        window.set_position(position)?;
+    } else {
+        window.set_size(LogicalSize::new(1060., 460.))?;
+        window.center()?;
+    }
+    window.set_always_on_top(true)?;
+    window.show()
+}
+
 pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     app.manage(Overlay::default());
     app.manage(Compact::default());
@@ -77,10 +113,11 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
     let data = crate::storage::prepare(app, collector_mode())?;
     let mut builder = tauri::WebviewWindowBuilder::from_config(app, config)?
         .data_directory(data)
+        .transparent(true)
         .visible(false)
         .min_inner_size(640., 520.);
     if collector_mode() {
-        builder = builder.title("HexOffField 网页采集器").inner_size(376., 396.)
+        builder = builder.title("HexOffField 网页采集器").inner_size(376., 160.)
             .min_inner_size(352., 114.).resizable(false);
     }
     let main = builder.build()?;
@@ -152,16 +189,7 @@ pub fn window_action(window: WebviewWindow, action: String) -> tauri::Result<()>
         }
         "draft" if overlay.is_none() => {
             *overlay = Some(bounds(&window)?);
-            let mut size = LogicalSize::new(1060., 680.);
-            if let Some(m) = window.current_monitor()? {
-                let available = m.size().to_logical::<f64>(m.scale_factor());
-                size.width = f64::min(size.width, available.width - 32.);
-                size.height = f64::min(size.height, available.height - 90.);
-            }
-            window.set_size(size)?;
-            window.center()?;
-            window.set_always_on_top(true)?;
-            window.show()?;
+            show_draft(&window)?;
         }
         "restore" => if let Some(previous) = overlay.take() {
             restore(&window, previous)?;
@@ -169,4 +197,25 @@ pub fn window_action(window: WebviewWindow, action: String) -> tauri::Result<()>
         _ => (),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn draft_centers_on_scaled_and_offset_displays() {
+        for (x, y, width, height, scale) in [
+            (0, 0, 1920, 1080, 1.0),
+            (-2560, -270, 2560, 1440, 1.5),
+            (1920, 0, 1366, 768, 1.25),
+            (0, 0, 1280, 720, 1.5),
+        ] {
+            let (pos, size) = draft_frame(PhysicalPosition::new(x, y), PhysicalSize::new(width, height), scale);
+            assert!((2 * (pos.x - x) + size.width as i32 - width as i32).abs() <= 1);
+            assert!((2 * (pos.y - y) + size.height as i32 - height as i32).abs() <= 1);
+            assert!(size.width < width && size.height < height);
+            assert!(size.height as f64 <= 460. * scale);
+        }
+    }
 }
