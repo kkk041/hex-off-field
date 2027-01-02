@@ -1,5 +1,21 @@
 import { targetSelectionClosed } from './card-constraints.js'
 
+// Keep the last complete state until the next poll. Filtering would renumber card slots.
+export function checkedRoomState(state) {
+  if (state?.room == null) return state
+  const { members, draft } = state.room
+  const validMembers = Array.isArray(members) && members.every(member => member?.id != null)
+  const validDraft = draft == null || (
+    Array.isArray(draft.options) && draft.options.every(option => option?.card?.id) &&
+    Array.isArray(draft.dealtUserIds) &&
+    (draft.selections == null || (Array.isArray(draft.selections) && draft.selections.every(entry => entry?.userId != null)))
+  )
+  if (!validMembers || !validDraft) {
+    throw new Error('房间数据还没同步完整，正在重试。')
+  }
+  return state
+}
+
 export function draftKey(room, user) {
   const draft = room?.draft
   if (!user || !room?.code || room.spectating || !draft || draft.simulation || draft.settled ||

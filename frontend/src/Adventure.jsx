@@ -94,7 +94,7 @@ export function AdventurePanel({ room, userId, act, pending, error, onPacket, ba
     </>}
     {!!packets.length && <div className="adventure-packets" aria-label="伤害红包">
       {packets.map(({ senderId, claims, deadlineAt }) => {
-        const opened = Object.hasOwn(claims, userId)
+        const opened = Object.prototype.hasOwnProperty.call(claims ?? {}, userId)
         const expired = deadlineAt <= draft.serverNow
         return <div key={senderId}>
           <Gift aria-hidden="true" /><span>{senderId === userId ? '你发出的伤害红包' : name(senderId) + '的伤害红包'}</span>
@@ -139,7 +139,7 @@ export function RedPacketInbox({ room, userId, senderId, select, onClose, blocke
   const seconds = useSecondsRemaining(selected?.deadlineAt, draft?.serverNow)
   const canShow = !blocked && !intro
   const incoming = packets.find(packet => packet.senderId !== userId && packet.deadlineAt > draft.serverNow &&
-    !Object.hasOwn(packet.claims, userId) && !shown.current.has(roundKey + ':' + packet.senderId))
+    !Object.prototype.hasOwnProperty.call(packet.claims ?? {}, userId) && !shown.current.has(roundKey + ':' + packet.senderId))
   useEffect(() => {
     if (canShow && senderId == null && incoming) {
       shown.current.add(roundKey + ':' + incoming.senderId)
@@ -160,7 +160,9 @@ export function RedPacketInbox({ room, userId, senderId, select, onClose, blocke
   if (!selected || !canShow) return null
 
   const sender = room.members.find(member => member.id === senderId)
-  const claimed = Object.hasOwn(selected.claims, userId)
+  const claims = selected.claims ?? {}
+  const claimed = Object.prototype.hasOwnProperty.call(claims, userId)
+  const recipients = Math.max(0, (draft.dealtUserIds?.length ?? draft.participants ?? 1) - 1)
   const canOpen = senderId !== userId && !claimed && seconds > 0
   const action = 'packet-' + senderId
   const dismiss = () => { shown.current.add(roundKey + ':' + senderId); onClose() }
@@ -176,13 +178,13 @@ export function RedPacketInbox({ room, userId, senderId, select, onClose, blocke
           onClick={() => void act('adventure-' + action, '/rooms/draft/adventure', { roundId: draft.id, action, choice: 1 })}>
           {pending === 'adventure-' + action ? '…' : '开'}
         </button></> : <div className="hex-packet-result" role="status">
-        {claimed && selected.claims[userId] != null ? <><strong>+{damage.format(selected.claims[userId])}</strong><span>领取的伤害</span></>
+        {claimed && claims[userId] != null ? <><strong>+{damage.format(claims[userId])}</strong><span>领取的伤害</span></>
           : <span>{claimed ? '已领取，等待赛后开奖' : senderId === userId ? '每位队友领取，你加 4,000 伤害' : '这个红包已过期'}</span>}
       </div>}
     </div>
     {!canOpen && <div className="hex-packet-receipts">
-      <p>已领取 {Object.keys(selected.claims).length} / {Math.max(0, dealtUserIds.length - 1)}</p>
-      <ul>{Object.entries(selected.claims).map(([id, amount]) => {
+      <p>已领取 {Object.keys(claims).length} / {recipients}</p>
+      <ul>{Object.entries(claims).map(([id, amount]) => {
         const member = room.members.find(player => String(player.id) === id)
         return <li key={id}>{member && <Avatar person={member} />}<span>{member?.nickname ?? '离开的队友'}</span><b>{amount == null ? '已领取' : '+' + damage.format(amount)}</b></li>
       })}</ul>

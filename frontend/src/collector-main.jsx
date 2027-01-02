@@ -10,6 +10,7 @@ import { WindowTool } from './SyncPanel.jsx'
 import { invoke } from '@tauri-apps/api/core'
 import { guardDesktopWindow } from './DesktopGuard.js'
 import DesktopRecovery from './DesktopRecovery.jsx'
+import { checkedRoomState } from './draft-window.js'
 import { applySiteAppearance } from './site-appearance.js'
 import './styles.css'
 import './snow-ink.css'
@@ -89,7 +90,7 @@ function CollectorStatus() {
     async function check() {
       try {
         const value = await invoke('collector_status', { userId: 0 })
-        const next = value === 'linked' ? await invoke('collector_draft') : null
+        const next = value === 'linked' ? checkedRoomState(await invoke('collector_draft')) : null
         if (active) {
           setStatus(value)
           setView(next)

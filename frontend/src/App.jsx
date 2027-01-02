@@ -1,5 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { useDraftWindow } from './DesktopOptions.jsx'
+import { checkedRoomState } from './draft-window.js'
 import { useCollectorDraft } from './useCollectorConnection.js'
 import useDismissibleMenus from './useDismissibleMenus.js'
 import ValidatedForm from './ValidatedForm.jsx'
@@ -305,7 +306,7 @@ function LiveApp({ showHistory, historySelection, showAdmin, showLibrary, showPr
       if (!controller.signal.aborted) {
         const sample = performance.now() - startedAt
         setSiteResponseMs(previous => previous == null ? sample : (previous + sample) / 2)
-        setState(result)
+        setState(checkedRoomState(result))
         setSyncError(false)
       }
     } catch {
@@ -371,7 +372,7 @@ function LiveApp({ showHistory, historySelection, showAdmin, showLibrary, showPr
     let syncDraft = false
     try {
       const result = await request(path, body, draftAction ? timeoutSignal(5000) : undefined)
-      setState(result)
+      setState(checkedRoomState(result))
       setSyncError(false)
       if (desktop && action === 'login') {
         await invoke('credentials', remember ? { action: 'save', username: body.username, password: body.password } : { action: 'clear' })

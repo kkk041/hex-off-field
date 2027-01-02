@@ -167,13 +167,13 @@ export default function HexDraft({ room, userId, isOwner, pending, error, act, v
           <p>{selection.automatic ? '超时随机锁定' : '已锁定'}</p>
           <h3>{selected.name}</h3>
           <p>{selected.effect}</p>
-          {requiresTarget(selected) && <p>{requiresConsent(selected) ? '已绑定' : '已指定'} {room.members.find(m => m.id === selectedTarget)?.nickname ?? '队友已离开房间'}</p>}
+          {requiresTarget(selected) && <p>{requiresConsent(selected) ? '已绑定' : '已指定'} {members.find(m => m.id === selectedTarget)?.nickname ?? '队友已离开房间'}</p>}
           {selection.predictedDamage != null && <p>已锁定预估伤害 {damageNumber.format(selection.predictedDamage)}</p>}
           {selected.detail && <p>{selected.detail}</p>}
         </div>
         <HexCardAuthor card={selected} />
       </div>}
-      {!selected && !!draft?.options.length && <>
+      {!selected && !!options.length && <>
         {error ? <p className="hex-choice-message" role="alert">{error.message}</p>
           : targetLocked && !locked && hasPregameOptions && <p className="hex-choice-message" role="status">对局已开始。请在倒计时结束前选择一张不需要赛前输入的牌，或先刷新牌面。</p>}
         {sentInvite && bindingPending && !targetLocked && <p className="hex-hint" role="status">已发出双生花邀请，选择其他牌可以撤回。</p>}
@@ -183,7 +183,7 @@ export default function HexDraft({ room, userId, isOwner, pending, error, act, v
         <ul className="hex-options" data-four={options.length === 4 || undefined} key={draft.id} aria-label="当前海克斯">
           {options.map((option, slot) => (
             <DraftCard key={slot} option={option} slot={slot} teammates={teammates} userId={userId}
-              rebel={room.members.find(member => member.id === draft.rebelUserId)} targetLocked={targetLocked} bindingPending={bindingPending}
+              rebel={members.find(member => member.id === draft.rebelUserId)} targetLocked={targetLocked} bindingPending={bindingPending}
               refreshing={pending === `draft-refresh-${slot}`} picking={pending === `draft-pick-${slot}`}
               disabled={!!pending || !!locked}
               onPick={(target, prediction, choice) => update('pick', slot, option.card.id, target, prediction, choice)}

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { draftKey, watchDraftDialog } from './draft-window.js'
+import { checkedRoomState, draftKey, watchDraftDialog } from './draft-window.js'
 import { collectorView, collectorAction } from './collector-draft.js'
 
 const user = { id: 1 }
@@ -9,6 +9,20 @@ const room = {
   draft: { id: 72, locked: 1, participants: 2, deadlineAt: 200, serverNow: 120, dealtUserIds: [1, 2],
     options: [{ card: { id: 'fun_002' } }, { card: { id: 'fun_003' }, refreshable: false }] },
 }
+
+test('incomplete deals are retried without shifting slots or rejecting waiting rooms', () => {
+  for (const value of [null, { room: null }, { room: { members: [] } }, { room },
+    { room: { ...room, draft: { ...room.draft, options: [] } } }, collectorView(room, user)]) {
+    assert.equal(checkedRoomState(value), value)
+  }
+  assert.throws(() => checkedRoomState({ room: { ...room, members: null } }))
+  for (const change of [{ options: null }, { options: [null, room.draft.options[1]] }, { options: [{}] },
+    { dealtUserIds: {} }, { selections: [null] }]) {
+    assert.throws(() => checkedRoomState({ room: { ...room, draft: { ...room.draft, ...change } } }))
+  }
+  const restored = checkedRoomState(collectorView(room, user))
+  assert.equal(collectorAction(restored, { kind: 'pick', roundId: 72, slot: 1, cardId: 'fun_003' })[2].slot, 1)
+})
 
 test('floating drafts require an open, unexpired deal before the match', () => {
   assert.equal(draftKey(room, user), 'ABCDEF/72/1')
